@@ -12,23 +12,25 @@ first-class eligibility-only program — the rater is never invoked, an eligible
 subject resolves to `'eligible'` (or `'conditional'` under an applied condition),
 and status is never `'unrated'`; an authored rating with zero lines still yields
 `'unrated'`, unchanged. A definition's `shape` is read at the door before anything else reads the
-subject, and missing information reads `'incomplete'` with eligibility `'referral'` and no decision.
+subject, and missing information reads `'incomplete'` with eligibility `'referral'` and no disposition.
 The rater always receives what the door admitted; qualification and aggregate working projections
 stay private to orchestration.
 `Program` executes synchronously. Its result is repeatable only while inputs and
 options stay unchanged and dependency behavior remains unchanged and deterministic.
 
 `Program` performs no reasoning arithmetic. It owns orchestration and business
-outcomes — notices, authority, status, decisions, and batch aggregates — while
+outcomes — notices, authority, status, dispositions, and batch aggregates — while
 delegating eligibility to `Qualifier`, amounts and worksheets to `Rater`, and
 logical or quantitative mechanics to the shared `@orkestrel/reason` engine behind
 them. Every output is a fresh `ProgramResult` or `AggregateResult` carrying the
-nested qualification and rating evidence, program determinations, trace, errors,
-status, optional decision, and the `faults`, `repairs`, and `defaulted` a caller asks and reports from.
+nested qualification and rating evidence, program determinations, trace, refusals,
+status, optional disposition, and the `faults`, `repairs`, and `defaulted` a caller asks and reports from.
 `Program` either receives injected qualifier,
 rater, and engine instances (never destroyed by `Program`) or creates and owns
 one shared quantitative-plus-logical engine (`bail: false`), destroyed in
 `destroy()`. Every `execute` call fires through `Program`'s typed `emitter`.
+A result holds no sentence of this package: it carries typed state, and
+`@orkestrel/interpret` words it.
 Source: [`src/core`](../src/core). Surfaced through the `@src/core` barrel.
 
 ## Surface
@@ -126,37 +128,38 @@ manager.destroy()
 
 ### Types
 
-| Name                      | Kind      | Signature                                                                                                                                                                                                                                                                                                                                                                               | Summary                                                                                                |
-| ------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `Decision`                | type      | `'approved' \| 'denied' \| 'submitted'`                                                                                                                                                                                                                                                                                                                                                 | Identifies a final authority outcome, derived from global eligibility.                                 |
-| `Status`                  | type      | `(typeof STATUSES)[number]`                                                                                                                                                                                                                                                                                                                                                             | Identifies the presentation and tally status derived from eligibility, conditions, and rating success. |
-| `ProgramEffect`           | type      | `'notice' \| 'limit'`                                                                                                                                                                                                                                                                                                                                                                   | Identifies a post-qualification program determination effect.                                          |
-| `ProgramErrorCode`        | type      | `'DUPLICATE' \| 'MISSING' \| 'DEFINITION' \| 'MISMATCH' \| 'RESERVED' \| 'DESTROYED'`                                                                                                                                                                                                                                                                                                   | Identifies a coded `ProgramError` programmer-error code.                                               |
-| `ProgramInput`            | interface | `{ description?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                                                                 | Describes the optional fields accepted by `buildProgramDefinition`.                                    |
-| `NoticeInput`             | interface | `{ scope? }`                                                                                                                                                                                                                                                                                                                                                                            | Describes the optional fields accepted by `buildNotice`.                                               |
-| `AggregateInput`          | interface | `{ partition?, gates? }`                                                                                                                                                                                                                                                                                                                                                                | Describes the optional fields accepted by `buildAggregateDefinition`.                                  |
-| `Notice`                  | interface | `{ id, message, scope? }`                                                                                                                                                                                                                                                                                                                                                               | Describes an authored, unconditional program notice.                                                   |
-| `Determination`           | interface | `{ id, effect, state, scope?, message?, premises }`                                                                                                                                                                                                                                                                                                                                     | Describes one resolved notice or authority-limit outcome.                                              |
-| `AggregateDefinition`     | interface | `{ fields, partition?, gates? }`                                                                                                                                                                                                                                                                                                                                                        | Describes batch aggregate fields, an optional partition field, and optional gates.                     |
-| `AggregateProjection`     | interface | `{ count, sums, group? }`                                                                                                                                                                                                                                                                                                                                                               | Describes one subject's private aggregate working projection.                                          |
-| `AggregateGroup`          | interface | `{ key, count, sums }`                                                                                                                                                                                                                                                                                                                                                                  | Describes one batch aggregate partition.                                                               |
-| `Tally`                   | interface | `{ count, sums }`                                                                                                                                                                                                                                                                                                                                                                       | Describes a status tally — a count plus summed aggregate fields.                                       |
-| `ProgramDefinition`       | interface | `{ id, name, description?, qualification, rating?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                               | Describes a pure authored program definition.                                                          |
-| `ProgramResult`           | interface | `{ id, name, eligibility, status, decision?, qualification, rating?, determinations, success, trace, errors, faults, repairs, defaulted }`                                                                                                                                                                                                                                              | Describes one subject's complete program outcome.                                                      |
-| `AggregateResult`         | interface | `{ id, name, subjects, determinations, groups, tallies, count, sums, success, trace, errors, faults, repairs, defaulted }`                                                                                                                                                                                                                                                              | Describes a batch program outcome across every subject.                                                |
-| `ProgramEventMap`         | type      | `{ readonly qualify: readonly [result: QualificationResult]; readonly rate: readonly [result: RatingResult]; readonly determine: readonly [result: Determination]; readonly decide: readonly [decision: Decision, result: ProgramResult]; readonly execute: readonly [result: ProgramResult]; readonly aggregate: readonly [result: AggregateResult]; readonly destroy: readonly []; }` | Describes the push observation surface of a `ProgramInterface`.                                        |
-| `ProgramOptions`          | interface | `{ qualifier?, rater?, engine?, validate?, labels?, on?, error? }`                                                                                                                                                                                                                                                                                                                      | Describes the options for `createProgram` / the `Program` constructor.                                 |
-| `ProgramInterface`        | interface | `{ id, name, definition, emitter, execute(), validate(), destroy() }`                                                                                                                                                                                                                                                                                                                   | Defines one compiled program that composes one qualifier and one rater over a shared reason engine.    |
-| `ProgramManagerEventMap`  | type      | `{ readonly add: readonly [id: string]; readonly remove: readonly [id: string]; readonly destroy: readonly []; }`                                                                                                                                                                                                                                                                       | Describes the push observation surface of a `ProgramManagerInterface`.                                 |
-| `ProgramManagerOptions`   | interface | `{ qualifier?, rater?, engine?, programs?, validate?, labels?, on?, error? }`                                                                                                                                                                                                                                                                                                           | Describes the options for `createProgramManager` / the `ProgramManager` constructor.                   |
-| `ProgramManagerInterface` | interface | `{ emitter, count, has(), program(), programs(), add(), remove(), destroy() }`                                                                                                                                                                                                                                                                                                          | Defines an ordered manager over compiled programs, sharing one qualifier and rater.                    |
+| Name                      | Kind      | Signature                                                                                                                                                                                                                                                                                                                                                                                     | Summary                                                                                                |
+| ------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `Disposition`             | type      | `'approved' \| 'denied' \| 'submitted'`                                                                                                                                                                                                                                                                                                                                                       | Identifies a final authority outcome, derived from global eligibility.                                 |
+| `Status`                  | type      | `(typeof STATUSES)[number]`                                                                                                                                                                                                                                                                                                                                                                   | Identifies the presentation and tally status derived from eligibility, conditions, and rating success. |
+| `ProgramEffect`           | type      | `'notice' \| 'limit'`                                                                                                                                                                                                                                                                                                                                                                         | Identifies a post-qualification program determination effect.                                          |
+| `ProgramPart`             | type      | `(typeof PROGRAM_PARTS)[number]`                                                                                                                                                                                                                                                                                                                                                              | Identifies the part of a run that opens a refusal's `path`.                                            |
+| `ProgramErrorCode`        | type      | `'DUPLICATE' \| 'MISSING' \| 'DEFINITION' \| 'MISMATCH' \| 'RESERVED' \| 'DESTROYED'`                                                                                                                                                                                                                                                                                                         | Identifies a coded `ProgramError` programmer-error code.                                               |
+| `ProgramInput`            | interface | `{ description?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                                                                       | Describes the optional fields accepted by `buildProgramDefinition`.                                    |
+| `NoticeInput`             | interface | `{ scope? }`                                                                                                                                                                                                                                                                                                                                                                                  | Describes the optional fields accepted by `buildNotice`.                                               |
+| `AggregateInput`          | interface | `{ partition?, gates? }`                                                                                                                                                                                                                                                                                                                                                                      | Describes the optional fields accepted by `buildAggregateDefinition`.                                  |
+| `Notice`                  | interface | `{ id, message, scope? }`                                                                                                                                                                                                                                                                                                                                                                     | Describes an authored, unconditional program notice.                                                   |
+| `Determination`           | interface | `{ id, effect, state, scope?, message?, checks }`                                                                                                                                                                                                                                                                                                                                             | Describes one resolved notice or authority-limit outcome.                                              |
+| `AggregateDefinition`     | interface | `{ fields, partition?, gates? }`                                                                                                                                                                                                                                                                                                                                                              | Describes batch aggregate fields, an optional partition field, and optional gates.                     |
+| `AggregateProjection`     | interface | `{ count, sums, group? }`                                                                                                                                                                                                                                                                                                                                                                     | Describes one subject's private aggregate working projection.                                          |
+| `AggregateGroup`          | interface | `{ key, count, sums }`                                                                                                                                                                                                                                                                                                                                                                        | Describes one batch aggregate partition.                                                               |
+| `Tally`                   | interface | `{ count, sums }`                                                                                                                                                                                                                                                                                                                                                                             | Describes a status tally — a count plus summed aggregate fields.                                       |
+| `ProgramDefinition`       | interface | `{ id, name, description?, qualification, rating?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                                     | Describes a pure authored program definition.                                                          |
+| `ProgramResult`           | interface | `{ id, name, eligibility, status, disposition?, qualification, rating?, determinations, success, trace, refusals, faults, repairs, defaulted }`                                                                                                                                                                                                                                               | Describes one subject's complete program outcome.                                                      |
+| `AggregateResult`         | interface | `{ id, name, subjects, determinations, groups, tallies, count, sums, success, trace, refusals, faults, repairs, defaulted }`                                                                                                                                                                                                                                                                  | Describes a batch program outcome across every subject.                                                |
+| `ProgramEventMap`         | type      | `{ readonly qualify: readonly [result: QualificationResult]; readonly rate: readonly [result: RatingResult]; readonly determine: readonly [result: Determination]; readonly decide: readonly [disposition: Disposition, result: ProgramResult]; readonly execute: readonly [result: ProgramResult]; readonly aggregate: readonly [result: AggregateResult]; readonly destroy: readonly []; }` | Describes the push observation surface of a `ProgramInterface`.                                        |
+| `ProgramOptions`          | interface | `{ qualifier?, rater?, engine?, validate?, on?, error? }`                                                                                                                                                                                                                                                                                                                                     | Describes the options for `createProgram` / the `Program` constructor.                                 |
+| `ProgramInterface`        | interface | `{ id, name, definition, emitter, execute(), validate(), destroy() }`                                                                                                                                                                                                                                                                                                                         | Defines one compiled program that composes one qualifier and one rater over a shared reason engine.    |
+| `ProgramManagerEventMap`  | type      | `{ readonly add: readonly [id: string]; readonly remove: readonly [id: string]; readonly destroy: readonly []; }`                                                                                                                                                                                                                                                                             | Describes the push observation surface of a `ProgramManagerInterface`.                                 |
+| `ProgramManagerOptions`   | interface | `{ qualifier?, rater?, engine?, programs?, validate?, on?, error? }`                                                                                                                                                                                                                                                                                                                          | Describes the options for `createProgramManager` / the `ProgramManager` constructor.                   |
+| `ProgramManagerInterface` | interface | `{ emitter, count, has(), program(), programs(), add(), remove(), destroy() }`                                                                                                                                                                                                                                                                                                                | Defines an ordered manager over compiled programs, sharing one qualifier and rater.                    |
 
 Every public data member is `readonly`, every optional key is omitted rather than
 `undefined`, and each name is single-word within its entity. Qualifier
-supplies `Eligibility`, `Premise`, `QualificationDefinition`, and `QualificationResult`;
+supplies `Eligibility`, `MessageSlot`, `QualificationDefinition`, and `QualificationResult`;
 rater supplies `RatingDefinition` and `RatingResult`; reason supplies
-`LogicalDefinition`, `Subject`, the engine, and the `ReasonValidationResult` type
-`validate` returns; contract supplies `FieldPath` and
+`CheckResult`, `LogicalDefinition`, `ReasonRefusal`, `Subject`, the engine, and the
+`ReasonValidationResult` type `validate` returns; contract supplies `FieldPath` and
 `JSONValue`; the emitter supplies the observation types.
 
 ### Constants
@@ -164,14 +167,15 @@ rater supplies `RatingDefinition` and `RatingResult`; reason supplies
 | Name                       | Kind  | Signature                                                                                 | Summary                                                                                                  |
 | -------------------------- | ----- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `PROGRAM_EFFECTS`          | const | `readonly ProgramEffect[]`                                                                | Lists every `ProgramEffect` literal, the source the determination shape reads.                           |
-| `DECISIONS`                | const | `readonly Decision[]`                                                                     | Lists every `Decision` literal, the source the decision shape reads.                                     |
+| `PROGRAM_PARTS`            | const | `readonly ["qualification", "rating", "authority", "aggregate"]`                          | Lists every part that opens a refusal's `path`, in run order — the source the union derives from.        |
+| `DISPOSITIONS`             | const | `readonly Disposition[]`                                                                  | Lists every `Disposition` literal, the source the disposition shape reads.                               |
 | `DEFAULT_PROGRAM_VALIDATE` | const | `true`                                                                                    | Names the default definition validation policy, `true`, for `createProgram` / `ProgramManager.add`.      |
 | `STATUSES`                 | const | `readonly ["ineligible", "referral", "incomplete", "conditional", "unrated", "eligible"]` | Lists every `Status` literal in tally order — the source the union and its guard derive from.            |
-| `ELIGIBILITY_DECISIONS`    | const | `Readonly<Record<Eligibility, Decision>>`                                                 | Maps each global eligibility to its deterministic authority decision.                                    |
+| `ELIGIBILITY_DISPOSITIONS` | const | `Readonly<Record<Eligibility, Disposition>>`                                              | Maps each global eligibility to its deterministic authority disposition.                                 |
 | `AGGREGATE_KEY`            | const | `"aggregate"`                                                                             | Names the reserved working-subject key a batch's aggregate projection is written under, `'aggregate'`.   |
 | `OUTCOME_KEY`              | const | `"outcome"`                                                                               | Names the reserved working-subject key the authority's outcome projection is written under, `'outcome'`. |
 
-`STATUSES` and `ELIGIBILITY_DECISIONS` are `Object.freeze`d; the reserved keys and
+Every list and record is `Object.freeze`d; the reserved keys and
 the validation default are primitives. The reserved keys exist only for composed
 program execution — neither sibling package reserves these subject keys.
 `completeTallies` writes every `Status` member as a literal record, and `isTallies`
@@ -219,7 +223,7 @@ A `validate` result belongs to `@orkestrel/reason`, so narrow one with the
 
 | Name                    | Kind     | Signature                                                       | Summary                                                              |
 | ----------------------- | -------- | --------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `isDecision`            | const    | `Guard<Decision>`                                               | Determines whether a value is a `Decision` literal.                  |
+| `isDisposition`         | const    | `Guard<Disposition>`                                            | Determines whether a value is a `Disposition` literal.               |
 | `isStatus`              | const    | `Guard<Status>`                                                 | Determines whether a value is a `Status` literal.                    |
 | `isProgramEffect`       | const    | `Guard<ProgramEffect>`                                          | Determines whether a value is a `ProgramEffect` literal.             |
 | `isNotice`              | function | `(value: unknown) => value is Notice`                           | Determines whether a value is an exact `Notice` record.              |
@@ -242,20 +246,20 @@ members because `Record<Status, Tally>` does not forbid them.
 import {
 	isAggregateDefinition,
 	isAggregateResult,
-	isDecision,
 	isDetermination,
+	isDisposition,
 	isNotice,
 	isProgramDefinition,
 	isProgramResult,
 	isStatus,
 } from '@orkestrel/program'
 
-isDecision('approved') // true
+isDisposition('approved') // true
 isStatus('conditional') // true
 isNotice({ id: 'file', message: 'Subject retained for audit' }) // true
 isAggregateDefinition({ fields: ['amount'], partition: 'location' }) // true
 isProgramDefinition(definition) // true
-isDetermination({ id: 'audit', effect: 'notice', state: 'met', premises: [] }) // true
+isDetermination({ id: 'audit', effect: 'notice', state: 'met', checks: [] }) // true
 isProgramResult(program.execute(subject)) // true
 isAggregateResult(program.execute(subjects)) // true
 ```
@@ -266,59 +270,69 @@ checks semantic references and delegates nested validation to qualifier and rate
 ### Helpers
 
 The program helpers are pure orchestration leaves. They do not reproduce qualifier,
-rater, or reason logic — message interpolation and rich premise construction for
-authority and aggregate-gate rules reuse `@orkestrel/qualifier`'s own
-`interpolateMessage`, `findRule`, and `ruleToPremises` (all public qualifier exports,
-generic over any `Rule`) rather than re-implementing them, so a premise reports what the rule
-itself read.
+rater, or reason logic. A message is split by `splitMessage` of `@orkestrel/qualifier`, a limit's
+`checks` are the rule result's own, an authority and a gate pass the checks `collectPassRefusals` of
+that package makes of a pass, and a refusal's path is nested by `nestRefusals` of
+`@orkestrel/reason`.
 
-| Name                        | Kind     | Signature                                                                                                                                                                                                                                                                                              | Summary                                                                                                                              |
-| --------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `projectAggregateResult`    | function | `(result: AggregateResult) => JSONValue \| undefined`                                                                                                                                                                                                                                                  | Projects a batch result to the JSON its contract reads.                                                                              |
-| `projectProgramResult`      | function | `(result: ProgramResult) => JSONValue \| undefined`                                                                                                                                                                                                                                                    | Projects a result to the JSON its contract reads.                                                                                    |
-| `scanProgramShape`          | function | `(definition: ProgramDefinition) => ShapeScan`                                                                                                                                                                                                                                                         | Describes what is wrong with a program's shape, against the program itself.                                                          |
-| `findAggregateGap`          | function | `(shape: ContractShape, field: FieldPath) => string \| undefined`                                                                                                                                                                                                                                      | Reads what a shape says about an aggregate field or the partition.                                                                   |
-| `buildRefusedQualification` | function | `(definition: QualificationDefinition, admission: SubjectAdmission) => QualificationResult`                                                                                                                                                                                                            | Builds the qualification a subject refused at the program's door stands in for.                                                      |
-| `matchesNumberField`        | function | `(shape: ContractShape, field: FieldPath) => boolean`                                                                                                                                                                                                                                                  | Determines whether a field a shape declares can only hold a number a sum can read.                                                   |
-| `isSettledResult`           | function | `(result: LogicalResult) => boolean`                                                                                                                                                                                                                                                                   | Determines whether a borrowed authority or gate read everything it needed.                                                           |
-| `isDefinitionRefusal`       | function | `(error: unknown) => boolean`                                                                                                                                                                                                                                                                          | Determines whether an error says a borrowed part refused a definition.                                                               |
-| `isInputFault`              | function | `(fault: AuditFault) => boolean`                                                                                                                                                                                                                                                                       | Determines whether a fault names an input a question can be asked about.                                                             |
-| `selectProgramLines`        | function | `(lines: readonly LineDefinition[], scopes: Readonly<Record<string, Eligibility>>) => readonly LineDefinition[]`                                                                                                                                                                                       | Selects the rating lines a subject may be rated on from scoped eligibility.                                                          |
-| `deriveStatus`              | function | `(definition: ProgramDefinition, qualification: QualificationResult, rating?: RatingResult) => Status`                                                                                                                                                                                                 | Derives the final program `Status` from a definition's rating policy and qualification/rating evidence.                              |
-| `decideEligibility`         | function | `(eligibility: Eligibility) => Decision`                                                                                                                                                                                                                                                               | Maps a global `Eligibility` to its deterministic authority `Decision`.                                                               |
-| `buildNoticeDeterminations` | function | `(notices: readonly Notice[], subject: Readonly<Record<string, unknown>>) => readonly Determination[]`                                                                                                                                                                                                 | Resolves authored `Notice` values into unconditionally-applied `notice` `Determination` values.                                      |
-| `buildLimitDeterminations`  | function | `(definition: LogicalDefinition, result: LogicalResult, working: Readonly<Record<string, unknown>>, labels?: Readonly<Record<string, string>>) => readonly Determination[]`                                                                                                                            | Converts a logical result's applied rules into `limit` `Determination` values.                                                       |
-| `buildProgramResult`        | function | `(definition: ProgramDefinition, qualification: QualificationResult, rating: RatingResult \| undefined, determinations: readonly Determination[], status: Status, options?: { readonly authority?: LogicalResult; readonly admission?: SubjectAdmission; }) => ProgramResult`                          | Assembles a `ProgramResult` from its qualification, rating, and determination parts — before or after authority.                     |
-| `buildOutcomeProjection`    | function | `(result: ProgramResult) => Readonly<Record<string, unknown>>`                                                                                                                                                                                                                                         | Builds the private authority outcome projection from an assembled program result.                                                    |
-| `buildQualificationSubject` | function | `(subject: Subject, aggregate?: AggregateProjection) => Subject`                                                                                                                                                                                                                                       | Adds optional aggregate context to a private subject copy for qualification.                                                         |
-| `findMissingScopes`         | function | `(definition: ProgramDefinition) => readonly string[]`                                                                                                                                                                                                                                                 | Returns authored scopes (qualification ruling scopes or notice scopes) that name no rating line on the program.                      |
-| `hasProgramKey`             | function | `(subject: Readonly<Record<string, unknown>>) => boolean`                                                                                                                                                                                                                                              | Determines whether a caller subject already carries a reserved program key.                                                          |
-| `assertProgramSubject`      | function | `(subject: unknown) => asserts subject is Subject`                                                                                                                                                                                                                                                     | Asserts a value is a valid program `Subject`, narrowing it in place.                                                                 |
-| `assertProgramDefinition`   | function | `(definition: ProgramDefinition) => void`                                                                                                                                                                                                                                                              | Asserts a program definition's always-on construction invariants — missing scope references and duplicate rating-line or notice ids. |
-| `validateProgramDefinition` | function | `(definition: ProgramDefinition, qualifier: QualifierInterface, engine: ReasonInterface) => ReasonValidationResult`                                                                                                                                                                                    | Validates a program definition's shape, references, and nested definitions.                                                          |
-| `formatGroupKey`            | function | `(subject: Subject, partition: FieldPath) => string`                                                                                                                                                                                                                                                   | Coerces a subject's partition-key field to its group-key string.                                                                     |
-| `sumFields`                 | function | `(sums: Readonly<Record<string, number>>, subject: Subject, fields: readonly FieldPath[]) => Readonly<Record<string, number>>`                                                                                                                                                                         | Folds one subject's finite aggregate field values into a sums record.                                                                |
-| `aggregateSums`             | function | `(subjects: readonly Subject[], fields: readonly FieldPath[]) => Readonly<Record<string, number>>`                                                                                                                                                                                                     | Sums aggregate fields across a batch of subjects.                                                                                    |
-| `aggregateGroups`           | function | `(subjects: readonly Subject[], fields: readonly FieldPath[], partition?: FieldPath) => readonly AggregateGroup[]`                                                                                                                                                                                     | Partitions a batch of subjects by a field, summing aggregate fields per key.                                                         |
-| `buildAggregateProjection`  | function | `(subject: Subject, count: number, sums: Readonly<Record<string, number>>, groups: readonly AggregateGroup[], partition?: FieldPath) => AggregateProjection`                                                                                                                                           | Builds one subject's overall and optional group aggregate projection.                                                                |
-| `buildAggregateRecord`      | function | `(count: number, sums: Readonly<Record<string, number>>, groups: readonly AggregateGroup[]) => Readonly<Record<string, unknown>>`                                                                                                                                                                      | Builds the reserved-key record a batch aggregate-gate definition runs against.                                                       |
-| `buildEmptySums`            | function | `(fields: readonly FieldPath[]) => Readonly<Record<string, number>>`                                                                                                                                                                                                                                   | Builds a zero-sum record for a set of aggregate fields.                                                                              |
-| `buildEmptyTallies`         | function | `(fields: readonly FieldPath[]) => Readonly<Record<Status, Tally>>`                                                                                                                                                                                                                                    | Builds complete zero status tallies in `STATUSES` order.                                                                             |
-| `completeTallies`           | function | `(entries: Partial<Record<Status, Tally>>) => Readonly<Record<Status, Tally>>`                                                                                                                                                                                                                         | Completes a partial status tally record with zero entries for every missing `Status`.                                                |
-| `tallySubject`              | function | `(tallies: Readonly<Record<Status, Tally>>, result: ProgramResult, subject: Subject, fields: readonly FieldPath[]) => Readonly<Record<Status, Tally>>`                                                                                                                                                 | Adds one subject's aggregate contribution to a status tally record.                                                                  |
-| `buildAggregateResult`      | function | `(definition: ProgramDefinition, subjects: readonly ProgramResult[], determinations: readonly Determination[], groups: readonly AggregateGroup[], tallies: Readonly<Record<Status, Tally>>, sums: Readonly<Record<string, number>>, options?: { readonly gates?: LogicalResult; }) => AggregateResult` | Assembles one batch `AggregateResult` from its per-subject and aggregate parts.                                                      |
-| `buildProgramDefinition`    | function | `(id: string, name: string, qualification: QualificationDefinition, rating?: RatingDefinition, input?: ProgramInput) => ProgramDefinition`                                                                                                                                                             | Builds a fresh `ProgramDefinition`.                                                                                                  |
-| `buildNotice`               | function | `(id: string, message: string, input?: NoticeInput) => Notice`                                                                                                                                                                                                                                         | Builds a fresh `Notice`.                                                                                                             |
-| `buildAggregateDefinition`  | function | `(fields: readonly FieldPath[], input?: AggregateInput) => AggregateDefinition`                                                                                                                                                                                                                        | Builds a fresh `AggregateDefinition`.                                                                                                |
+| Name                           | Kind     | Signature                                                                                                                                                                                                                                                                                              | Summary                                                                                                                                                                          |
+| ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projectAggregateResult`       | function | `(result: AggregateResult) => JSONValue \| undefined`                                                                                                                                                                                                                                                  | Projects a batch result to the JSON its contract reads.                                                                                                                          |
+| `projectProgramResult`         | function | `(result: ProgramResult) => JSONValue \| undefined`                                                                                                                                                                                                                                                    | Projects a result to the JSON its contract reads.                                                                                                                                |
+| `projectDetermination`         | function | `(determination: Determination) => Determination`                                                                                                                                                                                                                                                      | Projects a determination's slots and checks to JSON, each on its own budget.                                                                                                     |
+| `settleVerdict`                | function | `<T extends Pick<QualificationResult, 'success' \| 'refusals' \| 'faults'>>(part: T, contradictions?: readonly ReasonRefusal[]) => T`                                                                                                                                                                  | Holds a part's verdict to what the part names, so its `success` is false exactly when its own `refusals` or `faults` holds an entry.                                             |
+| `settleQualification`          | function | `(result: QualificationResult, definition: QualificationDefinition) => QualificationResult`                                                                                                                                                                                                            | Settles a qualification, and each of its derivations, against the definition it answered.                                                                                        |
+| `settleRating`                 | function | `(result: RatingResult, lines: readonly LineDefinition[]) => RatingResult`                                                                                                                                                                                                                             | Settles a rating, and each of its worksheets, against the lines it was asked for.                                                                                                |
+| `collectAddedRefusals`         | function | `(id: string, before: Pick<QualificationResult, 'refusals'>, after: Pick<QualificationResult, 'success' \| 'refusals'>) => readonly ReasonRefusal[]`                                                                                                                                                   | Collects what a settled part contradicts of the success of the whole that holds it.                                                                                              |
+| `collectValidation`            | function | `(part: ProgramPart, name: string, answer: unknown) => Pick<ReasonValidationResult, 'errors' \| 'warnings'>`                                                                                                                                                                                           | Collects what a borrowed part's validation says, each text under the part's name.                                                                                                |
+| `collectQualificationRefusals` | function | `(result: QualificationResult) => readonly ReasonRefusal[]`                                                                                                                                                                                                                                            | Collects why a settled qualification refused: its own refusals, and each read of the run's own projection that found nothing.                                                    |
+| `collectRatingRefusals`        | function | `(result: RatingResult, definition?: RatingDefinition) => readonly ReasonRefusal[]`                                                                                                                                                                                                                    | Collects why a settled rating refused: its own refusals, and each read of the run's own projection that found nothing.                                                           |
+| `collectLogicalRefusals`       | function | `(part: ProgramPart, result: LogicalResult, definition?: LogicalDefinition) => readonly ReasonRefusal[]`                                                                                                                                                                                               | Collects why an authority or an aggregate's gates refused: the engine's own refusals, each read of the run's own projection that found nothing, and what its answer contradicts. |
+| `matchesUnreadCheck`           | function | `(check: CheckResult, field: FieldPath) => boolean`                                                                                                                                                                                                                                                    | Determines whether a check left a field unread.                                                                                                                                  |
+| `faultToRefusal`               | function | `(fault: AuditFault, path: readonly string[], located: Pick<ReasonRefusal, 'rule' \| 'group' \| 'factor'>, check?: CheckResult) => ReasonRefusal`                                                                                                                                                      | Projects a fault on the run's own projection to the `unread` refusal that names it.                                                                                              |
+| `scanProgramShape`             | function | `(definition: ProgramDefinition) => ShapeScan`                                                                                                                                                                                                                                                         | Describes what is wrong with a program's shape, against the program itself.                                                                                                      |
+| `findAggregateGap`             | function | `(shape: ContractShape, field: FieldPath) => string \| undefined`                                                                                                                                                                                                                                      | Reads what a shape says about an aggregate field or the partition.                                                                                                               |
+| `buildRefusedQualification`    | function | `(definition: QualificationDefinition, admission: SubjectAdmission) => QualificationResult`                                                                                                                                                                                                            | Builds the qualification a subject refused at the program's door stands in for.                                                                                                  |
+| `matchesNumberField`           | function | `(shape: ContractShape, field: FieldPath) => boolean`                                                                                                                                                                                                                                                  | Determines whether a field a shape declares can only hold a number a sum can read.                                                                                               |
+| `isSettledResult`              | function | `(result: LogicalResult) => boolean`                                                                                                                                                                                                                                                                   | Determines whether a borrowed authority or gate read everything it needed.                                                                                                       |
+| `isDefinitionRefusal`          | function | `(error: unknown) => boolean`                                                                                                                                                                                                                                                                          | Determines whether an error says a borrowed part refused a definition.                                                                                                           |
+| `isInputFault`                 | function | `(fault: AuditFault) => boolean`                                                                                                                                                                                                                                                                       | Determines whether a fault names an input a question can be asked about.                                                                                                         |
+| `selectProgramLines`           | function | `(lines: readonly LineDefinition[], scopes: Readonly<Record<string, Eligibility>>) => readonly LineDefinition[]`                                                                                                                                                                                       | Selects the rating lines a subject may be rated on from scoped eligibility.                                                                                                      |
+| `deriveStatus`                 | function | `(definition: ProgramDefinition, qualification: QualificationResult, rating?: RatingResult) => Status`                                                                                                                                                                                                 | Derives the final program `Status` from a definition's rating policy and qualification/rating evidence.                                                                          |
+| `eligibilityToDisposition`     | function | `(eligibility: Eligibility) => Disposition`                                                                                                                                                                                                                                                            | Maps a global `Eligibility` to its deterministic authority `Disposition`.                                                                                                        |
+| `buildNoticeDeterminations`    | function | `(notices: readonly Notice[], subject: Readonly<Record<string, unknown>>) => readonly Determination[]`                                                                                                                                                                                                 | Resolves authored `Notice` values into unconditionally-applied `notice` `Determination` values.                                                                                  |
+| `buildLimitDeterminations`     | function | `(definition: LogicalDefinition, result: LogicalResult, working: Readonly<Record<string, unknown>>) => readonly Determination[]`                                                                                                                                                                       | Converts a logical result's applied rules into `limit` `Determination` values.                                                                                                   |
+| `buildProgramResult`           | function | `(definition: ProgramDefinition, qualification: QualificationResult, rating: RatingResult \| undefined, determinations: readonly Determination[], status: Status, options?: { readonly authority?: LogicalResult; readonly admission?: SubjectAdmission; }) => ProgramResult`                          | Assembles a `ProgramResult` from its qualification, rating, and determination parts — before or after authority.                                                                 |
+| `buildOutcomeProjection`       | function | `(result: ProgramResult) => Readonly<Record<string, unknown>>`                                                                                                                                                                                                                                         | Builds the private authority outcome projection from an assembled program result.                                                                                                |
+| `buildQualificationSubject`    | function | `(subject: Subject, aggregate?: AggregateProjection) => Subject`                                                                                                                                                                                                                                       | Adds optional aggregate context to a private subject copy for qualification.                                                                                                     |
+| `findMissingScopes`            | function | `(definition: ProgramDefinition) => readonly string[]`                                                                                                                                                                                                                                                 | Returns authored scopes (qualification ruling scopes or notice scopes) that name no rating line on the program.                                                                  |
+| `hasProgramKey`                | function | `(subject: Readonly<Record<string, unknown>>) => boolean`                                                                                                                                                                                                                                              | Determines whether a caller subject already carries a reserved program key.                                                                                                      |
+| `assertProgramSubject`         | function | `(subject: unknown) => asserts subject is Subject`                                                                                                                                                                                                                                                     | Asserts a value is a valid program `Subject`, narrowing it in place.                                                                                                             |
+| `assertProgramDefinition`      | function | `(definition: ProgramDefinition) => void`                                                                                                                                                                                                                                                              | Asserts a program definition's always-on construction invariants — missing scope references and duplicate rating-line or notice ids.                                             |
+| `validateProgramDefinition`    | function | `(definition: ProgramDefinition, qualifier: QualifierInterface, engine: ReasonInterface) => ReasonValidationResult`                                                                                                                                                                                    | Validates a program definition's shape, references, and nested definitions.                                                                                                      |
+| `formatGroupKey`               | function | `(subject: Subject, partition: FieldPath) => string`                                                                                                                                                                                                                                                   | Coerces a subject's partition-key field to its group-key string.                                                                                                                 |
+| `sumFields`                    | function | `(sums: Readonly<Record<string, number>>, subject: Subject, fields: readonly FieldPath[]) => Readonly<Record<string, number>>`                                                                                                                                                                         | Folds one subject's finite aggregate field values into a sums record.                                                                                                            |
+| `aggregateSums`                | function | `(subjects: readonly Subject[], fields: readonly FieldPath[]) => Readonly<Record<string, number>>`                                                                                                                                                                                                     | Sums aggregate fields across a batch of subjects.                                                                                                                                |
+| `aggregateGroups`              | function | `(subjects: readonly Subject[], fields: readonly FieldPath[], partition?: FieldPath) => readonly AggregateGroup[]`                                                                                                                                                                                     | Partitions a batch of subjects by a field, summing aggregate fields per key.                                                                                                     |
+| `buildAggregateProjection`     | function | `(subject: Subject, count: number, sums: Readonly<Record<string, number>>, groups: readonly AggregateGroup[], partition?: FieldPath) => AggregateProjection`                                                                                                                                           | Builds one subject's overall and optional group aggregate projection.                                                                                                            |
+| `buildAggregateRecord`         | function | `(count: number, sums: Readonly<Record<string, number>>, groups: readonly AggregateGroup[]) => Readonly<Record<string, unknown>>`                                                                                                                                                                      | Builds the reserved-key record a batch aggregate-gate definition runs against.                                                                                                   |
+| `buildEmptySums`               | function | `(fields: readonly FieldPath[]) => Readonly<Record<string, number>>`                                                                                                                                                                                                                                   | Builds a zero-sum record for a set of aggregate fields.                                                                                                                          |
+| `buildEmptyTallies`            | function | `(fields: readonly FieldPath[]) => Readonly<Record<Status, Tally>>`                                                                                                                                                                                                                                    | Builds complete zero status tallies in `STATUSES` order.                                                                                                                         |
+| `completeTallies`              | function | `(entries: Partial<Record<Status, Tally>>) => Readonly<Record<Status, Tally>>`                                                                                                                                                                                                                         | Completes a partial status tally record with zero entries for every missing `Status`.                                                                                            |
+| `tallySubject`                 | function | `(tallies: Readonly<Record<Status, Tally>>, result: ProgramResult, subject: Subject, fields: readonly FieldPath[]) => Readonly<Record<Status, Tally>>`                                                                                                                                                 | Adds one subject's aggregate contribution to a status tally record.                                                                                                              |
+| `buildAggregateResult`         | function | `(definition: ProgramDefinition, subjects: readonly ProgramResult[], determinations: readonly Determination[], groups: readonly AggregateGroup[], tallies: Readonly<Record<Status, Tally>>, sums: Readonly<Record<string, number>>, options?: { readonly gates?: LogicalResult; }) => AggregateResult` | Assembles one batch `AggregateResult` from its per-subject and aggregate parts.                                                                                                  |
+| `buildProgramDefinition`       | function | `(id: string, name: string, qualification: QualificationDefinition, rating?: RatingDefinition, input?: ProgramInput) => ProgramDefinition`                                                                                                                                                             | Builds a fresh `ProgramDefinition`.                                                                                                                                              |
+| `buildNotice`                  | function | `(id: string, message: string, input?: NoticeInput) => Notice`                                                                                                                                                                                                                                         | Builds a fresh `Notice`.                                                                                                                                                         |
+| `buildAggregateDefinition`     | function | `(fields: readonly FieldPath[], input?: AggregateInput) => AggregateDefinition`                                                                                                                                                                                                                        | Builds a fresh `AggregateDefinition`.                                                                                                                                            |
 
 The per-subject orchestration leaves guard the subject, select surviving lines, and
-map eligibility to a decision:
+map eligibility to a disposition:
 
 ```ts
 import {
 	assertProgramDefinition,
 	assertProgramSubject,
-	decideEligibility,
+	eligibilityToDisposition,
 	hasProgramKey,
 	selectProgramLines,
 } from '@orkestrel/program'
@@ -328,7 +342,7 @@ hasProgramKey({ id: 'r1', aggregate: {} }) // true
 assertProgramSubject({ id: 'r1' }) // narrows to Subject; throws ProgramError('RESERVED') on a reserved key
 assertProgramDefinition(definition) // throws ProgramError('MISSING' | 'DUPLICATE') at construction, regardless of options.validate
 selectProgramLines(lines, { wind: 'ineligible' }) // every line except the 'wind' line
-decideEligibility('eligible') // 'approved'
+eligibilityToDisposition('eligible') // 'approved'
 ```
 
 The batch leaves sum configured fields, partition subjects, and seed zero records:
@@ -369,6 +383,30 @@ const definition = buildProgramDefinition('standard', 'Standard', qualification,
 	aggregate,
 })
 ```
+
+### Cloners
+
+A borrowed qualifier, rater, or engine answers through an interface, so its answer can read
+differently a second time. The program reads each published member of each answer once, into a copy it
+owns, and derives its verdict and everything it carries from that copy. An `actual`, an expected value,
+and a slot's value are kept as they are, and a member the contract does not name is left out. An answer
+whose copy fails its guard is `ProgramError('MISMATCH')`.
+
+An authority's and a gate's answer is copied by `cloneReasonResult` of `@orkestrel/qualifier`, which
+owns every member a verdict rests on and leaves the entries of `repairs` and `defaulted` to the guard;
+the program carries neither from a logical answer. `cloneList` and `cloneMembers` of that package make
+the copies the following functions compose.
+
+| Name                       | Kind     | Signature                                              | Summary                                                                                    |
+| -------------------------- | -------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `cloneQualificationResult` | function | `(value: unknown) => QualificationResult \| undefined` | Copies a qualifier's answer into one the program owns, reading each published member once. |
+| `cloneRatingResult`        | function | `(value: unknown) => RatingResult \| undefined`        | Copies a rater's answer into one the program owns, reading each published member once.     |
+| `copyLine`                 | function | `(value: unknown) => unknown`                          | Copies one rated line with its worksheet, each `actual` kept as it is.                     |
+| `copyGroup`                | function | `(value: unknown) => unknown`                          | Copies one worksheet group with its factors, each `actual` kept as it is.                  |
+| `copyCheck`                | function | `(value: unknown) => unknown`                          | Copies a check result, its `actual` and its expected value kept as they are.               |
+| `copyRefusal`              | function | `(value: unknown) => unknown`                          | Copies a refusal, its `actual` kept as it is.                                              |
+| `copyFault`                | function | `(value: unknown) => unknown`                          | Copies a fault, which is a plain record of its declared members alone.                     |
+| `copyRecord`               | function | `(value: unknown) => unknown`                          | Copies a record's own members, reading each once and copying each list they hold.          |
 
 ### Factories
 
@@ -506,7 +544,7 @@ For one subject:
 
 1. assert subject shape and reserved-key safety
 2. admit the subject at the door, and on a refusal emit `qualify` with what the door said and go
-   to step 10 with nothing rated
+   to step 12 with the status `incomplete`, nothing rated, and no notice built
 3. qualify what it admitted against the optional private aggregate projection
    and emit `qualify`
 4. stop if qualification failed
@@ -521,7 +559,7 @@ For one subject:
 13. run optional authority against the private outcome projection, unless the status is
     `incomplete`, whose outcome holds no answer to read
 14. build and emit limit determinations
-15. derive the optional decision
+15. derive the optional disposition
 16. emit `decide` when present
 17. emit `execute`
 
@@ -531,7 +569,7 @@ eligibility itself was valid.
 When `ProgramDefinition.rating` is omitted, line selection reads an empty line list,
 rating is always skipped, and `rating` stays `undefined` for the whole execution —
 the program is eligibility-only and the rater is never invoked, yet the remaining
-steps (notices, status, authority, decision) still run.
+steps (notices, status, authority, disposition) still run.
 
 ### Qualification is terminal
 
@@ -547,7 +585,7 @@ result.success // true — a valid ineligible outcome still succeeds
 ```
 
 `ineligible` and `referral` are outcomes, not technical failures, so they do not make
-`ProgramResult.success` false; only a qualification, rating, or authority error does.
+`ProgramResult.success` false; only a refusal or a fault does.
 
 ### Scoped eligibility
 
@@ -583,11 +621,11 @@ A rating failure is not converted into ineligibility:
 - the failed line amount remains absent
 - rating evidence remains nested
 - program status becomes `unrated`
-- program success becomes false because execution encountered technical errors
+- program success becomes false, and each refusal's path opens with `rating` and its line
 - authority receives `rated: true` and `status: 'unrated'`
-- authority still runs and may emit `limit` determinations; the `decision` is suppressed because `status` is `unrated` (a decision gate, listed later)
+- authority still runs and may emit `limit` determinations; the `disposition` is suppressed because `status` is `unrated` (a disposition gate, listed later)
 
-Scoped referral keeps global eligibility `eligible` while status remains `referral`, so a clean authority still yields an `approved` decision.
+Scoped referral keeps global eligibility `eligible` while status remains `referral`, so a clean authority still yields an `approved` disposition.
 
 ### Notices
 
@@ -595,8 +633,8 @@ Notices are unconditional authored output. They:
 
 - are emitted whether the subject is eligible or terminal
 - may carry a scope for presentation
-- never affect eligibility, status, line selection, or decision
-- interpolate against the original subject
+- never affect eligibility, status, line selection, or disposition
+- carry `message` as the authored text split at its tokens, each slot the raw value the door admitted
 - are represented as `Determination` with `effect: 'notice'`
 
 ### Authority
@@ -604,21 +642,21 @@ Notices are unconditional authored output. They:
 Authority is optional and runs last, over a private `outcome` projection of the
 assembled result — its id, eligibility, status, whether it rated, total, and scoped
 eligibility — never the mutable internal state of either sibling engine. Applied
-authority rules become `limit` determinations. A `decision` is present only when
+authority rules become `limit` determinations. A `disposition` is present only when
 every gate holds:
 
 1. an authority definition exists on the program
-2. execution succeeded — qualification, rating (when it ran), and authority all produced no errors
+2. execution succeeded — the result holds no refusal and no fault
 3. no `limit` determination applied
 4. status is not `unrated`
 
-A technically-failed qualification therefore never yields a decision, even when an
+A technically-failed qualification therefore never yields a disposition, even when an
 authority definition exists and would otherwise fire cleanly.
 
-The decision is deterministic in global eligibility (`eligible → approved`,
+The disposition is deterministic in global eligibility (`eligible → approved`,
 `ineligible → denied`, `referral → submitted`), preserving the distinction between
 approved-with-conditions and denied — a scoped restriction can yield
-`status: 'conditional'` with `decision: 'approved'`.
+`status: 'conditional'` with `disposition: 'approved'`.
 
 ### Aggregate execution
 
@@ -636,11 +674,11 @@ For a subject array:
 9. convert applied rules to batch `limit` determinations
 10. emit `aggregate`
 
-The aggregate-gate evaluation's `trace` and `errors` fold into
-`AggregateResult.trace` / `AggregateResult.errors` alongside every subject's own, and
-`AggregateResult.success` additionally requires the gate evaluation to have produced
-no errors — a gate evaluation failure fails the batch result even when every subject
-execution succeeded.
+The aggregate-gate evaluation's `trace` and refusals fold into
+`AggregateResult.trace` / `AggregateResult.refusals` after every subject's own, in subject
+order, and a gate evaluation that refuses fails the batch result even when every subject
+execution succeeded. A gate's refusals open with `aggregate`, and a subject's keep the paths
+they have on that subject.
 
 While the door has refused any subject the sums are not the batch's, so no subject reads the
 `aggregate` projection and no gate runs. Such a batch fails, and its `sums` hold only what was
@@ -674,7 +712,7 @@ carries either key is rejected with `ProgramError('RESERVED')` before qualificat
 Status is explicit policy, not an opaque severity reducer. It resolves in this order:
 
 1. global ineligible
-2. a fault on an input the answer needs → `incomplete`, with eligibility `referral` and no decision
+2. a fault on an input the answer needs → `incomplete`, with eligibility `referral` and no disposition
 3. global or scoped referral
 4. `ProgramDefinition.rating` is omitted (eligibility-only program) → `conditional` under an applied condition or scoped restriction, otherwise `eligible`, never `unrated`
 5. no successful rating, an authored rating with zero lines included → `unrated`
@@ -684,20 +722,20 @@ Status is explicit policy, not an opaque severity reducer. It resolves in this o
 `incomplete` is the question a caller can answer, and `faults` names what to ask for: the door's
 refusals, and any input a rule or a factor could not read. A later restriction still outranks it.
 `referral` stays what a rule refers. A read of the `aggregate` projection is the program's own, so it
-fails the run and asks nobody, and so does anything an authority could not read: write
+is an `unread` refusal and asks nobody, and so is anything an authority could not read: write
 `and(outcome.rated equals true, outcome.total above 100)` so the read is only reached when it holds.
 
-### Decision
+### Disposition
 
-`Decision` is authority output:
+`Disposition` is authority output:
 
-| Eligibility  | Decision    |
+| Eligibility  | Disposition |
 | ------------ | ----------- |
 | `eligible`   | `approved`  |
 | `ineligible` | `denied`    |
 | `referral`   | `submitted` |
 
-No decision is emitted without an authority definition.
+No disposition is emitted without an authority definition.
 
 ### The door
 
@@ -724,14 +762,72 @@ refuse a malformed declaration such as `shape: 42`.
 - valid ineligibility can succeed
 - valid referral can succeed
 - an `incomplete` result fails
-- qualification errors fail
-- rating errors fail
-- authority errors fail
+- a refusal of any part fails
 - notices do not fail
 - a deliberately unrated result caused only by scoped exclusions can succeed
 
-`AggregateResult.success` requires every subject execution to succeed and the batch
-aggregate-gate evaluation (when configured) to have produced no errors.
+`ProgramResult.success` and `AggregateResult.success` are false exactly when `refusals` or `faults`
+holds an entry.
+
+### Refusals
+
+A refusal is a `ReasonRefusal` of `@orkestrel/reason`: a `cause` and the members that locate it. Its
+`path` opens with the part, a member of `PROGRAM_PARTS`, and keeps the part's own path after it:
+
+| Part            | Opens the path of                                                                  | What follows                  |
+| --------------- | ---------------------------------------------------------------------------------- | ----------------------------- |
+| `qualification` | the qualification's refusals, and what the program's door refused that is no fault | the pass id, for a pass       |
+| `rating`        | the rating's refusals                                                              | the line id, for a line       |
+| `authority`     | the authority's refusals                                                           | nothing: the `rule` names one |
+| `aggregate`     | the gates' refusals, and a subject that failed and named nothing                   | nothing: the `rule` names one |
+
+The nested `qualification` and `rating` hold their own refusals, with their own paths. A faulted
+input is in `faults` and nowhere else. The program gives these causes itself:
+
+- `unread` — a pass, a factor, an authority, or a gate read the run's own projection (`aggregate.*`
+  or `outcome.*`) and found nothing it could use, or an authority's own shape refused it. `field`
+  names the read, and a check that made it gives `rule`, or `group` and `factor`, with `operator` and
+  `actual`.
+- `silent` — a part failed and named no refusal and no fault. Each part is checked, so a silent
+  authority is named beside a qualification that refused.
+- `malformed` — a part's success contradicts its own answer or its definition: it stands beside a
+  refusal, a fault, a rule left unread, a derivation or a line that failed, or a value or a total that
+  is not finite; or it omits a ruling or a quantitative pass, an enabled rule, a line, or an enabled
+  group or factor, each named by its id; or it answers a line it was not asked for; or it lists one id
+  twice among its rules, findings, derivations, lines, groups, or factors, whatever the entries hold. So is an
+  authority's or a gate's `met` rule the definition does not hold, which would otherwise be a limit
+  lost in silence.
+
+A part's verdict is computed once. The nested `qualification`, each of its derivations, the nested
+`rating`, and each of its worksheets have `success` false exactly when their own `refusals` or `faults`
+holds an entry, the refusal of a contradiction included. A failed qualification that claimed `eligible`
+reads `referral`, a failed line holds no `amount`, and a failed rating holds no `total`.
+
+```ts
+const authority = createLogicalDefinition('authority', 'Authority', [
+	createRule(
+		'high',
+		[createAtom(['outcome', 'total'], 'above', 100)],
+		createAtom('reviewed', 'equals', true),
+	),
+])
+const program = createProgram(
+	buildProgramDefinition('unrated', 'Unrated program', qualification, undefined, {
+		notices: [buildNotice('audit', 'Audit for {{id}}')],
+		authority,
+	}),
+)
+
+const result = program.execute({ id: 'risk-1', licensed: true })
+result.success // false
+result.refusals // [{ cause: 'unread', path: ['authority'], rule: 'high', field: ['outcome', 'total'], operator: 'above' }]
+result.determinations[0]?.message // ['Audit for ', { field: ['id'], actual: 'risk-1' }]
+
+program.destroy()
+```
+
+A limit's slots read the record its rule read, so their fields open with `outcome` or `aggregate`.
+Hand the definition and the result to `narrate` of `@orkestrel/interpret` for the sentences.
 
 ### Ownership
 
@@ -787,7 +883,7 @@ conclusion field. Ruling message tokens are checked against that root shape. An 
 only the computed outcome projection or its own derived conclusions; subject fields and unknown
 outcome fields are refused at validation. The projection declares `id`, `eligibility`, `status`,
 `rated`, `total`, and `scopes` keyed by rating-line id. A declared field can still be absent at
-execution: `total` is absent when rating did not run, and an unread authority produces no decision.
+execution: `total` is absent when rating did not run, and an unread authority produces no disposition.
 
 `Program.validate` (`validateProgramDefinition`) checks:
 
@@ -969,7 +1065,7 @@ const definition = buildProgramDefinition('standard', 'Standard', qualification,
 })
 ```
 
-A conditional result receives a `limit` determination and no decision.
+A conditional result receives a `limit` determination and no disposition.
 
 ### Aggregate qualification
 
@@ -1062,7 +1158,7 @@ const program = createProgram(definition, {
 		qualify: (result) => audit.qualification(result),
 		rate: (result) => audit.rating(result),
 		determine: (result) => audit.determination(result),
-		decide: (decision, result) => audit.decision(decision, result),
+		decide: (disposition, result) => audit.disposition(disposition, result),
 		execute: (result) => audit.program(result),
 		aggregate: (result) => audit.aggregate(result),
 	},
@@ -1070,11 +1166,72 @@ const program = createProgram(definition, {
 })
 ```
 
+## Migration: wording is interpret's, and dispositions
+
+A program says why it refused in typed state, and `@orkestrel/interpret` words it. The model-running
+sense of "decision" belongs to the packages that run models, so this package names an authority's
+outcome a disposition. Change each caller as follows:
+
+- Read `refusals` where a `ProgramResult` or an `AggregateResult` gave `errors`. A fault is in `faults`
+  alone, so a count of one list says nothing about the other: `success` is false exactly when either
+  holds an entry. Validation results keep `errors` and `warnings`.
+- Branch on `refusal.cause` where code compared a text, and tell the authority's refusals by
+  `path[0]`, which is `authority`.
+- Read an `unread` refusal where `errors` held a read of `aggregate` or `outcome` that `faults` left
+  out.
+- Read `determination.checks` where a determination gave `premises`: a `CheckResult` of
+  `@orkestrel/reason` holds the authored check as `check`, what it read as `actual`, and its `state`.
+- Read `determination.message` as a list of texts and `MessageSlot` values of `@orkestrel/qualifier`
+  where it was a filled string. A slot's value is raw, so a number carries no thousands separator and
+  an absent value is `undefined`.
+- Put labels in interpret's glossary where an option or a parameter carried them. Each of these left:
+  the `labels` key of `ProgramOptions`, which `createProgram` and the `Program` constructor take; the
+  `labels` key of `ProgramManagerOptions`, which `createProgramManager` and the `ProgramManager`
+  constructor take; and the `labels` parameter of `buildLimitDeterminations`, its fourth.
+- Pass these parameters and option keys in their changed shapes: the `determinations` parameter of
+  `buildProgramResult` and `buildAggregateResult` takes `checks` and a split `message`; the `subjects`
+  parameter of `buildAggregateResult` and the `result` parameter of `buildOutcomeProjection`,
+  `tallySubject`, `projectProgramResult`, and `projectAggregateResult` take `refusals`; the `admission`
+  parameter of `buildRefusedQualification`, and the `admission` key of the `options` parameter of
+  `buildProgramResult`, take a `SubjectAdmission` with `refusals`; and the `qualification` and `rating`
+  parameters of `buildProgramResult` and `deriveStatus`, the `result` parameter of
+  `buildLimitDeterminations` and `isSettledResult`, the `authority` key of the `options` parameter of
+  `buildProgramResult`, and the `gates` key of that of `buildAggregateResult` take the results of the
+  qualifier, rater, and reason releases this one pins.
+- Expect `buildProgramResult` to settle the `qualification` and `rating` it is given, and to refuse the
+  `authority` key, and `buildAggregateResult` the `gates` key, as `malformed` where the definition
+  declares none.
+- Read `refusals` in place of `errors`, `checks` in place of `premises`, and a list in place of a string
+  `message` through `isDetermination`, `isProgramResult`, `isAggregateResult`, `determinationShape`,
+  `programResultShape`, `aggregateResultShape`, `programResultContract`, and `aggregateResultContract`.
+  A stored result of an earlier release fails each.
+- Expect a part whose success contradicts its answer, omits a rule, a group, or a line of its
+  definition, or lists one id twice, to refuse as `malformed`, and an authority's `met` rule that its definition does not hold
+  to refuse with its `rule`. Earlier releases dropped that rule and could approve.
+- Expect `result.qualification` and `result.rating`, and what the `qualify` and `rate` events carry, to
+  be the program's own settled copies. An injected part's own object, and a member its contract does
+  not name, no longer pass through.
+- Expect a validation result that is not valid and names no error to be refused as an invalid one.
+- Rename each export in the following table.
+- Read `disposition` where a `ProgramResult` gave `decision`. Rewrite the key of a stored result:
+  `programResultContract` refuses one that holds `decision`, and `isProgramResult` admits it with no
+  disposition.
+- Keep the `decide` event as it was. Its first argument, which was labeled `decision`, is the
+  `disposition`.
+
+| Before                  | After                      |
+| ----------------------- | -------------------------- |
+| `Decision`              | `Disposition`              |
+| `DECISIONS`             | `DISPOSITIONS`             |
+| `ELIGIBILITY_DECISIONS` | `ELIGIBILITY_DISPOSITIONS` |
+| `decideEligibility`     | `eligibilityToDisposition` |
+| `isDecision`            | `isDisposition`            |
+
 ## Tests
 
 Tests mirror the source structure under `tests/src/core` —
-`validators.test.ts`, `helpers.test.ts`, and `factories.test.ts` for the centralized
-surfaces, `programs/Program.test.ts` and `programs/ProgramManager.test.ts` for the
+`validators.test.ts`, `helpers.test.ts`, `cloners.test.ts`, and `factories.test.ts` for the
+centralized surfaces, `programs/Program.test.ts` and `programs/ProgramManager.test.ts` for the
 entities, and the reserved `integration.test.ts` for cross-entity composition — and
 use real qualifier, rater, and reason instances rather than mocks.
 
@@ -1085,16 +1242,19 @@ rates a globally ineligible, referred, or failed subject; rates only eligible sc
 and skips rating when no scope remains; passes the original subject to the rater;
 keeps the aggregate projection private to qualification; preserves nested
 qualification findings and rating worksheets; derives conditional, referral, and
-unrated status; runs authority last and omits the decision when a limit applies,
-status is `unrated`, or execution technically failed; maps eligibility to decision;
+unrated status; runs authority last and omits the disposition when a limit applies,
+status is `unrated`, or execution technically failed; maps eligibility to disposition;
 emits events in contract order; destroys only owned dependencies; rejects reserved
 subject keys and post-destroy calls; and never mutates definitions, subjects, or
 sibling results.
 
-The hardened suite additionally proves: an aggregate-gate evaluation error fails and
-surfaces on `AggregateResult`; a technically-failed qualification never yields a
-decision even with a clean authority; eligibility-only programs resolve status and
-decisions correctly, never call the rater, and still tally correctly in a batch;
+The hardened suite additionally proves: an aggregate-gate evaluation refusal fails and
+surfaces on `AggregateResult`; each way a borrowed qualifier, rater, authority, or gate
+contradicts itself, omits a part of its definition, or fails in silence is refused under
+its part; each answer is read once, at every depth, so one that changes between reads
+gives one verdict; each `actual` crosses on its own budget; a technically-failed qualification never yields a
+disposition even with a clean authority; eligibility-only programs resolve status and
+dispositions correctly, never call the rater, and still tally correctly in a batch;
 batch execution rejects a reserved-key subject before any work runs; an all-lines
 scoped-out subject resolves `unrated`; listener throws are isolated through each
 entity's `error` handler; `destroy`/`execute` reentrancy from within a listener, and
@@ -1106,9 +1266,17 @@ subjects carrying `__proto__` / `constructor` keys never pollute a prototype;
 aggregate numeric edges (`NaN`, `Infinity`, non-numeric, and absent values all
 contribute zero; nested field paths sum correctly) plus group-key coercion
 collisions, first-seen group order, large batches, and duplicate subject ids are all
-covered; validation branch messages match exactly; notice interpolation handles a
-missing token, nested paths, and en-US thousands grouping; and a limit determination
-for a description-less rule omits `message`.
+covered; validation branch messages match exactly; a notice's slots hold a missing
+token, a nested path, and a raw number; and a limit determination for a
+description-less rule omits `message`.
+
+### Refusals and the ownership proof
+
+`tests/src/core/integration.test.ts` runs a refused program for each cause and asserts that its
+refusals open with a part, that each read of the run's own projection is `unread` with what located
+it, and that a faulted input is a fault and nothing else. Its ownership proof finds every text of
+every result outside `trace` in what the run read, and no barrel name opens with `render` or
+`interpolate`.
 
 ### No-rate and original-subject proofs
 
@@ -1173,11 +1341,11 @@ comments claim.
 8. Keep aggregate and outcome projections private.
 9. Preserve sibling results as nested values.
 10. Derive status explicitly, not through opaque precedence reduction.
-11. Treat decisions as authority output.
+11. Treat dispositions as authority output.
 12. Keep notices informational.
 13. Share dependencies deliberately and document ownership.
 14. Return fresh objects and defensive arrays.
-15. Reserve throws for caller misuse and lifecycle errors.
+15. Reserve throws for caller misuse and lifecycle errors, and refuse a run in typed state.
 16. Add no unsolicited dependency.
 17. Keep helpers pure and self-descriptive.
 18. Keep program management separate from execution.
