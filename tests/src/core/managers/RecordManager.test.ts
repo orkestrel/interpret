@@ -49,7 +49,7 @@ describe('RecordManager', () => {
 		expect(notes.count).toBe(0)
 	})
 
-	it('remove() with no argument clears the collection', () => {
+	it('clears the collection when called with no argument', () => {
 		const notes = createInterpretNotes()
 		addInterpretNote(notes, 'a', '1')
 		notes.remove()

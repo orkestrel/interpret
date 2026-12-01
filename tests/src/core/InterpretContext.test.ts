@@ -39,7 +39,7 @@ describe('InterpretContext', () => {
 		expect(context.previous().map((result) => result.text)).toEqual(['turn-2', 'turn-3', 'turn-4'])
 	})
 
-	it('cap>=3 preserves carry-over reads within the window and drops what falls outside it', () => {
+	it('preserves carry-over reads within a window of 3 and drops what falls outside it', () => {
 		const context = new InterpretContext({ history: 3 })
 		context.add(
 			buildInterpretation({
@@ -86,7 +86,7 @@ describe('InterpretContext', () => {
 		expect(context.entities().map((entity) => entity.name)).toEqual(['income', 'score', 'coverage'])
 	})
 
-	it('clear resets history and registries without tearing the context down', () => {
+	it('resets history and registries on clear without tearing the context down', () => {
 		const context = new InterpretContext({ session: 's1', history: 16 })
 		context.add(buildInterpretation())
 		context.subjects.add({ age: 25 })

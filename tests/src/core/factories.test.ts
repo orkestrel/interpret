@@ -49,7 +49,7 @@ import {
 // value space (the runtime assertions below).
 
 describe('interprets barrel — value-space sample resolves', () => {
-	it('every sampled export is defined', () => {
+	it('defines every sampled export', () => {
 		expect(createInterpret).toBeDefined()
 		expect(createNormalizer).toBeDefined()
 		expect(createExtractor).toBeDefined()

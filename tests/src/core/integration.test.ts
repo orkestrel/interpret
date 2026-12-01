@@ -20,7 +20,7 @@ import {
 // corpus pins, full provenance, and determinism + digest-replay.
 
 describe('interprets integration', () => {
-	it('forward: natural language → structured subject + definition', () => {
+	it('interprets natural language forward to a structured subject and definition', () => {
 		const interpret = buildCorpusInterpret()
 		const result = interpret.interpret('calculate insurance age 25')
 		expect(result.intent).toEqual({ action: 'calculate', domain: 'insurance', confidence: 1 })
@@ -72,7 +72,7 @@ describe('interprets integration', () => {
 		interpret.destroy()
 	})
 
-	it('numeric corpus: negation in the clause prevents an age claim', () => {
+	it('prevents an age claim when negation appears in the clause', () => {
 		const interpret = buildCorpusInterpret()
 		const result = interpret.interpret('calculate insurance age 25 no accidents')
 		expect(result.subject).toBeUndefined()
@@ -82,7 +82,7 @@ describe('interprets integration', () => {
 		interpret.destroy()
 	})
 
-	it('numeric corpus: intervening words leave a complex sentence asking', () => {
+	it('keeps a complex sentence asking when words intervene between terms', () => {
 		const interpret = buildCorpusInterpret([buildEligibilityRecipe()])
 		const result = interpret.interpret('check if a 25 year old with a 720 credit score qualifies')
 		expect(result.subject).toBeUndefined()
@@ -90,7 +90,7 @@ describe('interprets integration', () => {
 		interpret.destroy()
 	})
 
-	it('numeric corpus: "$50,000" parses to 50000 and lands on its anchored field', () => {
+	it('parses "$50,000" to 50000 and lands it on its anchored field', () => {
 		const interpret = buildCorpusInterpret([
 			buildInterpretRecipe({ mappings: [{ entity: 'income', aliases: [], field: 'income' }] }),
 		])
@@ -99,7 +99,7 @@ describe('interprets integration', () => {
 		interpret.destroy()
 	})
 
-	it('numeric corpus: a statistics turn keeps its collected array and derives no field of its own', () => {
+	it('keeps the collected array on a statistics turn and derives no field of its own', () => {
 		const interpret = buildCorpusInterpret([buildStatisticsRecipe()])
 		expect(interpret.interpret('compute statistics value 42').subject?.value).toEqual([42])
 		expect(interpret.interpret('compute statistics value 10 20 30').subject).toBeUndefined()
@@ -109,7 +109,7 @@ describe('interprets integration', () => {
 		interpret.destroy()
 	})
 
-	it('numeric corpus: a declared computation aggregates the collected array by element', () => {
+	it('aggregates the collected array by element through a declared computation', () => {
 		const interpret = buildCorpusInterpret([
 			buildStatisticsRecipe({
 				computations: [
@@ -133,7 +133,7 @@ describe('interprets integration', () => {
 		interpret.destroy()
 	})
 
-	it('provenance: every built subject field carries a FieldMapping', () => {
+	it('carries a FieldMapping on every built subject field', () => {
 		const interpret = buildCorpusInterpret()
 		const result = interpret.interpret('calculate insurance age 25')
 		const subjectFields = Object.keys(result.subject ?? {}).sort()
@@ -143,7 +143,7 @@ describe('interprets integration', () => {
 		interpret.destroy()
 	})
 
-	it('event pins: interpret once, error zero on a happy turn', () => {
+	it('emits interpret once and error zero times on a happy turn', () => {
 		const interpret = buildCorpusInterpret()
 		const events = createRecorders<InterpretEventMap, 'interpret' | 'error'>(interpret.emitter, [
 			'interpret',
@@ -155,13 +155,13 @@ describe('interprets integration', () => {
 		interpret.destroy()
 	})
 
-	it('determinism + replay: same text + same recipe version reproduces the same digest', () => {
+	it('reproduces the same digest for the same text and recipe version', () => {
 		const first = buildCorpusInterpret().interpret('calculate insurance age 25')
 		const second = buildCorpusInterpret().interpret('calculate insurance age 25')
 		expect(second.digest).toBe(first.digest)
 	})
 
-	it('replay: a recipe content change bumps the version and changes the digest', () => {
+	it('bumps the version and changes the digest when recipe content changes', () => {
 		const interpret = buildCorpusInterpret()
 		const before = interpret.interpret('calculate insurance age 25').digest
 		interpret.add(buildInsuranceRecipe({ name: 'Renamed' }))
@@ -170,7 +170,7 @@ describe('interprets integration', () => {
 		interpret.destroy()
 	})
 
-	it('run-twice determinism: the same interpreter yields identical structure for a repeated fresh turn', () => {
+	it('yields identical structure across repeated runs on a fresh turn', () => {
 		const one = buildCorpusInterpret().interpret('compute statistics 10 20 30')
 		const two = buildCorpusInterpret().interpret('compute statistics 10 20 30')
 		expect(two.subject).toEqual(one.subject)

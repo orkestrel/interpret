@@ -47,6 +47,7 @@ import type {
 	Account,
 	AccountLine,
 	Amendment,
+	ClarifierInterface,
 	Entity,
 	ExtractorInterface,
 	ExtractResult,
@@ -61,6 +62,7 @@ import type {
 	FamilyWorksheetFactor,
 	FamilyWorksheetGroup,
 	Glossary,
+	Intent,
 	Interpretation,
 	RecordStamp,
 	Recipe,
@@ -131,8 +133,9 @@ import {
 	formatField,
 	MATH_OPERATIONS,
 } from '@orkestrel/reason'
+import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
 import { Extractor, Interpret, InterpretContext, RecordManager } from '@src/core'
-import { invokeUnchecked } from '@orkestrel/test'
+import { buildMatrixSubjects, captureError, invokeUnchecked } from '@orkestrel/test'
 import { createContract } from '@orkestrel/contract'
 import { projectValue } from '@orkestrel/reason'
 import * as surface from '@src/core'
@@ -5181,4 +5184,204 @@ export const MERGED_GLOSSARY: {
 		},
 		templates: { intro: 'Welcome {{name}}', close: 'Goodbye', thanks: 'Thank you' },
 	},
+}
+
+/** Lists every lifecycle state of an `Interpret` instance. */
+export const LIFECYCLE_STATES = Object.freeze(['empty', 'seeded', 'destroyed'] as const)
+
+/** Lists every method event checked on the `Interpret` lifecycle matrix. */
+export const LIFECYCLE_EVENTS = Object.freeze([
+	'add',
+	'clear',
+	'interpret',
+	'amend',
+	'destroy',
+] as const)
+
+/** Names a lifecycle state of an `Interpret` instance. */
+export type InterpretLifecycleState = (typeof LIFECYCLE_STATES)[number]
+
+/** Names a lifecycle method event of an `Interpret` instance. */
+export type InterpretLifecycleEvent = (typeof LIFECYCLE_EVENTS)[number]
+
+/** Lists all 15 `(from, event)` cells of `Interpret` lifecycle transitions. */
+export const LIFECYCLE_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects({
+	from: LIFECYCLE_STATES,
+	event: LIFECYCLE_EVENTS,
+})
+
+/** Lists all 16 combinations of `hasDomain`, `hasRecipe`, `tiedBest`, and `meetsFloor`. */
+export const MATCHING_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects({
+	hasDomain: [false, true],
+	hasRecipe: [false, true],
+	tiedBest: [false, true],
+	meetsFloor: [false, true],
+})
+
+/** Evaluates all 16 domain/tie/floor subjects against the real `matchRecipe` helper. */
+export function buildMatchingCases(
+	match: (intent: Intent, recipes: readonly Recipe[], floor: number) => Recipe | undefined,
+): readonly MatrixCase[] {
+	return MATCHING_SUBJECTS.map((subject, index) => {
+		const intent: Intent = {
+			...(subject.hasDomain === true ? { domain: 'arithmetic' } : {}),
+			action: subject.meetsFloor === true ? 'calculate' : 'estimate',
+			confidence: 1,
+		}
+		const recipes: readonly Recipe[] =
+			subject.hasRecipe !== true
+				? [buildInterpretRecipe({ id: 'other', domain: 'other' })]
+				: subject.tiedBest === true
+					? [
+							buildInterpretRecipe({ id: 'a', domain: 'arithmetic', intents: ['calculate'] }),
+							buildInterpretRecipe({ id: 'b', domain: 'arithmetic', intents: ['calculate'] }),
+						]
+					: [buildInterpretRecipe({ id: 'a', domain: 'arithmetic', intents: ['calculate'] })]
+		const selected = match(intent, recipes, 0.75)
+		return {
+			label: `matching-${String(index)}`,
+			subject,
+			observed: { selection: selected === undefined ? 'unmatched' : 'matched' },
+		}
+	})
+}
+
+/** Lists all 24 combinations of `fault`, `underFloor`, `stated`, and `hasUnclaimed`. */
+export const CLARIFIER_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects({
+	fault: ['clear', 'missing', 'other'],
+	underFloor: [false, true],
+	stated: [false, true],
+	hasUnclaimed: [false, true],
+})
+
+/** Evaluates all 24 fault/floor/provenance/unclaimed combinations against a real `Clarifier`. */
+export function buildClarifierCases(clarifier: ClarifierInterface): readonly MatrixCase[] {
+	const intent: Intent = { action: 'calculate', domain: 'arithmetic', confidence: 1 }
+	return CLARIFIER_SUBJECTS.map((subject, index) => {
+		const recipe =
+			subject.fault === 'other'
+				? buildInterpretRecipe({ shape: objectShape({ value: numberShape({ min: 10 }) }) })
+				: buildInterpretRecipe({ shape: objectShape({ value: numberShape() }) })
+		const confidence = subject.underFloor === true ? 0.2 : 0.9
+		const category = subject.stated === true ? 'extracted' : 'carried'
+		const entities: readonly Entity[] =
+			subject.fault === 'missing'
+				? []
+				: [
+						{
+							name: 'value',
+							value: subject.fault === 'other' ? 1 : 10,
+							provenance: { category },
+							confidence,
+						},
+					]
+		const unclaimed: readonly number[] = subject.hasUnclaimed === true ? [99] : []
+		const result = clarifier.clarify(entities, recipe, undefined, intent, unclaimed)
+		const asked = result.ambiguities.find((entry) => entry.field === 'value')
+		return {
+			label: `clarifier-${String(index)}`,
+			subject,
+			observed: {
+				asks: asked === undefined ? 'quiet' : 'asked',
+				candidates: asked !== undefined && asked.candidates.length > 0 ? 'unclaimed' : 'empty',
+			},
+		}
+	})
+}
+
+/** Holds the live `Interpret` instance driven by one lifecycle state scenario. */
+export interface LifecycleScenarioContext {
+	readonly interpret: Interpret
+	readonly recipe: Recipe
+}
+
+/** Builds live `StateScenario` proofs driving real `Interpret` instances across lifecycle transitions. */
+export function buildLifecycleScenarios(): ReadonlyArray<
+	StateScenario<InterpretLifecycleState, InterpretLifecycleEvent, LifecycleScenarioContext>
+> {
+	return [
+		{
+			transition: { name: 'empty add to seeded', from: 'empty', event: 'add', to: 'seeded' },
+			arrange: () => {},
+			act: ({ interpret, recipe }) => {
+				interpret.add(recipe)
+			},
+			assert: ({ interpret, recipe }) => {
+				if (interpret.recipes().length !== 1 || interpret.recipe(recipe.id)?.id !== recipe.id) {
+					throw new Error('Expected recipe stored after add')
+				}
+			},
+		},
+		{
+			transition: { name: 'seeded clear to empty', from: 'seeded', event: 'clear', to: 'empty' },
+			arrange: ({ interpret, recipe }) => {
+				interpret.add(recipe)
+			},
+			act: ({ interpret }) => {
+				interpret.remove()
+			},
+			assert: ({ interpret }) => {
+				if (interpret.recipes().length !== 0) throw new Error('Expected empty registry after clear')
+			},
+		},
+		{
+			transition: {
+				name: 'empty interpret stays empty with NO_RECIPE',
+				from: 'empty',
+				event: 'interpret',
+				to: 'empty',
+			},
+			arrange: () => {},
+			act: ({ interpret }) => {
+				const result = interpret.interpret('calculate insurance age 25')
+				if (result.failures[0]?.code !== 'NO_RECIPE') {
+					throw new Error('Expected NO_RECIPE on empty interpret')
+				}
+			},
+			assert: ({ interpret }) => {
+				if (interpret.recipes().length !== 0) throw new Error('Expected empty registry unchanged')
+			},
+		},
+		{
+			transition: {
+				name: 'seeded interpret completes cleanly and stays seeded',
+				from: 'seeded',
+				event: 'interpret',
+				to: 'seeded',
+			},
+			arrange: ({ interpret, recipe }) => {
+				interpret.add(recipe)
+			},
+			act: ({ interpret }) => {
+				const result = interpret.interpret('calculate insurance age 25')
+				if (result.definition?.id !== 'insurance-auto') {
+					throw new Error('Expected insurance-auto match when seeded')
+				}
+			},
+			assert: ({ interpret }) => {
+				if (interpret.recipes().length !== 1) throw new Error('Expected seeded registry retained')
+			},
+		},
+		{
+			transition: {
+				name: 'seeded destroy to destroyed and idempotent destroy',
+				from: 'seeded',
+				event: 'destroy',
+				to: 'destroyed',
+			},
+			arrange: ({ interpret, recipe }) => {
+				interpret.add(recipe)
+			},
+			act: ({ interpret }) => {
+				interpret.destroy()
+				interpret.destroy()
+			},
+			assert: ({ interpret, recipe }) => {
+				const failure = captureError(() => interpret.add(recipe))
+				if (!surface.isInterpretError(failure) || failure.code !== 'DESTROYED') {
+					throw new Error('Expected DESTROYED after teardown')
+				}
+			},
+		},
+	]
 }

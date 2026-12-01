@@ -63,7 +63,7 @@ describe('RecipeManager', () => {
 		expect(manager.count).toBe(0)
 	})
 
-	it('remove() with no argument clears the registry', () => {
+	it('clears the registry when called with no argument', () => {
 		const manager = new RecipeManager({ recipes: [buildInterpretRecipe()] })
 		manager.remove()
 		expect(manager.count).toBe(0)

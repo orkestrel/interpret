@@ -35,7 +35,7 @@ import {
 describe('standing guard contract table', () => {
 	const table = buildInterpretContractCases()
 	const accounts = [...collectFixtureAccounts(), ...collectEvidenceAccounts()]
-	it('canonical positives and negative controls declare their direction and projection', () => {
+	it('declares direction and projection on canonical positives and negative controls', () => {
 		for (const row of table.definitions) {
 			expect(row.direction).toBe('is implies guard')
 			expect(row.project).toBeUndefined()
@@ -62,15 +62,18 @@ describe('standing guard contract table', () => {
 			expect(row.guard({ ...row.positive, foreign: true })).toBe(true)
 		}
 	})
-	it.each(table.definitions)('$name: generated admissions imply guard without discards', (row) => {
-		const outcomes = Array.from({ length: 100 }, (_, seed) => {
-			const value = row.wire.generate(seededRandom(seed))
-			return { seed, admitted: row.wire.is(value), guarded: row.guard(value) }
-		})
-		expect(outcomes.filter((entry) => !entry.admitted)).toEqual([])
-		expect(outcomes.filter((entry) => !entry.guarded)).toEqual([])
-	})
-	it('producer refusals and number readings cross their wire contracts', () => {
+	it.each(table.definitions)(
+		'implies the guard for generated admissions of $name without discards',
+		(row) => {
+			const outcomes = Array.from({ length: 100 }, (_, seed) => {
+				const value = row.wire.generate(seededRandom(seed))
+				return { seed, admitted: row.wire.is(value), guarded: row.guard(value) }
+			})
+			expect(outcomes.filter((entry) => !entry.admitted)).toEqual([])
+			expect(outcomes.filter((entry) => !entry.guarded)).toEqual([])
+		},
+	)
+	it('sends producer refusals and number readings across their wire contracts', () => {
 		const interpret = buildCorpusInterpret()
 		try {
 			for (const row of REFUSAL_READINGS) {
@@ -98,7 +101,7 @@ describe('standing guard contract table', () => {
 	})
 	// In parts, so that no case nears the timeout on a busy host.
 	it.each(Array.from({ length: 10 }, (_, part) => part))(
-		'T30: every account interpret writes passes its guard and its contract’s round trip, part %i',
+		'passes the guard and contract round trip for every account interpret writes, part %i',
 		(part) => {
 			for (const account of accounts.filter((_, index) => index % 10 === part)) {
 				expect(isAccount(account)).toBe(true)
@@ -114,7 +117,7 @@ describe('standing guard contract table', () => {
 			}
 		},
 	)
-	it('T30: every family account passes its guard and its contract’s round trip', () => {
+	it('passes its guard and contract round trip for every family account', () => {
 		const family = collectFamilyAccounts()
 		expect(family.length + accounts.length).toBeGreaterThan(400)
 		for (const account of family) {
@@ -125,13 +128,13 @@ describe('standing guard contract table', () => {
 		}
 		expect(Math.max(...family.map((entry) => measureLines(entry.lines)))).toBe(ACCOUNT_SHAPE_DEPTH)
 	})
-	it('T30: the accounts read hold a line of every role', () => {
+	it('reads accounts holding a line of every role', () => {
 		expect(accounts.length).toBeGreaterThan(300)
 		expect(new Set(accounts.flatMap((account) => account.lines.map((line) => line.role)))).toEqual(
 			new Set(['verdict', 'reason', 'condition', 'step']),
 		)
 	})
-	it('T30: refuses an account that is missing a member, misnames one, or adds one', () => {
+	it('refuses an account that misses a member, misnames one, or adds one', () => {
 		const [account] = accounts
 		const projected = account === undefined ? undefined : projectAccount(account)
 		if (!isRecord(projected) || !Array.isArray(projected.lines)) throw new Error('No account')
@@ -162,7 +165,7 @@ describe('standing guard contract table', () => {
 		expect(accountContract.is({ ...projected, extra: 1 })).toBe(false)
 		expect(isAccount({ ...projected, extra: 1 })).toBe(true)
 	})
-	it('T30: spells out the lines of every account, and any JSON under a deeper one', () => {
+	it('spells out the lines of every account and any JSON under a deeper one', () => {
 		const chain = buildRuleChain(40)
 		const account = createNarrator().narrate(
 			chain,
@@ -187,7 +190,7 @@ describe('standing guard contract table', () => {
 		const broken = { ...line, lines: [{ role: 'step' }] }
 		expect([one.is(broken), two.is(broken), isAccountLine(broken)]).toEqual([true, false, false])
 	})
-	it('what the amendment contract admits the guard admits, and the other way', () => {
+	it('agrees between the amendment contract and guard', () => {
 		const samples: readonly unknown[] = [
 			{},
 			{ entities: [], removed: [] },

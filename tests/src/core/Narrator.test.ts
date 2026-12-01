@@ -1969,7 +1969,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T1: a refused result states no value and names what it did not read', () => {
+	describe('t1: a refused result states no value and names what it did not read', () => {
 		it('names the missing field of a logical run, and counts nothing', () => {
 			const definition = buildWorkshopRules()
 			const nocost = requireValue(WORKSHOP_SUBJECTS.nocost)
@@ -2538,7 +2538,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T2: a rule prints as holding only when its state is met', () => {
+	describe('t2: a rule prints as holding only when its state is met', () => {
 		it('agrees with the state the fixture gives every rule line of every subject', () => {
 			const definition = buildWorkshopRules()
 			const narrator = new Narrator({ glossary: WORKSHOP_GLOSSARY })
@@ -2602,7 +2602,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T3: a cited set fixes the state', () => {
+	describe('t3: a cited set fixes the state', () => {
 		it('holds for a settled state over every generated tree and assignment, against the engine', () => {
 			const moved = TREE_READINGS.flatMap((readings) =>
 				readings
@@ -2691,7 +2691,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T4: a missing number is explained by its evidence', () => {
+	describe('t4: a missing number is explained by its evidence', () => {
 		it('names the unmet check of a gated factor, and prints no number for it', () => {
 			const score = buildWorkshopScore()
 			const silver = requireValue(WORKSHOP_SCORES.silver)
@@ -3259,7 +3259,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T5: no blank and no guess', () => {
+	describe('t5: no blank and no guess', () => {
 		it('prints one whole line everywhere across the fixtures', () => {
 			const rules = buildWorkshopRules()
 			const score = buildWorkshopScore()
@@ -3529,7 +3529,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T6: one field formats one way', () => {
+	describe('t6: one field formats one way', () => {
 		it('prints one value alike in a fact, an expected value, a list, a solution, and a subject', () => {
 			const narrator = new Narrator({ glossary: WORKSHOP_GLOSSARY })
 			const definition = createLogicalDefinition('d', 'D', [
@@ -3631,7 +3631,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T7: a supplied word keeps its case', () => {
+	describe('t7: a supplied word keeps its case', () => {
 		it('prints a label, a rule name, and a value byte for byte', () => {
 			const definition = createLogicalDefinition('d', 'the LOAN', [
 				createRule('r', [createAtom('tier', 'equals', 'gOLD')], createAtom('ok', 'equals', true), {
@@ -3720,7 +3720,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T8: a count names what it counts', () => {
+	describe('t8: a count names what it counts', () => {
 		it('counts the met rules of the enabled ones, beside a goal', () => {
 			const definition = createLogicalDefinition('d', 'Loan', [
 				createRule('a', [createAtom('n', 'above', 1)], createAtom('a', 'equals', true)),
@@ -3780,7 +3780,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T8: a count reads for any number', () => {
+	describe('t8: a count reads for any number', () => {
 		it('names what it counts at 0, 1, and 5, alone and with the rules that apply', () => {
 			const narrator = new Narrator()
 			const counts = [0, 1, 5].map((total) => {
@@ -3811,7 +3811,7 @@ describe('Narrator', () => {
 	})
 
 	// T13. Each fault is the subject door's own, or the engine's over a check.
-	describe('T13: a fault states what its fault holds', () => {
+	describe('t13: a fault states what its fault holds', () => {
 		const door = createSubjectDoor()
 		const narrator = new Narrator({
 			glossary: {
@@ -4048,7 +4048,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T14: a number refusal has a sentence', () => {
+	describe('t14: a number refusal has a sentence', () => {
 		const shape = objectShape({
 			rate: numberShape(),
 			years: numberShape(),
@@ -4141,7 +4141,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T9: one word is overridable alone', () => {
+	describe('t9: one word is overridable alone', () => {
 		it('changes only the sentences of one comparison in one wording', () => {
 			const definition = buildWorkshopRules()
 			const shipped = new Narrator({ glossary: WORKSHOP_GLOSSARY })
@@ -4190,7 +4190,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T10: a missing domain word is reported', () => {
+	describe('t10: a missing domain word is reported', () => {
 		it('reports exactly the removed label, unit, format, and name, from audit and on the lines', () => {
 			const rules = buildWorkshopRules()
 			const definition = {
@@ -4609,7 +4609,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe("T15: the guide's table is the definition's table", () => {
+	describe("t15: the guide's table is the definition's table", () => {
 		it('prints every entry of a lookup as the value the engine gives its key, and the fallback as that of any other', () => {
 			const tables: ReadonlyArray<Readonly<Record<string, number>>> = [
 				{ oak: 12.5, pine: 8, 'a: b': -3 },
@@ -4702,7 +4702,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe("T16: a worksheet's changes account for its number", () => {
+	describe("t16: a worksheet's changes account for its number", () => {
 		it('words each operation as plain arithmetic that gives the engine its value', () => {
 			for (const [operation, value, operand, text, changed] of TRANSFORM_READINGS) {
 				const definition = createQuantitativeDefinition('d', 'D', [
@@ -4964,7 +4964,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T17: an equation prints its own tree', () => {
+	describe('t17: an equation prints its own tree', () => {
 		const names = new Map([
 			['first amount', 'a'],
 			['second amount', 'b'],
@@ -5075,7 +5075,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T18: a derived fact prints its own terms and confidence', () => {
+	describe('t18: a derived fact prints its own terms and confidence', () => {
 		const { predicates } = WORKSHOP_GLOSSARY
 
 		it('states each derived fact of a forward run, every term in its order, with a confidence below 1', () => {
@@ -5557,7 +5557,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T25: every refusal names its cause, and states only what it holds', () => {
+	describe('t25: every refusal names its cause, and states only what it holds', () => {
 		const runs = buildRefusedRuns()
 		const narrator = new Narrator({ glossary: REFUSED_GLOSSARY })
 
@@ -5660,7 +5660,7 @@ describe('Narrator', () => {
 		})
 	})
 
-	describe('T27: a proof’s lines are its steps', () => {
+	describe('t27: a proof’s lines are its steps', () => {
 		const steps = createDeductiveDefinition(
 			'family',
 			'Family',
@@ -5699,7 +5699,7 @@ describe('Narrator', () => {
 		}
 		const narrator = new Narrator({ glossary: { labels: { member: 'Member' }, predicates } })
 
-		it('in order, each naming its deduction, the last stating the result’s fact', () => {
+		it('lists each line in order, naming its deduction and stating the final fact', () => {
 			const result = REASON.reason({ member: 'gold' }, steps)
 			if (!isDeductiveResult(result)) throw new Error('Expected a deductive result')
 			const account = narrator.narrate(steps, result)
@@ -5720,7 +5720,7 @@ describe('Narrator', () => {
 			).toEqual([])
 		})
 
-		it('in no text that calls one possible, whatever the run', () => {
+		it('emits no text calling a deduction possible across any run', () => {
 			const accounts = collectFixtureAccounts()
 			const lines = accounts.flatMap((account) => account.lines)
 			for (const line of lines) lines.push(...line.lines)

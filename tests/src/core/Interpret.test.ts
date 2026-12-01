@@ -651,7 +651,7 @@ describe('Interpret', () => {
 		})
 	})
 
-	describe('NO_RECIPE gate', () => {
+	describe('nO_RECIPE gate', () => {
 		it('yields an explicit incomplete result with a field:intent ambiguity, never a fallback recipe', () => {
 			const interpret = new Interpret({
 				recipes: [buildInsuranceRecipe()],
@@ -704,7 +704,7 @@ describe('Interpret', () => {
 		})
 	})
 
-	describe('LOW_CONFIDENCE gate', () => {
+	describe('lOW_CONFIDENCE gate', () => {
 		it('honors the configured floor: a matched recipe with sub-floor intent is incomplete, entities still assigned', () => {
 			const weakExtractor: ExtractorInterface = createWeakInterpretExtractor()
 			const interpret = new Interpret({
@@ -804,14 +804,14 @@ describe('Interpret', () => {
 	})
 
 	describe('reverse direction', () => {
-		it('describe delegates to its owned narrator', () => {
+		it('delegates describe to its owned narrator', () => {
 			const interpret = new Interpret()
 			const definition = buildInterpretRecipe().definition
 			expect(interpret.describe(definition)).toEqual(createNarrator().describe(definition))
 			interpret.destroy()
 		})
 
-		it('narrate delegates to its owned narrator', () => {
+		it('delegates narrate to its owned narrator', () => {
 			const interpret = new Interpret()
 			const reason = createReason({ reasoners: [createSymbolicReasoner()] })
 			const definition = createSymbolicDefinition('r', 'R', [
@@ -976,7 +976,7 @@ describe("Interpret — the recipe's shape", () => {
 		repairing.destroy()
 	})
 
-	it('a value the shape refuses leaves no subject', () => {
+	it('leaves no subject for a value the shape refuses', () => {
 		const interpret = new Interpret({
 			recipes: [
 				buildInsuranceRecipe({
@@ -993,7 +993,7 @@ describe("Interpret — the recipe's shape", () => {
 		interpret.destroy()
 	})
 
-	it('a computed field is trusted no more than the least of what it read', () => {
+	it('trusts a computed field no more than the least of what it read', () => {
 		const interpret = new Interpret({
 			history: 16,
 			recipes: [
@@ -1028,7 +1028,7 @@ describe("Interpret — the recipe's shape", () => {
 			{ mappings: [], computations: [{ field: 'y', expression: createConstant(1) }] },
 			'Field "y" is computed, and the shape does not declare it',
 		],
-	])('add refuses %s', (_name, overrides, message) => {
+	])('refuses to add %s', (_name, overrides, message) => {
 		const interpret = new Interpret()
 		const bad = { ...recipe, ...overrides }
 		const error = captureError(() => invokeUnchecked<unknown>(interpret, interpret.add, [bad]))
@@ -1038,7 +1038,7 @@ describe("Interpret — the recipe's shape", () => {
 		interpret.destroy()
 	})
 
-	it('add and the recipes option refuse what is no recipe', () => {
+	it('refuses what is no recipe in add and the recipes option', () => {
 		const interpret = new Interpret()
 		const error = captureError(() =>
 			invokeUnchecked<unknown>(interpret, interpret.add, [{ id: 'r' }]),
@@ -1060,7 +1060,7 @@ describe("Interpret — the recipe's shape", () => {
 		expect(isInterpretError(refused) ? refused.code : undefined).toBe('DEFINITION')
 	})
 
-	it("add refuses a default on a required key, through the shape's own scan", () => {
+	it("refuses to add a default on a required key through the shape's own scan", () => {
 		const interpret = new Interpret()
 		const bad = {
 			...recipe,
@@ -1077,7 +1077,7 @@ describe("Interpret — the recipe's shape", () => {
 })
 
 describe('Interpret — a result crossing a boundary', () => {
-	it("an interpretation's projection passes its contract, complete or not", () => {
+	it("passes its contract on an interpretation's projection, complete or not", () => {
 		const interpret = new Interpret({
 			recipes: [
 				buildInsuranceRecipe({
@@ -1101,7 +1101,7 @@ describe('Interpret — a result crossing a boundary', () => {
 		interpret.destroy()
 	})
 
-	it('a recipe the contract admits is one the guard admits', () => {
+	it('admits every contract-admitted recipe through the guard', () => {
 		const contract = createRecipeContract()
 		const recipe = buildInsuranceRecipe()
 		expect(contract.is(recipe)).toBe(true)
@@ -1136,7 +1136,7 @@ describe('Interpret — which recipe was chosen', () => {
 		interpret.destroy()
 	})
 
-	it('a tie between recipes asks, and never takes the first added', () => {
+	it('asks on a tie between recipes and never takes the first added', () => {
 		const interpret = new Interpret({
 			recipes: [buildInsuranceRecipe({ id: 'one' }), buildInsuranceRecipe({ id: 'two' })],
 			extractor: createCorpusExtractor(),
@@ -1231,7 +1231,7 @@ describe('Interpret — what a refusal leaves behind', () => {
 		interpret.destroy()
 	})
 
-	it('a generator that would throw is never reached while a question is open', () => {
+	it('never reaches a throwing generator while a question is open', () => {
 		const stages = createInterpretStageFailures()
 		const interpret = new Interpret({
 			recipes: [recipe],
@@ -1313,7 +1313,7 @@ describe('Interpret — a recipe that cannot work refuses when added', () => {
 			},
 			'Shape does not compile',
 		],
-	])('%s', (_name, overrides, message) => {
+	])('refuses a bad recipe with %s', (_name, overrides, message) => {
 		const interpret = new Interpret()
 		const error = captureError(() => interpret.add(buildInsuranceRecipe(overrides)))
 		expect(isInterpretError(error) ? error.code : undefined).toBe('DEFINITION')
@@ -1323,7 +1323,7 @@ describe('Interpret — a recipe that cannot work refuses when added', () => {
 })
 
 describe('Interpret — boundaries of what crosses', () => {
-	it('a result with a fault, repairs, and a failed stage passes its contract', () => {
+	it('passes its contract on a result carrying a fault, repairs, and a failed stage', () => {
 		const stages = createInterpretStageFailures()
 		const interpret = new Interpret({
 			recipes: [
@@ -1356,7 +1356,7 @@ describe('Interpret — boundaries of what crosses', () => {
 		failing.destroy()
 	})
 
-	it('what the recipe contract admits the guard admits, setting a nested shape aside', () => {
+	it('admits every recipe through the guard that the contract admits, setting a nested shape aside', () => {
 		const contract = createRecipeContract()
 		for (const seed of Array.from({ length: 40 }, (_, index) => index + 1)) {
 			const generated = contract.generate(seededRandom(seed))
@@ -1454,7 +1454,9 @@ describe('T29: an interpretation amended', () => {
 			const recipe = build()
 			const options = { recipes: [recipe], extractor: createCorpusExtractor() }
 			const reader = new Interpret({ ...options, history: 1 })
-			if (earlier !== undefined) reader.interpret(earlier)
+			for (const textEarlier of earlier === undefined ? [] : [earlier]) {
+				reader.interpret(textEarlier)
+			}
 			const source = freezeFixture(reader.interpret(text))
 			const before = JSON.stringify(source)
 			const context = new InterpretContext({ history: 4 })
@@ -1482,16 +1484,17 @@ describe('T29: an interpretation amended', () => {
 		},
 	)
 
-	it('an amendment of nothing gives the interpretation back, over the corpus', () => {
+	it('returns the interpretation unchanged for an empty amendment over the corpus', () => {
 		const recipes = collectInterpretCorpusRecipes()
 		const interpret = new Interpret({ recipes, extractor: createCorpusExtractor(), history: 1 })
 		for (const first of CONTINUED_TURNS) {
 			const previous = interpret.interpret(first)
 			for (const next of CONTINUED_TURNS) {
 				const read = interpret.interpret(next, { previous })
-				if (read.recipe === undefined) continue
-				expect(interpret.amend(read, {})).toEqual(read)
-				expect(interpret.amend(interpret.amend(read, {}), {})).toEqual(read)
+				for (const matched of read.recipe === undefined ? [] : [read]) {
+					expect(interpret.amend(matched, {})).toEqual(matched)
+					expect(interpret.amend(interpret.amend(matched, {}), {})).toEqual(matched)
+				}
 			}
 		}
 		interpret.destroy()
@@ -1579,7 +1582,7 @@ describe('T29: an interpretation amended', () => {
 		interpret.destroy()
 	})
 
-	it('a low-confidence reading stays gated, with what was supplied beside what was stated', () => {
+	it('keeps a low-confidence reading gated with supplied values beside stated values', () => {
 		const interpret = new Interpret({
 			recipes: [buildInsuranceRecipe()],
 			extractor: createWeakInterpretExtractor(),
@@ -1595,7 +1598,7 @@ describe('T29: an interpretation amended', () => {
 		interpret.destroy()
 	})
 
-	it('a stage that throws is a visible failure, and a later amendment can pass it', () => {
+	it('records a throwing stage as a visible failure that a later amendment can pass', () => {
 		const failures = createInterpretStageFailures()
 		const options = { recipes: [buildInsuranceRecipe()], extractor: createCorpusExtractor() }
 		const working = new Interpret(options)
@@ -1706,7 +1709,7 @@ describe('T29: an interpretation amended', () => {
 		interpret.destroy()
 	})
 
-	it('a history still carries a value as it was read, and the amended turn named as previous does not', () => {
+	it('retains original turn values in history while excluding amended turn overrides', () => {
 		const interpret = new Interpret({
 			recipes: [buildInsuranceRecipe()],
 			extractor: createCorpusExtractor(),
@@ -1776,7 +1779,7 @@ describe('T32: a value supplied on a turn carried to the next', () => {
 	)
 
 	it.each(SUPPLIED_TURNS)(
-		'an amendment of nothing gives the continued turn back, over a text that $name',
+		'returns the continued turn unchanged on an empty amendment over a text that $name',
 		({ text }) => {
 			const interpret = buildCorpusInterpret()
 			const read = interpret.interpret('calculate insurance age 25')

@@ -13,7 +13,14 @@
 // What the package DOES with these fixtures is proved by the suites that consume them. This
 // file drives no stage, no manager, and no narrator: it asserts only what the fixtures are.
 
-import { buildAccountLine, collectShapeDefaults, Extractor, isGlossary } from '@src/core'
+import {
+	buildAccountLine,
+	Clarifier,
+	collectShapeDefaults,
+	Extractor,
+	isGlossary,
+	matchRecipe,
+} from '@src/core'
 import { createContract as contractOf, resolveField } from '@orkestrel/contract'
 import { createProgram, STATUSES } from '@orkestrel/program'
 import { createQualifier, findMessageTokens, findRule } from '@orkestrel/qualifier'
@@ -42,7 +49,7 @@ import {
 	isSymbolicResult,
 	MATH_OPERATIONS,
 } from '@orkestrel/reason'
-import { requireValue } from '@orkestrel/test'
+import { executeScenarios, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	AMENDED_TURNS,
@@ -145,6 +152,33 @@ import {
 	WORKSHOP_SCORES,
 	WORKSHOP_SUBJECTS,
 	WORKSHOP_TREE_FIELDS,
+	InterpretContextFixture,
+	InterpretFixtureValue,
+	addInterpretNote,
+	asRecord,
+	buildClarifierCases,
+	buildCorpusInterpret,
+	buildFamilyMember,
+	buildFamilyWithout,
+	buildFamilyWordedProgram,
+	buildFamilyWordedQualification,
+	buildFamilyWordedRating,
+	buildInterpretContractCases,
+	buildInterpretRecipe,
+	buildLifecycleScenarios,
+	buildMatchingCases,
+	buildSymbolicNode,
+	combineExpressions,
+	createCallableInterpretContext,
+	createInterpretNotes,
+	createInterpretStageFailures,
+	createWeakInterpretExtractor,
+	drawExpression,
+	drawSymbolicTree,
+	dropRecipeShapes,
+	listOperandTuples,
+	pickMember,
+	renderInterpretUnit,
 } from './setup.js'
 
 describe('expectSymbolic', () => {
@@ -285,7 +319,7 @@ describe('createCorpusExtractor', () => {
 })
 
 describe('the interprets corpus builders', () => {
-	it('return a fresh graph on every call, so one suite cannot reach another', () => {
+	it('returns a fresh graph on every call, so one suite cannot reach another', () => {
 		const first = buildInsuranceRecipe()
 		const second = buildInsuranceRecipe()
 
@@ -295,7 +329,7 @@ describe('the interprets corpus builders', () => {
 		expect(first).toEqual(second)
 	})
 
-	it('replace an overridden field wholesale and leave the rest at the corpus default', () => {
+	it('replaces an overridden field wholesale and leaves the rest at the corpus default', () => {
 		const base = buildInsuranceRecipe()
 		const overridden = buildInsuranceRecipe({ intents: ['check'], mappings: [] })
 
@@ -306,14 +340,14 @@ describe('the interprets corpus builders', () => {
 		expect(overridden.definition).toEqual(base.definition)
 	})
 
-	it('identify each recipe with its own definition, under an id no sibling repeats', () => {
+	it('identifies each recipe with its own definition under an id no sibling repeats', () => {
 		const recipes = collectInterpretCorpusRecipes()
 
 		expect(recipes.filter((recipe) => recipe.definition.id !== recipe.id)).toEqual([])
 		expect(new Set(recipes.map((recipe) => recipe.id)).size).toBe(recipes.length)
 	})
 
-	it('give the insurance recipe a default no mapping can supply', () => {
+	it('gives the insurance recipe a default no mapping can supply', () => {
 		const recipe = buildInsuranceRecipe()
 		const mapped = new Set(recipe.mappings.map((mapping) => formatField(mapping.field)))
 		const filled = collectShapeDefaults(recipe.shape).map((entry) => formatField(entry.field))
@@ -322,7 +356,7 @@ describe('the interprets corpus builders', () => {
 		expect(recipe.computations.map((computation) => computation.field)).toContain('monthly')
 	})
 
-	it('require the insurance age and nothing in the eligibility recipe', () => {
+	it('requires the insurance age and nothing in the eligibility recipe', () => {
 		const insurance = buildInsuranceRecipe()
 		const eligibility = buildEligibilityRecipe()
 
@@ -334,20 +368,20 @@ describe('the interprets corpus builders', () => {
 		expect(contractOf(eligibility.shape).explain({})).toEqual([])
 	})
 
-	it('give the eligibility recipe multi-word aliases, so proximity has something to score', () => {
+	it('gives the eligibility recipe multi-word aliases, so proximity has something to score', () => {
 		const aliases = buildEligibilityRecipe().mappings.flatMap((mapping) => [...mapping.aliases])
 
 		expect(aliases.filter((alias) => alias.includes(' '))).not.toEqual([])
 	})
 
-	it('give the loan recipe a domain no other corpus recipe claims', () => {
+	it('gives the loan recipe a domain no other corpus recipe claims', () => {
 		const loan = buildLoanRecipe()
 		const others = collectInterpretCorpusRecipes().filter((recipe) => recipe.id !== loan.id)
 
 		expect(others.map((recipe) => recipe.domain)).not.toContain(loan.domain)
 	})
 
-	it('give the statistics recipe one alias-free mapping, so every number lands in one field', () => {
+	it('gives the statistics recipe one alias-free mapping, so every number lands in one field', () => {
 		const mappings = buildStatisticsRecipe().mappings
 
 		expect(mappings.map((mapping) => mapping.field)).toEqual(['value'])
@@ -992,8 +1026,9 @@ describe('buildSymbolicTrees', () => {
 	it('leaves a right side out of the operations that read none, and of no other', () => {
 		const pending = [...trees]
 		for (const node of pending) {
-			if (node.form !== 'operation') continue
-			pending.push(node.left, ...(node.right === undefined ? [] : [node.right]))
+			for (const op of node.form === 'operation' ? [node] : []) {
+				pending.push(op.left, ...(op.right === undefined ? [] : [op.right]))
+			}
 		}
 
 		expect(
@@ -1450,7 +1485,7 @@ describe('FAMILY_SUBJECTS', () => {
 	const definition = buildFamilyQualification()
 
 	it.each(Object.entries(FAMILY_SUBJECTS))(
-		'%s settles as the qualifier documents',
+		'settles %s as the qualifier documents',
 		(_name, expected) => {
 			const result = qualifier.qualify(expected.subject, definition)
 			expect(result.eligibility).toBe(expected.eligibility)
@@ -1586,7 +1621,7 @@ describe('buildFamilyRating', () => {
 		expect(required?.checks).toHaveLength(1)
 	})
 
-	it.each(Object.entries(FAMILY_RATINGS))('%s rates as the rater documents', (_name, expected) => {
+	it.each(Object.entries(FAMILY_RATINGS))('rates %s as the rater documents', (_name, expected) => {
 		const rater = createRater()
 		const result = rater.rate(definition, expected.subject)
 		rater.destroy()
@@ -1645,7 +1680,7 @@ describe('buildFamilyProgram', () => {
 	})
 
 	it.each(Object.entries(FAMILY_PROGRAMS))(
-		'%s executes as the program documents',
+		'executes %s as the program documents',
 		(_name, expected) => {
 			const result = program.execute(expected.subject)
 			expect(result.eligibility).toBe(expected.eligibility)
@@ -1764,7 +1799,7 @@ describe('FAMILY_GLOSSARY', () => {
 })
 
 describe('the continuation fixtures', () => {
-	it('freezeFixture freezes everything a value reaches, and gives the same value', () => {
+	it('`freezeFixture` freezes everything a value reaches and returns the same value', () => {
 		const value = { list: [{ name: 'a' }], none: null, count: 1 }
 		const frozen = freezeFixture(value)
 		expect(frozen).toBe(value)
@@ -1775,7 +1810,7 @@ describe('the continuation fixtures', () => {
 		expect(freezeFixture('text')).toBe('text')
 	})
 
-	it('the continued turns name every corpus domain and one that none holds', () => {
+	it('names every corpus domain and one unknown domain across continued turns', () => {
 		const extractor = createCorpusExtractor()
 		const domains = CONTINUED_TURNS.map((text) => extractor.extract(text).intent.domain)
 		expect(new Set(domains)).toEqual(new Set([...Object.keys(INTERPRET_DOMAINS), undefined]))
@@ -1788,7 +1823,7 @@ describe('the continuation fixtures', () => {
 		)
 	})
 
-	it('each amended turn has its own name, and states every entity it supplies as proposed', () => {
+	it('assigns a unique name to each amended turn and states every supplied entity as proposed', () => {
 		expect(new Set(AMENDED_TURNS.map((turn) => turn.name)).size).toBe(AMENDED_TURNS.length)
 		for (const { amendment, stated } of AMENDED_TURNS) {
 			for (const { name, value } of amendment.entities ?? []) {
@@ -1823,7 +1858,7 @@ describe('the continuation fixtures', () => {
 		expect(Object.hasOwn(buildSuppliedEntity('age', 25), 'field')).toBe(false)
 	})
 
-	it('the supplied amendment names a mapped, a defaulted, and a computed entity of the corpus', () => {
+	it('names a mapped, a defaulted, and a computed corpus entity in the supplied amendment', () => {
 		const recipe = buildInsuranceRecipe()
 		const names = (SUPPLIED_AMENDMENT.entities ?? []).map((entity) => entity.name)
 		const mapped = recipe.mappings.map((mapping) => mapping.entity)
@@ -1838,14 +1873,14 @@ describe('the continuation fixtures', () => {
 		expect(SUPPLIED_TURNS.map((turn) => turn.open.length > 0)).toEqual([false, false, true])
 	})
 
-	it('the terms recipe defaults and computes nested fields that no mapping names', () => {
+	it('defaults and computes nested fields without mappings in the terms recipe', () => {
 		const recipe = buildTermsRecipe()
 		expect(collectShapeDefaults(recipe.shape).map((entry) => entry.field)).toEqual([['terms']])
 		expect(recipe.computations.map((entry) => entry.field)).toEqual([['terms', 'total']])
 		expect(recipe.mappings.map((entry) => entry.entity)).toEqual(['age'])
 	})
 
-	it('the rule chain nests one level of lines for each rule, under the verdict', () => {
+	it('nests one level of lines per rule under the verdict in the rule chain', () => {
 		const chain = buildRuleChain(5)
 		expect(chain.rules.map((rule) => rule.id)).toEqual(['r0', 'r1', 'r2', 'r3', 'r4'])
 		const result = createLogicalReasoner().reason({ seed: true }, chain)
@@ -1853,7 +1888,7 @@ describe('the continuation fixtures', () => {
 		expect(measureLines([])).toBe(0)
 	})
 
-	it('the refused runs each refuse, under a name of their own', () => {
+	it('ensures every refused run refuses under a unique name', () => {
 		const runs = buildRefusedRuns()
 		expect(new Set(runs.map((run) => run.name)).size).toBe(runs.length)
 		expect(runs.filter((run) => run.result.success).map((run) => run.name)).toEqual([])
@@ -1867,7 +1902,7 @@ describe('the continuation fixtures', () => {
 		expect(buildRefusedTier('equals', 'group').rules).toHaveLength(2)
 	})
 
-	it('the family parts hold every member their guards read', () => {
+	it('holds every member its guards read on family parts', () => {
 		const { result, rating, line, group, factor, finding, slot } = FAMILY_PARTS
 		expect(buildFamilyParts()).toEqual(FAMILY_PARTS)
 		expect(result.rating).toEqual(rating)
@@ -1903,7 +1938,7 @@ describe('the continuation fixtures', () => {
 		expect(collectEvidenceAccounts()).toHaveLength(EVIDENCE_VALUES.length * 3)
 	})
 
-	it('the merged glossary gives each table a word of either side alone, and one of both', () => {
+	it('gives each table a word from either side alone and one from both in the merged glossary', () => {
 		const { base, incoming, merged } = MERGED_GLOSSARY
 		expect(Object.keys(base)).toEqual(Object.keys(incoming))
 		expect(Object.keys(base)).toEqual(Object.keys(merged))
@@ -2002,5 +2037,79 @@ describe('FAMILY_WORDED', () => {
 			refusals: [thrown],
 			trace: ['reworded .trace.0'],
 		})
+	})
+})
+
+describe('remaining setup helpers and matrix builders', () => {
+	it('builds interpret contract cases, fixtures, notes, stage failures, and units cleanly', () => {
+		const cases = buildInterpretContractCases()
+		expect(cases.definitions.length).toBeGreaterThan(0)
+		expect(new InterpretFixtureValue('alpha').value).toBe('alpha')
+		const notes = createInterpretNotes()
+		addInterpretNote(notes, 'n1', 'hello')
+		expect(notes.count).toBe(1)
+		notes.destroy()
+
+		const interpret = buildCorpusInterpret()
+		expect(interpret.interpret('calculate insurance age 25').definition?.id).toBe('insurance-auto')
+		interpret.destroy()
+
+		expect(createWeakInterpretExtractor().extract('25').intent.confidence).toBe(0.1)
+		expect(() => createInterpretStageFailures().normalizer.normalize()).toThrow('boom')
+		expect(renderInterpretUnit(42)).toBe('unit:42')
+		expect(buildInterpretRecipe().id).toBe('recipe-1')
+		expect(new InterpretContextFixture().id).toBe('context')
+		const callable = createCallableInterpretContext()
+		expect(callable()).toBeUndefined()
+		expect(callable.id).toBe('context')
+		expect(asRecord({ a: 1 })).toEqual({ a: 1 })
+		expect(asRecord(null)).toEqual({})
+		expect(Object.hasOwn(asRecord(dropRecipeShapes(buildInterpretRecipe())), 'shape')).toBe(false)
+	})
+
+	it('builds symbolic, tree, and worded family fixture outputs deterministically', () => {
+		const atom = createAtom('a', 'equals', true)
+		expect(listOperandTuples([atom], 1)).toHaveLength(1)
+		expect(combineExpressions([atom], [atom]).length).toBeGreaterThan(0)
+		expect(pickMember(['x', 'y'], () => 0)).toBe('x')
+		expect(drawExpression(() => 0, 1).form).toBe('compound')
+		expect(buildSymbolicNode('add', createConstant(1), createConstant(2)).form).toBe('operation')
+		expect(drawSymbolicTree(() => 0.1, 1)).toBeDefined()
+		expect(buildFamilyWithout({ a: 1, b: 2 }, 'a')).toEqual({ b: 2 })
+		expect(buildFamilyMember('trace', ['entry'], '.trace')).toEqual(['reworded .trace.0'])
+
+		const subjectEntry = requireValue(Object.values(FAMILY_SUBJECTS)[0])
+		const qualifier = createQualifier()
+		const qResult = qualifier.qualify(subjectEntry.subject, buildFamilyQualification())
+		expect(buildFamilyWordedQualification(qResult).trace?.length ?? 0).toBeGreaterThanOrEqual(0)
+		qualifier.destroy()
+
+		const ratingEntry = requireValue(Object.values(FAMILY_RATINGS)[0])
+		const rater = createRater()
+		const rResult = rater.rate(buildFamilyRating(), ratingEntry.subject)
+		expect(buildFamilyWordedRating(rResult).lines.length).toBe(rResult.lines.length)
+		rater.destroy()
+
+		const programEntry = requireValue(Object.values(FAMILY_PROGRAMS)[0])
+		const pResult = createProgram(buildFamilyProgram()).execute(programEntry.subject)
+		expect(buildFamilyWordedProgram(pResult).eligibility).toBe(pResult.eligibility)
+	})
+
+	it('builds exhaustive matrix cases and executes live Interpret lifecycle scenarios', async () => {
+		expect(buildMatchingCases(matchRecipe)).toHaveLength(16)
+		expect(buildClarifierCases(new Clarifier({ floor: 0.5 }))).toHaveLength(24)
+		const scenarios = buildLifecycleScenarios()
+		expect(scenarios).toHaveLength(5)
+		const instances: Array<ReturnType<typeof buildCorpusInterpret>> = []
+		try {
+			await executeScenarios(scenarios, () => {
+				const interpret = buildCorpusInterpret([])
+				instances.push(interpret)
+				return { interpret, recipe: buildInsuranceRecipe() }
+			})
+			expect(instances).toHaveLength(scenarios.length)
+		} finally {
+			for (const interpret of instances) interpret.destroy()
+		}
 	})
 })

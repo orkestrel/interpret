@@ -44,7 +44,7 @@ describe('scanNumbers — declared digit tokens', () => {
 })
 
 describe('scanNumbers — whole numeric forms', () => {
-	it.each(WHOLE_NUMBER_FORMS)('%s reads whole or unreadable', (text, value) => {
+	it.each(WHOLE_NUMBER_FORMS)('reads "%s" whole or unreadable', (text, value) => {
 		const numbers = scanNumbers(text)
 		expect(numbers.length).toBeGreaterThan(0)
 		expect(numbers.map((number) => number.value)).toEqual(numbers.map(() => value))
@@ -79,7 +79,7 @@ describe('scanNumbers — what reads to a value', () => {
 		['a quarter of a million', 250000],
 		['a hundred', 100],
 		['three point five', 3.5],
-	])('%s reads as %d', (text, value) => {
+	])('reads "%s" as %d', (text, value) => {
 		const [number] = scanNumbers(text)
 		expect(number?.value).toBe(value)
 		expect(number?.unreadable).toBeUndefined()
@@ -105,7 +105,7 @@ describe('scanNumbers — what reads to a value', () => {
 		['5 kilograms', 'kg'],
 		['950 sqft', 'sqft'],
 		['500km', undefined],
-	])('%s reports its admitted unit as %s', (text, unit) => {
+	])('reports the admitted unit for "%s" as %s', (text, unit) => {
 		expect(scanNumbers(text)[0]?.unit).toBe(unit)
 	})
 
@@ -161,7 +161,7 @@ describe('scanNumbers — what cannot be read exactly', () => {
 		['-5', 'undeclared'],
 		['9007199254740993', 'overflow'],
 		['1'.repeat(400), 'overflow'],
-	])('%s is unreadable as %s', (text, reason) => {
+	])('marks "%s" unreadable as %s', (text, reason) => {
 		const [number] = scanNumbers(text)
 		expect(number?.unreadable).toBe(reason)
 	})
@@ -202,7 +202,7 @@ describe('scanNumbers — what belongs to no quantity', () => {
 		['every 2 weeks', 'period'],
 		['NY 10001', 'zip'],
 		['145 Main Street', 'address'],
-	])('%s reports foreign classification %s', (text, foreign) => {
+	])('reports foreign classification %s for "%s"', (text, foreign) => {
 		const number = scanNumbers(text).at(-1)
 		expect(number?.foreign).toBe(foreign)
 		expect(foreign !== undefined || number?.unreadable === 'undeclared').toBe(true)
@@ -235,7 +235,7 @@ describe('scanNumbers — what the words around it say', () => {
 		'40ish',
 		'maybe 40',
 		'I think 40',
-	])('%s is hedged', (text) => {
+	])('marks "%s" as hedged', (text) => {
 		expect(scanNumbers(text)[0]?.hedged).toBe(true)
 	})
 
@@ -252,7 +252,7 @@ describe('scanNumbers — what the words around it say', () => {
 		'sorry, 5',
 		'used to be 5',
 		'make that 5',
-	])('%s is suspect', (text) => {
+	])('marks "%s" as suspect', (text) => {
 		expect(scanNumbers(text)[0]?.suspect).toBe(true)
 	})
 
@@ -298,7 +298,7 @@ describe('scanNumbers — spans', () => {
 		['pay three hundred now', 'three hundred'],
 		['pay 2 and a half now', '2 and a half'],
 		['call 555-0142 now', '555-0142'],
-	])('in "%s" the span reads %s', (text, span) => {
+	])('slices the span from "%s" as %s', (text, span) => {
 		const [number] = scanNumbers(text)
 		expect(text.slice(number?.start, number?.end)).toBe(span)
 	})
@@ -318,7 +318,7 @@ describe('scanNumbers — total on anything', () => {
 	})
 
 	it.each(['constructor 5', 'toString 5', '__proto__ 5', 'hasOwnProperty 5', 'valueOf'])(
-		'%s reads no prototype member as a word',
+		'reads no prototype member as a word from "%s"',
 		(text) => {
 			const numbers = scanNumbers(text)
 			expect(numbers.every((number) => number.value === 5)).toBe(true)
@@ -359,7 +359,7 @@ describe('scanNumbers — the contract', () => {
 		'9007199254740993 and 1/2',
 	]
 
-	it.each(samples)('what it reads from "%s" passes its contract', (text) => {
+	it.each(samples)('passes its contract for values read from "%s"', (text) => {
 		expect(readNumbersContract.audit(scanNumbers(text))).toEqual([])
 		expect(readNumbersContract.is(scanNumbers(text))).toBe(true)
 	})

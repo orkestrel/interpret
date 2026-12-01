@@ -138,7 +138,7 @@ describe('Generator', () => {
 		expect(result.mappings[0]?.field).toEqual(['terms', 'rate'])
 	})
 
-	it('confidence is the mean of the input entities, 0 for an empty set', () => {
+	it('computes confidence as the mean of input entities, returning 0 for an empty set', () => {
 		const recipe = buildInterpretRecipe()
 		expect(generator.generate([], recipe).confidence).toBe(0)
 		const entities: readonly Entity[] = [

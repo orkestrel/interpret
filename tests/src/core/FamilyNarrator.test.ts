@@ -193,7 +193,7 @@ const REFUSED = QUALIFIER.qualify({ room: 'attic' }, MISSED)
 
 describe('FamilyNarrator', () => {
 	describe('the structural types', () => {
-		it('admit the packages’ own definitions and results, and the guards agree', () => {
+		it('admits the packages own definitions and results, and agrees with the guards', () => {
 			const qualification: QualificationDefinition = QUALIFICATION
 			const rating: RatingDefinition = RATING
 			const program: ProgramDefinition = PROGRAM
@@ -218,12 +218,12 @@ describe('FamilyNarrator', () => {
 			for (const [, result] of RATED) expect(isFamilyRatingResult(result)).toBe(true)
 		})
 
-		it('admit a program’s own results, as the guard does', () => {
+		it('admits a program own results just as the guard does', () => {
 			const admitted: readonly FamilyProgramResult[] = EXECUTED.map(([, result]) => result)
 			expect(admitted.filter((result) => !isFamilyProgramResult(result))).toEqual([])
 		})
 
-		it('admit each part of them', () => {
+		it('admits each part of a program result', () => {
 			const ruling: Ruling = requireValue(QUALIFICATION.rulings?.[0])
 			const finding: Finding = requireValue(requireValue(QUALIFIED[1])[1].findings[0])
 			const slot: MessageSlot = { field: ['room'], actual: 'hall' }
@@ -267,7 +267,7 @@ describe('FamilyNarrator', () => {
 			expect([check, gate].every((read) => isAccountResult(read))).toBe(true)
 		})
 
-		it('admit a determination', () => {
+		it('admits a determination result', () => {
 			const determination: Determination = requireValue(
 				requireValue(EXECUTED[0])[1].determinations[0],
 			)
@@ -721,7 +721,7 @@ describe('FamilyNarrator', () => {
 	})
 
 	describe('the guides', () => {
-		it('a qualification’s states each ruling, with its scope, its words, and its condition', () => {
+		it('states each ruling on a qualification with its scope, words, and condition', () => {
 			const guide = FAMILY.describe(QUALIFICATION)
 			expect(guide.success).toBeUndefined()
 			const full = renderAccount(guide, { detail: 'full' }).split('\n')
@@ -744,7 +744,7 @@ describe('FamilyNarrator', () => {
 			)
 		})
 
-		it('a qualification’s prints a numeric pass’s worksheet at full alone', () => {
+		it('prints a numeric pass worksheet on a qualification at full detail alone', () => {
 			const guide = FAMILY.describe(QUALIFICATION)
 			expect(renderAccount(guide)).not.toContain('Booking load')
 			const full = renderAccount(guide, { detail: 'full' }).split('\n')
@@ -759,7 +759,7 @@ describe('FamilyNarrator', () => {
 			])
 		})
 
-		it('a qualification’s leaves out a ruling whose rule is disabled, and names a rule it lacks', () => {
+		it('leaves out disabled rules and names missing rules on a qualification', () => {
 			const gates = createLogicalDefinition('gates', 'Gates', [
 				createRule('off', [createAtom('a', 'equals', 1)], createAtom('off', 'equals', true), {
 					name: 'Off rule',
@@ -777,7 +777,7 @@ describe('FamilyNarrator', () => {
 			expect(guide.lines[1]?.gaps).toEqual([{ word: 'name', part: 'rule', id: 'lost' }])
 		})
 
-		it('a rating’s states each line’s words and worksheet', () => {
+		it('states each line words and worksheet on a rating', () => {
 			const full = renderAccount(FAMILY.describe(RATING), { detail: 'full' }).split('\n')
 			expect(full.slice(0, 7)).toEqual([
 				'Booking rating',
@@ -790,7 +790,7 @@ describe('FamilyNarrator', () => {
 			])
 		})
 
-		it('a program’s states its notices, its authority, and the two guides before it', () => {
+		it('states notices, authority, and the two guides on a program', () => {
 			const guide = FAMILY.describe(PROGRAM)
 			expect(renderAccount(guide).split('\n').slice(0, 6)).toEqual([
 				'Booking program',
@@ -804,7 +804,7 @@ describe('FamilyNarrator', () => {
 			expect(renderAccount(guide)).toContain('\nBooking rating\n  Room rent\n')
 		})
 
-		it('a program’s names a notice’s scope by its rating line', () => {
+		it('names a notice scope by its rating line on a program', () => {
 			const definition = buildProgramDefinition('p', 'P', QUALIFICATION, RATING, {
 				notices: [buildNotice('due', 'Rent is due.', { scope: 'rent' })],
 			})
@@ -812,13 +812,14 @@ describe('FamilyNarrator', () => {
 		})
 	})
 
-	describe('T19: a message prints only for a finding whose state is met', () => {
+	describe('t19: a message prints only for a finding whose state is met', () => {
 		it.each(QUALIFIED)('holds through the real qualifier for %s', (name, result) => {
 			const written = collectWrittenTexts(FAMILY.narrate(QUALIFICATION, result)).join('\n')
 			const { messages, states } = requireValue(FAMILY_SUBJECTS[name])
 			expect(result.findings.filter((finding) => finding.state !== 'met').length).toBeGreaterThan(6)
-			for (const finding of result.findings) {
-				if (finding.message === undefined) continue
+			for (const finding of result.findings.flatMap((entry) =>
+				entry.message === undefined ? [] : [{ id: entry.id, message: entry.message }],
+			)) {
 				const message = renderFamilyMessage(finding.message)
 				expect(written.includes(message)).toBe(states[finding.id] === 'met')
 			}
@@ -863,7 +864,7 @@ describe('FamilyNarrator', () => {
 
 	// The message is authored over four fields, each formatted as its own field is, and the last is
 	// one nobody gave.
-	describe('T26: a slot prints the value its finding carries, in its field’s unit', () => {
+	describe('t26: a slot prints the value its finding carries, in its field’s unit', () => {
 		const gates = createLogicalDefinition('gates', 'Gates', [
 			createRule('loud', [createAtom('noise', 'above', 40)], createAtom('loud', 'equals', true), {
 				name: 'Loud booking',
@@ -883,7 +884,7 @@ describe('FamilyNarrator', () => {
 		const result = QUALIFIER.qualify({ ...FAMILY_BASE, cost: 1250.5, noise: 55.25 }, definition)
 		const written = 'Costs $1,250.50 at 55.3 in studio, tools true, held by not known.'
 
-		it('through the real qualifier, and only for a met finding', () => {
+		it('prints only for a met finding through the real qualifier', () => {
 			expect(result.findings.map((finding) => [finding.id, finding.state])).toEqual([
 				['loud', 'met'],
 				['quiet', 'unmet'],
@@ -904,7 +905,7 @@ describe('FamilyNarrator', () => {
 			}
 		})
 
-		it('changing one value changes its slot alone', () => {
+		it('moves only the targeted slot when one value changes', () => {
 			const loud = requireValue(result.findings[0])
 			const message = requireValue(loud.message)
 			const changes = [
@@ -967,7 +968,7 @@ describe('FamilyNarrator', () => {
 		})
 	})
 
-	describe('T20: a finding’s cited checks fix its state', () => {
+	describe('t20: a finding’s cited checks fix its state', () => {
 		const readings = Map.groupBy(
 			collectFamilyFindings().map(({ tree, subject, finding }) => {
 				const definition: FamilyQualification = {
@@ -1174,7 +1175,7 @@ describe('FamilyNarrator', () => {
 		})
 	})
 
-	describe('T21: the verdict word is the result’s own', () => {
+	describe('t21: the verdict word is the result’s own', () => {
 		it.each(QUALIFIED)(
 			'states the eligibility and each scope the engine gave for %s',
 			(name, result) => {
@@ -1499,7 +1500,7 @@ describe('FamilyNarrator', () => {
 		})
 	})
 
-	describe('T22: a line states an amount only when its result holds one', () => {
+	describe('t22: a line states an amount only when its result holds one', () => {
 		it.each(RATED)('holds for %s', (name, result) => {
 			const { amounts } = requireValue(FAMILY_RATINGS[name])
 			const account = FAMILY.narrate(RATING, result)
@@ -1741,8 +1742,8 @@ describe('FamilyNarrator', () => {
 		})
 	})
 
-	describe('T23: no worded member of a result is read', () => {
-		it('a qualification’s account does not move when its worded members do', () => {
+	describe('t23: no worded member of a result is read', () => {
+		it('leaves a qualification account unchanged when its worded members move', () => {
 			for (const [, result] of [...QUALIFIED, ['missed', REFUSED] as const]) {
 				const worded = FAMILY_WORDED.qualification(result)
 				expect(worded).not.toEqual(result)
@@ -1750,7 +1751,7 @@ describe('FamilyNarrator', () => {
 			}
 		})
 
-		it('a rating’s account does not move when its worded members do', () => {
+		it('leaves a rating account unchanged when its worded members move', () => {
 			for (const [, result] of RATED) {
 				const worded = FAMILY_WORDED.rating(result)
 				expect(worded).not.toEqual(result)
@@ -1758,7 +1759,7 @@ describe('FamilyNarrator', () => {
 			}
 		})
 
-		it('a program’s account does not move when its worded members do', () => {
+		it('leaves a program account unchanged when its worded members move', () => {
 			for (const [, result] of EXECUTED) {
 				const worded = FAMILY_WORDED.program(result)
 				expect(worded).not.toEqual(result)
@@ -1766,7 +1767,7 @@ describe('FamilyNarrator', () => {
 			}
 		})
 
-		it('an account does not move when a result holds the worded members the packages gave up', () => {
+		it('leaves an account unchanged when a result holds unused worded members', () => {
 			const premises = [{ field: 'activity', label: 'x', description: 'another sentence' }]
 			const restricted = requireValue(QUALIFIED[1])[1]
 			const stale = {
@@ -1792,7 +1793,7 @@ describe('FamilyNarrator', () => {
 			expect(FAMILY.narrate(RATING, { ...costly, lines })).toEqual(FAMILY.narrate(RATING, costly))
 		})
 
-		it('a thrown error’s message is the one text of a refusal that prints, and it prints quoted', () => {
+		it('quotes a thrown error message as the only printed text of a refusal', () => {
 			const evaluator = createAnsweringEvaluator(() => {
 				throw new Error('clock stopped')
 			})
@@ -1809,7 +1810,7 @@ describe('FamilyNarrator', () => {
 		})
 	})
 
-	describe('T24: a text holding an unfilled slot never prints in a guide', () => {
+	describe('t24: a text holding an unfilled slot never prints in a guide', () => {
 		const slotted = 'Text of {{slot}}'
 
 		it.each(['Text of {{slot}}', '{{ spaced.path }}', 'a {{ a{b }} b', '\\{{slot}} kept'])(
@@ -1885,8 +1886,8 @@ describe('FamilyNarrator', () => {
 		})
 	})
 
-	describe('T1, T5, and T7 over the family’s lines', () => {
-		it('T1: a refused result names each field it did not read', () => {
+	describe('t1, T5, and T7 over the family’s lines', () => {
+		it('names each unread field on a refused result', () => {
 			const accounts = [
 				...QUALIFIED.map(([name, result]) => ({
 					account: FAMILY.narrate(QUALIFICATION, result),
@@ -1915,7 +1916,7 @@ describe('FamilyNarrator', () => {
 			}
 		})
 
-		it('T1: a derivation that failed states no number', () => {
+		it('states no number on a derivation that failed', () => {
 			const standing = requireValue(QUALIFIED[0])[1]
 			const clean = { refusals: [], faults: [] }
 			for (const derivation of [
@@ -1931,7 +1932,7 @@ describe('FamilyNarrator', () => {
 			}
 		})
 
-		it('T1: a derivation that failed names its cause', () => {
+		it('names its cause on a derivation that failed', () => {
 			const refused = requireValue(QUALIFIED.find(([name]) => name === 'refused'))[1]
 			const account = FAMILY.narrate(QUALIFICATION, refused)
 			expect(account.lines.find((line) => line.source.pass === 'load')?.summary).toBe(
@@ -1949,7 +1950,7 @@ describe('FamilyNarrator', () => {
 			).toBe('Booking load gave no answer, because Amount: Guests did not give a finite number')
 		})
 
-		it('T5: no text is blank, holds a line break, or prints a value no one gave', () => {
+		it('keeps all emitted text non-blank, single-line, and grounded in supplied values', () => {
 			const bare = new FamilyNarrator(new Narrator())
 			const tricky = { id: '', name: ' \n', effect: '', message: 'one\ntwo' }
 			const said = { ...tricky, message: ['one\n', { field: '', actual: Number.NaN }] }
@@ -2040,7 +2041,7 @@ describe('FamilyNarrator', () => {
 			}
 		})
 
-		it('T7: a supplied word keeps its case', () => {
+		it('preserves the casing of supplied words', () => {
 			const glossary = {
 				...GLOSSARY,
 				labels: { ...GLOSSARY.labels, noise: 'nOiSe LEVEL' },
@@ -2057,7 +2058,7 @@ describe('FamilyNarrator', () => {
 		})
 	})
 
-	describe('T10: a missing domain word is reported', () => {
+	describe('t10: a missing domain word is reported', () => {
 		const gaps: readonly GlossaryGap[] = [
 			...Object.keys(FAMILY_GLOSSARY.labels).map((field) => ({ word: 'label', field }) as const),
 			...Object.keys(FAMILY_GLOSSARY.units).map((field) => ({ word: 'unit', field }) as const),
@@ -2222,7 +2223,7 @@ describe('FamilyNarrator', () => {
 			createRule('adult', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true)),
 		])
 
-		it('describe writes the same guide', () => {
+		it('writes the same guide from describe', () => {
 			for (const definition of [QUALIFICATION, RATING, PROGRAM]) {
 				const guide = FAMILY.describe(definition)
 				expect(narrator.describe(definition)).toEqual(guide)
@@ -2230,7 +2231,7 @@ describe('FamilyNarrator', () => {
 			}
 		})
 
-		it('narrate writes the same account', () => {
+		it('writes the same account from narrate', () => {
 			const executed = requireValue(EXECUTED[5])[1]
 			for (const writer of [narrator, interpret]) {
 				expect(writer.narrate(QUALIFICATION, qualified)).toEqual(
@@ -2241,7 +2242,7 @@ describe('FamilyNarrator', () => {
 			}
 		})
 
-		it('audit keeps each gap once, in the order of its definitions', () => {
+		it('keeps each gap once in definition order during audit', () => {
 			const bare = new Narrator()
 			const alone = new FamilyNarrator(bare)
 			expect(bare.audit([loan, RATING, loan, RATING])).toEqual([
@@ -2252,7 +2253,7 @@ describe('FamilyNarrator', () => {
 			expect(narrator.audit([PROGRAM])).toEqual([])
 		})
 
-		it('narrate writes one account for every definition beside every result, through every entry point', () => {
+		it('writes one account per definition and result across every entry point via narrate', () => {
 			const area = buildWorkshopArea()
 			const score = buildWorkshopScore()
 			const facts = { ...buildWorkshopFacts(), depth: 10 }
@@ -2326,13 +2327,13 @@ describe('FamilyNarrator', () => {
 			expect(narrator.narrate(requireValue(plain)[0], rated).lines[0]?.state).toBeUndefined()
 		})
 
-		it('a refusal that read a field keeps its state', () => {
+		it('keeps its state on a refusal that read a field', () => {
 			expect(REFUSED.refusals.length).toBe(1)
 			expect(narrator.narrate(MISSED, REFUSED).lines[0]?.state).toBe('unread')
 			expect(interpret.narrate(MISSED, REFUSED).lines[0]?.state).toBe('unread')
 		})
 
-		it('a line of a rating prints the precision that moves its amount', () => {
+		it('prints the precision that moves its amount on a rating line', () => {
 			const parts = createQuantitativeDefinition(
 				'parts',
 				'Parts',
@@ -2383,11 +2384,19 @@ describe('FamilyNarrator', () => {
 				const pending: AccountLine[] = [...account.lines]
 				for (const line of pending) pending.push(...line.lines)
 				for (const { source } of pending) {
-					if (source.check !== undefined) Reflect.set(source.check, 'value', SECRET)
-					if (source.result !== undefined) Reflect.set(source.result, 'actual', SECRET)
-					if (source.result !== undefined) Reflect.set(source.result.check, 'value', SECRET)
-					if (source.fault !== undefined) Reflect.set(source.fault, 'path', 'other')
-					if (source.refusal !== undefined) Reflect.set(source.refusal, 'cause', 'silent')
+					for (const check of source.check === undefined ? [] : [source.check]) {
+						Reflect.set(check, 'value', SECRET)
+					}
+					for (const resultItem of source.result === undefined ? [] : [source.result]) {
+						Reflect.set(resultItem, 'actual', SECRET)
+						Reflect.set(resultItem.check, 'value', SECRET)
+					}
+					for (const fault of source.fault === undefined ? [] : [source.fault]) {
+						Reflect.set(fault, 'path', 'other')
+					}
+					for (const refusal of source.refusal === undefined ? [] : [source.refusal]) {
+						Reflect.set(refusal, 'cause', 'silent')
+					}
 				}
 				expect(result).toEqual(before)
 				expect(FAMILY.narrate(definition, result)).toEqual(copy)

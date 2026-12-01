@@ -82,14 +82,14 @@ describe('proposed provenance boundary', () => {
 })
 
 describe('the words boundary', () => {
-	it('isFrameName accepts a frame id and nothing inherited', () => {
+	it('`isFrameName` accepts a frame id and nothing inherited', () => {
 		expect(isFrameName('rule.settled')).toBe(true)
 		expect(isFrameName('result.quantitative')).toBe(false)
 		expect(isFrameName(5)).toBe(false)
 		for (const key of TRICKY_KEYS) expect(isFrameName(key)).toBe(false)
 	})
 
-	it('isLexiconInput and isGlossary accept what stands and refuse what does not', () => {
+	it('accepts valid lexicon and glossary values via `isLexiconInput` and `isGlossary`', () => {
 		expect(isLexiconInput({})).toBe(true)
 		expect(isLexiconInput({ rules: { met: 'applies' } })).toBe(true)
 		expect(isLexiconInput({ rules: { meet: 'applies' } })).toBe(false)
@@ -99,7 +99,7 @@ describe('the words boundary', () => {
 		expect(isGlossary({ labels: {}, names: {} })).toBe(false)
 	})
 
-	it('isLexiconInput and isGlossary answer any value', () => {
+	it('answers any value via `isLexiconInput` and `isGlossary`', () => {
 		for (const value of [null, undefined, 5, 'words', [], ...createHostileValues()]) {
 			expect(isGlossary(value)).toBe(false)
 			expect(typeof isLexiconInput(value)).toBe('boolean')
@@ -466,13 +466,16 @@ describe('the family boundary', () => {
 		},
 	]
 
-	it.each(boundary)('$name admits the real part, whatever else it holds', ({ guard, value }) => {
-		expect(guard(value)).toBe(true)
-		expect(guard({ ...value, extra: () => 'anything' })).toBe(true)
-		expect(guard(Object.create(value))).toBe(true)
-	})
+	it.each(boundary)(
+		'admits the real part for $name, whatever else it holds',
+		({ guard, value }) => {
+			expect(guard(value)).toBe(true)
+			expect(guard({ ...value, extra: () => 'anything' })).toBe(true)
+			expect(guard(Object.create(value))).toBe(true)
+		},
+	)
 
-	it.each(boundary)('$name refuses each member it reads', ({ guard, value, required, refused }) => {
+	it.each(boundary)('refuses each member $name reads', ({ guard, value, required, refused }) => {
 		for (const [member, bad] of Object.entries(refused)) {
 			expect([member, guard({ ...value, [member]: bad })]).toEqual([member, false])
 		}
@@ -487,7 +490,7 @@ describe('the family boundary', () => {
 		expect(guard(bare)).toBe(true)
 	})
 
-	it.each(boundary)('$name answers any value', ({ guard, value, refused }) => {
+	it.each(boundary)('answers any value for $name', ({ guard, value, refused }) => {
 		for (const junk of [null, undefined, 5, 'words', [], ...createHostileValues()]) {
 			expect(typeof guard(junk)).toBe('boolean')
 		}
@@ -1115,77 +1118,79 @@ describe('isInterpretation', () => {
 	})
 })
 
-it('keeps every result guard total under hostile inputs', () => {
-	for (const guard of [
-		isProvenance,
-		isIntent,
-		isEntity,
-		isFieldMapping,
-		isAmbiguity,
-		isStageRecord,
-		isStageFailure,
-		isInterpretation,
-	]) {
-		for (const [index, value] of createHostileValues().entries()) {
-			expect(() => guard(value), `${guard.name} hostile value ${index}`).not.toThrow()
-			expect(guard(value), `${guard.name} hostile value ${index}`).toBe(false)
+describe('result guard totality', () => {
+	it('keeps every result guard total under hostile inputs', () => {
+		for (const guard of [
+			isProvenance,
+			isIntent,
+			isEntity,
+			isFieldMapping,
+			isAmbiguity,
+			isStageRecord,
+			isStageFailure,
+			isInterpretation,
+		]) {
+			for (const [index, value] of createHostileValues().entries()) {
+				expect(() => guard(value), `${guard.name} hostile value ${index}`).not.toThrow()
+				expect(guard(value), `${guard.name} hostile value ${index}`).toBe(false)
+			}
 		}
-	}
 
-	expect(
-		isProvenance({
-			get category(): never {
-				throw new Error('hostile provenance getter')
-			},
-		}),
-	).toBe(false)
-	expect(
-		isIntent({
-			get action(): never {
-				throw new Error('hostile intent getter')
-			},
-		}),
-	).toBe(false)
-	expect(
-		isEntity({
-			get name(): never {
-				throw new Error('hostile entity getter')
-			},
-		}),
-	).toBe(false)
-	expect(
-		isFieldMapping({
-			get field(): never {
-				throw new Error('hostile field-mapping getter')
-			},
-		}),
-	).toBe(false)
-	expect(
-		isAmbiguity({
-			get field(): never {
-				throw new Error('hostile ambiguity getter')
-			},
-		}),
-	).toBe(false)
-	expect(
-		isStageRecord({
-			get stage(): never {
-				throw new Error('hostile stage-record getter')
-			},
-		}),
-	).toBe(false)
-	expect(
-		isStageFailure({
-			get stage(): never {
-				throw new Error('hostile stage-failure getter')
-			},
-		}),
-	).toBe(false)
-	expect(
-		isInterpretation({
-			get text(): never {
-				throw new Error('hostile interpretation getter')
-			},
-		}),
-	).toBe(false)
+		expect(
+			isProvenance({
+				get category(): never {
+					throw new Error('hostile provenance getter')
+				},
+			}),
+		).toBe(false)
+		expect(
+			isIntent({
+				get action(): never {
+					throw new Error('hostile intent getter')
+				},
+			}),
+		).toBe(false)
+		expect(
+			isEntity({
+				get name(): never {
+					throw new Error('hostile entity getter')
+				},
+			}),
+		).toBe(false)
+		expect(
+			isFieldMapping({
+				get field(): never {
+					throw new Error('hostile field-mapping getter')
+				},
+			}),
+		).toBe(false)
+		expect(
+			isAmbiguity({
+				get field(): never {
+					throw new Error('hostile ambiguity getter')
+				},
+			}),
+		).toBe(false)
+		expect(
+			isStageRecord({
+				get stage(): never {
+					throw new Error('hostile stage-record getter')
+				},
+			}),
+		).toBe(false)
+		expect(
+			isStageFailure({
+				get stage(): never {
+					throw new Error('hostile stage-failure getter')
+				},
+			}),
+		).toBe(false)
+		expect(
+			isInterpretation({
+				get text(): never {
+					throw new Error('hostile interpretation getter')
+				},
+			}),
+		).toBe(false)
+	})
 })

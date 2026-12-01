@@ -194,7 +194,7 @@ await new GuideCommand({
 		expect(refused.refusals?.items[1]?.reason).toBe('preceding-word')
 		expect(refused.refusals?.items[1]?.word).toBe('"–"')
 	})
-	it('manifest lists at least one guide', () => {
+	it('lists at least one guide in the manifest', () => {
 		expect(report.input).toEqual([])
 		expect(rows.length).toBeGreaterThan(0)
 		expect(own.entry.spec).toBe(GUIDE_SPEC)
@@ -218,119 +218,119 @@ await new GuideCommand({
 		expect(report.pitch).toEqual([])
 	})
 
-	for (const { entry, guide, source } of rows) {
-		describe(`${entry.concept}`, () => {
-			it('uses only listed fence languages', () => {
-				expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
+	describe.for(rows)('$entry.concept', ({ entry, guide, source }) => {
+		it('uses only listed fence languages', () => {
+			expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
 
-			it('extracts a non-empty documented surface', () => {
-				expect(guide.surface().length).toBeGreaterThan(0)
-			})
-			it('re-exports every direct declaration that is not named internal', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
-			})
-			it('names no symbol internal that the barrel already exports', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
-			})
-			it('re-exports only direct declarations', () => {
-				expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])
-			})
-			it('documents every barrel export', () => {
-				expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
-			})
-			it('documents only barrel exports', () => {
-				expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
-			})
+		it('extracts a non-empty documented surface', () => {
+			expect(guide.surface().length).toBeGreaterThan(0)
+		})
+		it('re-exports every direct declaration that is not named internal', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
+		})
+		it('names no symbol internal that the barrel already exports', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
+		})
+		it('re-exports only direct declarations', () => {
+			expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])
+		})
+		it('documents every barrel export', () => {
+			expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
+		})
+		it('documents only barrel exports', () => {
+			expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
+		})
 
-			it('exposes no hidden module-scope declarations', () => {
-				expect(source.hidden().map(computeSymbolKey)).toEqual([])
+		it('exposes no hidden module-scope declarations', () => {
+			expect(source.hidden().map(computeSymbolKey)).toEqual([])
+		})
+
+		describe.for(
+			guide.methods().map((group) => ({
+				group,
+				members: source.methods(group.interface).map((method) => method.name),
+				documented: group.methods.map((method) => method.name),
+				entity: group.interface.replace(/Interface$/, ''),
+			})),
+		)('$group.interface', ({ group, members, documented, entity }) => {
+			it('documents at least one method', () => {
+				expect(group.methods.length).toBeGreaterThan(0)
 			})
-
-			for (const group of guide.methods()) {
-				const members = source.methods(group.interface).map((method) => method.name)
-				const documented = group.methods.map((method) => method.name)
-				const entity = group.interface.replace(/Interface$/, '')
-				describe(`${group.interface}`, () => {
-					it('documents at least one method', () => {
-						expect(group.methods.length).toBeGreaterThan(0)
-					})
-					it('documents every interface method', () => {
-						expect(findMissing(members, documented)).toEqual([])
-					})
-					it('documents no phantom method', () => {
-						expect(findMissing(documented, members)).toEqual([])
-					})
-					it(`${entity} exposes no undocumented method`, () => {
-						const extra =
-							entity === group.interface
-								? []
-								: findMissing(
-										source.methods(entity).map((method) => method.name),
-										documented,
-									)
-						expect(extra).toEqual([])
-					})
-				})
-			}
-
-			it('keeps behavioral interfaces and implementing classes in parity', () => {
-				expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			it('documents every interface method', () => {
+				expect(findMissing(members, documented)).toEqual([])
 			})
-
-			// The equality gate: a `Summary` cell against its export's description paragraph, a
-			// titled fence against the `@example` of that title. `findDrift` owns the comparison
-			// and names both sides; converge the two sides through the native entry, never by
-			// weakening this assertion. `findDrift` pairs an example only where a title is
-			// present on both sides, so an untitled `@example` block is outside this case. Each
-			// collected line is the spec, the key, and each side's text or `absent` — the same
-			// worklist the native entry prints, so a failure here is read the way that command's
-			// output is.
-			it('keeps every compared summary and example equal to its source', () => {
-				expect(report.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			it('documents no phantom method', () => {
+				expect(findMissing(documented, members)).toEqual([])
 			})
-
-			it('documents an example for every Surface function', () => {
-				expect(report.examples.functions.filter((finding) => finding.spec === entry.spec)).toEqual(
-					[],
-				)
+			it('exposes no undocumented method on the implementing class', () => {
+				const extra =
+					entity === group.interface
+						? []
+						: findMissing(
+								source.methods(entity).map((method) => method.name),
+								documented,
+							)
+				expect(extra).toEqual([])
 			})
+		})
 
-			it('documents an example for every method', () => {
-				expect(report.examples.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
+		it('keeps behavioral interfaces and implementing classes in parity', () => {
+			expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
 
-			it('imports only real exports in every ```ts fence', () => {
-				const fences = guide.fences().filter((fence) => fence.language === EXAMPLE_LANGUAGE)
-				for (const fence of fences) {
-					for (const { specifier, names } of extractFenceImports(fence.code)) {
-						const imported = sources.source(specifier)
-						if (imported === undefined) continue
-						const surface = imported.surface().map((symbol) => symbol.name)
+		// The equality gate: a `Summary` cell against its export's description paragraph, a
+		// titled fence against the `@example` of that title. `findDrift` owns the comparison
+		// and names both sides; converge the two sides through the native entry, never by
+		// weakening this assertion. `findDrift` pairs an example only where a title is
+		// present on both sides, so an untitled `@example` block is outside this case. Each
+		// collected line is the spec, the key, and each side's text or `absent` — the same
+		// worklist the native entry prints, so a failure here is read the way that command's
+		// output is.
+		it('keeps every compared summary and example equal to its source', () => {
+			expect(report.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('documents an example for every Surface function', () => {
+			expect(report.examples.functions.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('documents an example for every method', () => {
+			expect(report.examples.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('imports only real exports in every ```ts fence', () => {
+			const fences = guide.fences().filter((fence) => fence.language === EXAMPLE_LANGUAGE)
+			for (const fence of fences) {
+				for (const { specifier, names } of extractFenceImports(fence.code)) {
+					const imported = sources.source(specifier)
+					for (const surface of imported === undefined
+						? []
+						: [imported.surface().map((symbol) => symbol.name)]) {
 						expect(findMissing(names, surface)).toEqual([])
 					}
 				}
-			})
-
-			it('resolves every relative link', () => {
-				const broken = guide
-					.links()
-					.filter((href) => !isExternalLink(href))
-					.map((href) => resolveLink(entry.spec, href))
-					.filter((path) => !source.exists(path))
-				expect(broken).toEqual([])
-			})
-			it('links only to test files that exist', () => {
-				const missing = guide
-					.tests()
-					.map((href) => resolveLink(entry.spec, href))
-					.filter((path) => !source.exists(path))
-				expect(missing).toEqual([])
-			})
+			}
 		})
-	}
+
+		it('resolves every relative link', () => {
+			const broken = guide
+				.links()
+				.filter((href) => !isExternalLink(href))
+				.map((href) => resolveLink(entry.spec, href))
+				.filter((path) => !source.exists(path))
+			expect(broken).toEqual([])
+		})
+		it('links only to test files that exist', () => {
+			const missing = guide
+				.tests()
+				.map((href) => resolveLink(entry.spec, href))
+				.filter((path) => !source.exists(path))
+			expect(missing).toEqual([])
+		})
+	})
 
 	/** The record shape the `RecordManagerInterface` fence declares for its `RecordManager` instance. */
 	interface NoteRecord {
@@ -360,7 +360,7 @@ await new GuideCommand({
 	// all of them. The cases here run the flagship fences and assert the values their
 	// comments claim. Change a fence, change the transcription beside it.
 	describe('flagship fences', () => {
-		it('Surface: interprets text against an added recipe', () => {
+		it('interprets text against an added recipe cleanly via the surface fence', () => {
 			const interpret = createInterpret({
 				extractor: createExtractor({
 					actions: { calculate: 'calculate' },
@@ -376,7 +376,7 @@ await new GuideCommand({
 			interpret.destroy()
 		})
 
-		it('Continue and build on earlier work: an answer, a withdrawal, and the next turn', () => {
+		it('continues and amends an earlier turn cleanly across an answer, a withdrawal, and the next turn', () => {
 			const interpret = createInterpret({
 				extractor: createExtractor({ actions: { book: 'book' }, domains: { hire: ['workshop'] } }),
 				recipes: [
@@ -472,7 +472,7 @@ await new GuideCommand({
 			interpret.destroy()
 		})
 
-		it('Continue and build on earlier work: a glossary merged, and an account sent', () => {
+		it('merges a glossary and emits an account cleanly across continued turns', () => {
 			const glossary = mergeGlossary(
 				{ labels: { guests: 'guests', hours: 'hours' } },
 				{ labels: { guests: 'party size' }, units: { hours: 'count' } },
@@ -509,7 +509,7 @@ await new GuideCommand({
 			expect(accountContract.is({ ...account, other: true })).toBe(false)
 		})
 
-		it('Write a result for a person: the berth account at each detail, refused, and its guide', () => {
+		it('renders the berth account at each detail, refused, and its guide', () => {
 			const narrator = createNarrator({
 				glossary: {
 					labels: { membership: 'membership', length: 'boat length', fee: 'nightly fee' },
@@ -599,7 +599,7 @@ await new GuideCommand({
 			])
 		})
 
-		it('Write a result for a person: the stay worksheet, priced and refused', () => {
+		it('renders the stay worksheet, priced and refused', () => {
 			const narrator = createNarrator({
 				glossary: {
 					labels: { fee: 'nightly fee', power: 'shore power' },
@@ -645,7 +645,7 @@ await new GuideCommand({
 			])
 		})
 
-		it('Write a result for a person: the glossary keys and the shipped formats it names', () => {
+		it('exposes the glossary keys and shipped formats named in the person-writing guide', () => {
 			const narrator = createNarrator({
 				glossary: {
 					labels: { 'mooring.depth': 'mooring depth' },
@@ -667,7 +667,7 @@ await new GuideCommand({
 			])
 		})
 
-		it('Reword it: one wording, one frame, a locale, and a word in the wrong place', () => {
+		it('rewords one wording, one frame, a locale, and a misplaced word cleanly', () => {
 			const glossary = { labels: { length: 'boat length' }, units: { length: 'plain' } }
 			const definition = createLogicalDefinition('berth', 'Berth request', [
 				createRule('size', [createAtom('length', 'to', 12)], createAtom('fits', 'equals', true), {
@@ -710,7 +710,7 @@ await new GuideCommand({
 			expect(worded.phrase('verdicts', 'met')).toBe('holds')
 		})
 
-		it('What an account promises: the refusals, the goal, and the limits it names', () => {
+		it('upholds the refusals, goal, and limits promised for an account', () => {
 			const narrator = createNarrator()
 			const known = createRule(
 				'known',
@@ -781,7 +781,7 @@ await new GuideCommand({
 			)
 		})
 
-		it('What an account promises: one line, verbatim text, plain data, and ownership', () => {
+		it('upholds single-line output, verbatim text, plain data, and ownership for an account', () => {
 			const narrator = createNarrator({ glossary: { labels: { length: 'Boat LENGTH' } } })
 			const list = ['sailor', 'captain']
 			const definition = createLogicalDefinition('berth', 'Berth\nREQUEST', [
@@ -815,7 +815,7 @@ await new GuideCommand({
 			expect(thrown instanceof Error && thrown.message).toBe('unreadable')
 		})
 
-		it('Migration: the reverse direction writes accounts', () => {
+		it('writes accounts in the reverse direction per the migration guide', () => {
 			const narrator = createNarrator({
 				lexicon: { frames: { 'subject.empty': 'nothing given' } },
 				glossary: {
@@ -903,7 +903,7 @@ await new GuideCommand({
 			expect(isInterpretError(caught) ? caught.code : undefined).toBe('DESTROYED')
 		})
 
-		it('Write a number: the guide at each detail, and the worksheet with its changes', () => {
+		it('writes numbers in the guide at each detail and worksheet with changes', () => {
 			const narrator = createNarrator({
 				glossary: {
 					labels: { pier: 'pier', length: 'boat length', insured: 'insurance on file' },
@@ -1019,7 +1019,7 @@ await new GuideCommand({
 			])
 		})
 
-		it('Write equations: the guide and the solution with its equation', () => {
+		it('writes equations in the guide and solution', () => {
 			const narrator = createNarrator({
 				glossary: {
 					labels: {
@@ -1059,7 +1059,7 @@ await new GuideCommand({
 			expect(narrator.audit([definition])).toEqual([])
 		})
 
-		it('Write facts: a predicate’s sentence, its fallback with its gap, and a backward run', () => {
+		it('writes predicate sentences, gap fallbacks, and backward runs cleanly', () => {
 			const deductions = [
 				createDeduction(
 					'change',
@@ -1129,7 +1129,7 @@ await new GuideCommand({
 			)
 		})
 
-		it('Write a program: the account, the guide, and the qualification alone', () => {
+		it('writes the account, guide, and standalone qualification for a program', () => {
 			const program = createProgram({
 				id: 'stay',
 				name: 'Harbor stay',
@@ -1289,7 +1289,7 @@ await new GuideCommand({
 			program.destroy()
 		})
 
-		it('Say why a value was not taken: a fault, a refused number, and neither', () => {
+		it('explains why a value was refused across fault, refused number, and neither', () => {
 			const narrator = createNarrator({
 				glossary: {
 					labels: { fee: 'nightly fee', length: 'boat length', nights: 'nights' },
@@ -1347,7 +1347,7 @@ await new GuideCommand({
 			expect(invokeUnchecked<string>(narrator, narrator.explain, [{}])).toBe('not known')
 		})
 
-		it('Reword it: one word of each kind', () => {
+		it('rewords one entry of each kind cleanly', () => {
 			const narrator = createNarrator({
 				glossary: {
 					labels: {
@@ -1398,7 +1398,7 @@ await new GuideCommand({
 			expect(narrator.phrase('statuses', 'referral')).toBe('waiting for the harbor master')
 		})
 
-		it('Reword it: another language, and the English a missing word falls back to', () => {
+		it('falls back to English for a missing word in another language', () => {
 			const german = createNarrator({
 				glossary: { labels: { length: 'Bootslänge' }, units: { length: 'plain' } },
 				lexicon: {
@@ -1418,7 +1418,7 @@ await new GuideCommand({
 			)
 		})
 
-		it('What an account promises: a qualification, a rating, and a program', () => {
+		it('upholds promises across a qualification, a rating, and a program', () => {
 			const narrator = createNarrator()
 			const sized = createQuantitativeDefinition('size', 'Size', [
 				createFactorGroup('sizes', 'sum', [
@@ -1562,7 +1562,7 @@ await new GuideCommand({
 			limited.destroy()
 		})
 
-		it('What an account promises: what it can’t say of an input, a reader, a format, and a bound', () => {
+		it('reports what cannot be spoken of an input, reader, format, or bound', () => {
 			const narrator = createNarrator({
 				glossary: {
 					labels: { net: 'net + gross' },
@@ -1624,7 +1624,7 @@ await new GuideCommand({
 			expect(narrator.audit([bounded]).map((gap) => gap.word)).not.toContain('unit')
 		})
 
-		it('Migration: the glossary refuses a phrase table under each lexicon name', () => {
+		it('refuses a phrase table under each lexicon name in the migration glossary check', () => {
 			for (const table of Object.keys(DEFAULT_LEXICON)) {
 				const phrases = Object.fromEntries([[table, { word: 'words' }]])
 				const refused = captureError(() => createNarrator({ glossary: { labels: {}, phrases } }))
@@ -1632,7 +1632,7 @@ await new GuideCommand({
 			}
 		})
 
-		it('README: the program reads as the fence prints it', () => {
+		it('reads the README program exactly as its fence prints it', () => {
 			const program = createProgram({
 				id: 'stay',
 				name: 'Harbor stay',
@@ -1677,7 +1677,7 @@ await new GuideCommand({
 			program.destroy()
 		})
 
-		it('FamilyNarratorInterface: the audit, the guide, and the refusal read as the fence prints them', () => {
+		it('reads the `FamilyNarratorInterface` audit, guide, and refusal as their fence prints them', () => {
 			const glossary = {
 				labels: { fee: 'nightly fee' },
 				values: { stay: 'money', berth: 'money' },
@@ -1920,7 +1920,7 @@ await new GuideCommand({
 			).toBe(1)
 		})
 
-		it('NormalizerInterface: normalize expands the contraction and records the change', () => {
+		it('expands the contraction and records the change in `NormalizerInterface`', () => {
 			const normalizer = createNormalizer({ contractions: { "can't": 'cannot' } })
 
 			expect(normalizer.normalize("can't   stop")).toEqual({
@@ -1929,7 +1929,7 @@ await new GuideCommand({
 			})
 		})
 
-		it('ExtractorInterface: extract classifies the intent and mines the number', () => {
+		it('classifies the intent and mines the number in `ExtractorInterface`', () => {
 			const extractor = createExtractor({
 				actions: { calculate: 'compute' },
 				domains: { rating: ['rate'] },
@@ -1941,7 +1941,7 @@ await new GuideCommand({
 			})
 		})
 
-		it('ClarifierInterface: clarify raises the ambiguity the required mapping earns', () => {
+		it('raises the ambiguity earned by a required mapping in `ClarifierInterface`', () => {
 			const clarifier = createClarifier({ floor: 0.3 })
 			const recipe: Recipe = {
 				id: 't1',
@@ -1982,7 +1982,7 @@ await new GuideCommand({
 			})
 		})
 
-		it('ClarifierInterface: a declared aggregate over a known-length array lands its total', () => {
+		it('lands the total for a declared aggregate over a known-length array in `ClarifierInterface`', () => {
 			const clarifier = createClarifier({ floor: 0.3 })
 			const recipe: Recipe = {
 				id: 't2',
@@ -2023,7 +2023,7 @@ await new GuideCommand({
 			expect(result.ambiguities).toEqual([])
 		})
 
-		it('FormatterInterface: format renders the verb and the recipe name', () => {
+		it('renders the verb and recipe name in `FormatterInterface`', () => {
 			const formatter = createFormatter({ verbs: { calculate: 'Calculate' } })
 			const recipe: Recipe = {
 				id: 't1',
@@ -2052,7 +2052,7 @@ await new GuideCommand({
 			).toEqual({ prompt: 'Calculate Arithmetic' })
 		})
 
-		it('GeneratorInterface: generate builds the subject and the mean confidence', () => {
+		it('builds the subject and mean confidence in `GeneratorInterface`', () => {
 			const generator = createGenerator()
 			const recipe: Recipe = {
 				id: 't1',
@@ -2086,7 +2086,7 @@ await new GuideCommand({
 			expect(result.confidence).toBe(0.9)
 		})
 
-		it('NarratorInterface: each primitive and each account returns its documented rendering', () => {
+		it('returns the documented rendering for each primitive and account in `NarratorInterface`', () => {
 			const narrator = createNarrator({
 				glossary: {
 					labels: { age: 'Age', cost: 'Cost' },
@@ -2136,7 +2136,7 @@ await new GuideCommand({
 			)
 		})
 
-		it('RecordManagerInterface: the shared engine stamps, holds, and removes one record', () => {
+		it('stamps, holds, and removes one record in `RecordManagerInterface`', () => {
 			const notes = new RecordManager<string, NoteRecord>({ entity: 'Note' })
 			const note = notes.add('n1', 'first', (stamp, value) => ({
 				id: stamp.id,
@@ -2154,7 +2154,7 @@ await new GuideCommand({
 			notes.destroy()
 		})
 
-		it('RecipeManagerInterface: the registry stamps, holds, and removes one recipe', () => {
+		it('stamps, holds, and removes one recipe in `RecipeManagerInterface`', () => {
 			const recipes = createRecipeManager()
 			const record = recipes.add(ARITHMETIC)
 
@@ -2167,7 +2167,7 @@ await new GuideCommand({
 			recipes.destroy()
 		})
 
-		it('SubjectManagerInterface: the registry mints its own record id', () => {
+		it('mints its own record id in `SubjectManagerInterface`', () => {
 			const subjects = createSubjectManager()
 			const first = subjects.add({ age: 25 })
 
@@ -2179,7 +2179,7 @@ await new GuideCommand({
 			subjects.destroy()
 		})
 
-		it('DefinitionManagerInterface: the registry defaults the record id to the definition id', () => {
+		it('defaults the record id to the definition id in `DefinitionManagerInterface`', () => {
 			const definitions = createDefinitionManager()
 			const record = definitions.add(
 				createQuantitativeDefinition('d1', 'D1', [
@@ -2195,7 +2195,7 @@ await new GuideCommand({
 			definitions.destroy()
 		})
 
-		it('InterpretContextInterface: a fresh context buffers nothing', () => {
+		it('buffers nothing in a fresh `InterpretContextInterface`', () => {
 			const context = createInterpretContext({ session: 'turn-1', history: 4 })
 
 			expect(context.previous()).toEqual([])
@@ -2221,7 +2221,7 @@ await new GuideCommand({
 			context.destroy()
 		})
 
-		it('InterpretInterface: the orchestrator interprets, looks up, lists, and removes', () => {
+		it('interprets, looks up, lists, and removes via `InterpretInterface`', () => {
 			const interpret = createInterpret({
 				extractor: createExtractor({
 					actions: { calculate: 'calculate' },

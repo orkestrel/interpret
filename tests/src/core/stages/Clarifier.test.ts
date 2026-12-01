@@ -105,7 +105,7 @@ describe('Clarifier', () => {
 			expect(result.entities).toEqual([])
 		})
 
-		it('a fresh value wins over a carried one', () => {
+		it('lets a fresh value win over a carried one', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'value', aliases: [], field: 'value' }],
@@ -122,146 +122,140 @@ describe('Clarifier', () => {
 			const result = clarifier.clarify(fresh, recipe, seedInterpretContext([prior]), intent)
 			expect(result.entities).toEqual(fresh)
 		})
+	})
 
-		describe('of a supplied value', () => {
-			const recipe = buildInterpretRecipe()
+	describe('carry-over of a supplied value', () => {
+		const recipe = buildInterpretRecipe()
 
-			it('carries a proposed value, mapped or not, and one carried as proposed, with that detail', () => {
-				const prior = buildInterpretation({
-					intent,
-					entities: [
-						buildProposedEntity('rate', 4, ['terms', 'rate']),
-						buildProposedEntity('value', 99),
-						buildProposedEntity('plain', 'a'),
-						buildSuppliedEntity('months', 12, ['terms', 'months']),
-					],
-				})
-				const result = new Clarifier().clarify([], recipe, seedInterpretContext([prior]), intent)
-				expect(result.entities).toEqual([
-					buildSuppliedEntity('value', 99),
-					buildSuppliedEntity('rate', 4, ['terms', 'rate']),
-					buildSuppliedEntity('plain', 'a'),
+		it('carries a proposed value, mapped or not, and one carried as proposed, with that detail', () => {
+			const prior = buildInterpretation({
+				intent,
+				entities: [
+					buildProposedEntity('rate', 4, ['terms', 'rate']),
+					buildProposedEntity('value', 99),
+					buildProposedEntity('plain', 'a'),
 					buildSuppliedEntity('months', 12, ['terms', 'months']),
-				])
+				],
 			})
+			const result = new Clarifier().clarify([], recipe, seedInterpretContext([prior]), intent)
+			expect(result.entities).toEqual([
+				buildSuppliedEntity('value', 99),
+				buildSuppliedEntity('rate', 4, ['terms', 'rate']),
+				buildSuppliedEntity('plain', 'a'),
+				buildSuppliedEntity('months', 12, ['terms', 'months']),
+			])
+		})
 
-			it('keeps the detail of a mapped value carried as proposed, and adds none to another', () => {
-				for (const entity of [buildSuppliedEntity('value', 99), buildCarriedEntity('value', 99)]) {
-					const prior = buildInterpretation({ intent, entities: [entity] })
-					const result = new Clarifier().clarify([], recipe, seedInterpretContext([prior]), intent)
-					expect(result.entities).toEqual([entity])
-				}
-			})
-
-			it('takes no unmapped value that nobody supplied', () => {
-				const prior = buildInterpretation({
-					intent,
-					entities: [
-						buildStatedEntity('plain', 1),
-						buildCarriedEntity('other', 2),
-						{ ...buildProposedEntity('term', 12), provenance: { category: 'default' } },
-						{ ...buildProposedEntity('sum', 24), provenance: { category: 'computed' } },
-					],
-				})
+		it('keeps the detail of a mapped value carried as proposed, and adds none to another', () => {
+			for (const entity of [buildSuppliedEntity('value', 99), buildCarriedEntity('value', 99)]) {
+				const prior = buildInterpretation({ intent, entities: [entity] })
 				const result = new Clarifier().clarify([], recipe, seedInterpretContext([prior]), intent)
-				expect(result.entities).toEqual([])
-			})
+				expect(result.entities).toEqual([entity])
+			}
+		})
 
-			it('the latest turn wins, and a fresh value by its name or on its field wins over it', () => {
-				const context = seedInterpretContext([
+		it('takes no unmapped value that nobody supplied', () => {
+			const prior = buildInterpretation({
+				intent,
+				entities: [
+					buildStatedEntity('plain', 1),
+					buildCarriedEntity('other', 2),
+					{ ...buildProposedEntity('term', 12), provenance: { category: 'default' } },
+					{ ...buildProposedEntity('sum', 24), provenance: { category: 'computed' } },
+				],
+			})
+			const result = new Clarifier().clarify([], recipe, seedInterpretContext([prior]), intent)
+			expect(result.entities).toEqual([])
+		})
+
+		it('favors the latest turn, and lets a fresh value by name or field win over it', () => {
+			const context = seedInterpretContext([
+				buildInterpretation({
+					intent,
+					entities: [buildProposedEntity('rate', 4), buildProposedEntity('value', 1)],
+				}),
+				buildInterpretation({
+					intent,
+					entities: [buildProposedEntity('rate', 5), buildStatedEntity('value', 2)],
+				}),
+			])
+			const clarifier = new Clarifier()
+			expect(clarifier.clarify([], recipe, context, intent).entities).toEqual([
+				buildCarriedEntity('value', 2),
+				buildSuppliedEntity('rate', 5),
+			])
+			const named = [buildStatedEntity('value', 3), buildProposedEntity('rate', 6)]
+			expect(clarifier.clarify(named, recipe, context, intent).entities).toEqual(named)
+			const placed = [buildStatedEntity('value', 3), buildProposedEntity('price', 6, 'rate')]
+			expect(clarifier.clarify(placed, recipe, context, intent).entities).toEqual(placed)
+		})
+
+		it('lets a fresh value inside a supplied object or over a supplied member win over it', () => {
+			const terms = { rate: 4, months: 12 }
+			const inner = buildInterpretRecipe({
+				mappings: [{ entity: 'value', aliases: [], field: ['terms', 'rate'] }],
+			})
+			const whole = buildInterpretation({
+				intent,
+				entities: [buildProposedEntity('terms', terms, ['terms'])],
+			})
+			const restated = new Clarifier().clarify(
+				[buildStatedEntity('value', 9)],
+				inner,
+				seedInterpretContext([whole]),
+				intent,
+			)
+			expect(buildSubject(restated.entities, inner.mappings)).toEqual({
+				terms: { rate: 9, months: 12 },
+			})
+			const outer = buildInterpretRecipe({
+				mappings: [{ entity: 'value', aliases: [], field: 'terms' }],
+			})
+			const member = buildInterpretation({
+				intent,
+				entities: [buildProposedEntity('terms.rate', 4, ['terms', 'rate'])],
+			})
+			const replaced = new Clarifier().clarify(
+				[buildStatedEntity('value', { rate: 9 })],
+				outer,
+				seedInterpretContext([member]),
+				intent,
+			)
+			expect(replaced.entities).toEqual([buildStatedEntity('value', { rate: 9 })])
+			const carried = new Clarifier().clarify(
+				[],
+				inner,
+				seedInterpretContext([
 					buildInterpretation({
 						intent,
-						entities: [buildProposedEntity('rate', 4), buildProposedEntity('value', 1)],
+						entities: [buildStatedEntity('value', 1), ...whole.entities],
 					}),
-					buildInterpretation({
-						intent,
-						entities: [buildProposedEntity('rate', 5), buildStatedEntity('value', 2)],
-					}),
-				])
-				const clarifier = new Clarifier()
-				expect(clarifier.clarify([], recipe, context, intent).entities).toEqual([
-					buildCarriedEntity('value', 2),
-					buildSuppliedEntity('rate', 5),
-				])
-				const named = [buildStatedEntity('value', 3), buildProposedEntity('rate', 6)]
-				expect(clarifier.clarify(named, recipe, context, intent).entities).toEqual(named)
-				const placed = [buildStatedEntity('value', 3), buildProposedEntity('price', 6, 'rate')]
-				expect(clarifier.clarify(placed, recipe, context, intent).entities).toEqual(placed)
-			})
+				]),
+				intent,
+			)
+			expect(buildSubject(carried.entities, inner.mappings)).toEqual({ terms })
+		})
 
-			it('a fresh value inside a supplied object, or over a supplied member, wins over it', () => {
-				const terms = { rate: 4, months: 12 }
-				const inner = buildInterpretRecipe({
-					mappings: [{ entity: 'value', aliases: [], field: ['terms', 'rate'] }],
-				})
-				const whole = buildInterpretation({
-					intent,
-					entities: [buildProposedEntity('terms', terms, ['terms'])],
-				})
-				const restated = new Clarifier().clarify(
-					[buildStatedEntity('value', 9)],
-					inner,
-					seedInterpretContext([whole]),
-					intent,
-				)
-				expect(buildSubject(restated.entities, inner.mappings)).toEqual({
-					terms: { rate: 9, months: 12 },
-				})
-				const outer = buildInterpretRecipe({
-					mappings: [{ entity: 'value', aliases: [], field: 'terms' }],
-				})
-				const member = buildInterpretation({
-					intent,
-					entities: [buildProposedEntity('terms.rate', 4, ['terms', 'rate'])],
-				})
-				const replaced = new Clarifier().clarify(
-					[buildStatedEntity('value', { rate: 9 })],
-					outer,
-					seedInterpretContext([member]),
-					intent,
-				)
-				expect(replaced.entities).toEqual([buildStatedEntity('value', { rate: 9 })])
-				const carried = new Clarifier().clarify(
-					[],
-					inner,
-					seedInterpretContext([
-						buildInterpretation({
-							intent,
-							entities: [buildStatedEntity('value', 1), ...whole.entities],
-						}),
-					]),
-					intent,
-				)
-				expect(buildSubject(carried.entities, inner.mappings)).toEqual({ terms })
-			})
+		it('crosses no domain and no recipe', () => {
+			const entities = [buildProposedEntity('rate', 4), buildProposedEntity('value', 99)]
+			const context = seedInterpretContext([
+				buildInterpretation({ intent: { ...intent, domain: 'other' }, entities }),
+				buildInterpretation({ intent, recipe: 'other', entities }),
+			])
+			expect(new Clarifier().clarify([], recipe, context, intent).entities).toEqual([])
+		})
 
-			it('crosses no domain and no recipe', () => {
-				const entities = [buildProposedEntity('rate', 4), buildProposedEntity('value', 99)]
-				const context = seedInterpretContext([
-					buildInterpretation({ intent: { ...intent, domain: 'other' }, entities }),
-					buildInterpretation({ intent, recipe: 'other', entities }),
-				])
-				expect(new Clarifier().clarify([], recipe, context, intent).entities).toEqual([])
-			})
-
-			it('still asks of a mapped one while an unclaimed number could be its value', () => {
-				const prior = buildInterpretation({ intent, entities: [buildProposedEntity('value', 99)] })
-				const result = new Clarifier().clarify(
-					[],
-					recipe,
-					seedInterpretContext([prior]),
-					intent,
-					[7],
-				)
-				expect(result.ambiguities.map(({ field, candidates }) => [field, candidates])).toEqual([
-					['value', ['7']],
-				])
-			})
+		it('still asks of a mapped one while an unclaimed number could be its value', () => {
+			const prior = buildInterpretation({ intent, entities: [buildProposedEntity('value', 99)] })
+			const result = new Clarifier().clarify([], recipe, seedInterpretContext([prior]), intent, [7])
+			expect(result.ambiguities.map(({ field, candidates }) => [field, candidates])).toEqual([
+				['value', ['7']],
+			])
 		})
 	})
 
 	describe('defaults', () => {
-		it('the door fills an unresolved field from the default in the shape', () => {
+		it('fills an unresolved field from the default in the shape via the door', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [],
@@ -280,7 +274,7 @@ describe('Clarifier', () => {
 			expect(result.defaulted).toEqual([['term']])
 		})
 
-		it('a mapped default lands under its mapping, with no field of its own', () => {
+		it('lands a mapped default under its mapping with no field of its own', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'length', aliases: [], field: 'term' }],
@@ -306,7 +300,7 @@ describe('Clarifier', () => {
 			expect(result.defaulted).toEqual([])
 		})
 
-		it('a computation reads a default the door has yet to fill', () => {
+		it('computes a field from a default the door has yet to fill', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [],
@@ -328,7 +322,7 @@ describe('Clarifier', () => {
 			expect(result.defaulted).toEqual([['deductible']])
 		})
 
-		it('a computed value stands over a default on the same field', () => {
+		it('prefers a computed value over a default on the same field', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'base', aliases: [], field: 'base' }],
@@ -353,7 +347,7 @@ describe('Clarifier', () => {
 	})
 
 	describe('the door', () => {
-		it('a repair replaces the value read and is reported', () => {
+		it('replaces the read value with a repair and reports it', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'code', aliases: [], field: 'code' }],
@@ -368,7 +362,7 @@ describe('Clarifier', () => {
 			expect(result.ambiguities).toEqual([])
 		})
 
-		it('a value the door refuses is a question carrying its fault', () => {
+		it('turns a value the door refuses into a question carrying its fault', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'age', aliases: [], field: 'age' }],
@@ -383,7 +377,7 @@ describe('Clarifier', () => {
 			expect(result.ambiguities[0]?.fault?.reason).toBe('constraint')
 		})
 
-		it('an optional field the door refuses still blocks', () => {
+		it('still blocks on an optional field the door refuses', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'age', aliases: [], field: 'age' }],
@@ -397,7 +391,7 @@ describe('Clarifier', () => {
 			)
 		})
 
-		it('a refusal fills no default and reports nothing filled', () => {
+		it('fills no default on refusal and reports nothing filled', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'age', aliases: [], field: 'age' }],
@@ -412,7 +406,7 @@ describe('Clarifier', () => {
 			expect(result.ambiguities.map((ambiguity) => ambiguity.field)).toEqual(['age'])
 		})
 
-		it('a nested field lands on its path, unmapped', () => {
+		it('lands a nested field on its path unmapped', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'base', aliases: [], field: 'base' }],
@@ -441,7 +435,7 @@ describe('Clarifier', () => {
 			expect(rate?.value).toBe(3)
 		})
 
-		it('an array value stays an array through the door', () => {
+		it('keeps an array value as an array through the door', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				shape: objectShape({ value: arrayShape(numberShape()) }),
@@ -559,7 +553,7 @@ describe('Clarifier', () => {
 			expect(result.entities.find((entity) => entity.name === 'yearly')?.value).toBe(1200)
 		})
 
-		it('an unresolved input variable leaves the computed field a gap', () => {
+		it('leaves the computed field a gap when an input variable is unresolved', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [],
@@ -574,7 +568,7 @@ describe('Clarifier', () => {
 			expect(result.entities.find((entity) => entity.name === 'monthly')).toBeUndefined()
 		})
 
-		it('a divide-by-zero non-finite result leaves the computed field a gap', () => {
+		it('leaves the computed field a gap on a divide-by-zero non-finite result', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'value', aliases: [], field: 'value' }],
@@ -592,7 +586,7 @@ describe('Clarifier', () => {
 			expect(result.entities.find((entity) => entity.name === 'ratio')).toBeUndefined()
 		})
 
-		it('a dependency cycle leaves every cyclic field a gap', () => {
+		it('leaves every cyclic field a gap on a dependency cycle', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [],
@@ -680,7 +674,7 @@ describe('Clarifier', () => {
 			expect(Object.hasOwn(result.ambiguities[0] ?? {}, 'fault')).toBe(false)
 		})
 
-		it('a below-floor entity on an optional field still asks', () => {
+		it('asks on a below-floor entity even when the field is optional', () => {
 			const clarifier = new Clarifier({ floor: 0.95 })
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'value', aliases: [], field: 'value' }],
@@ -694,7 +688,7 @@ describe('Clarifier', () => {
 			])
 		})
 
-		it('a mapped field left to a default asks while a number nobody claimed could be its value', () => {
+		it('asks on a mapped field left to a default while an unclaimed number could be its value', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'term', aliases: [], field: 'term' }],
@@ -706,7 +700,7 @@ describe('Clarifier', () => {
 			])
 		})
 
-		it('a required field asks with the unclaimed numbers as candidates', () => {
+		it('asks on a required field with the unclaimed numbers as candidates', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'age', aliases: [], field: 'age' }],
@@ -724,7 +718,7 @@ describe('Clarifier', () => {
 			])
 		})
 
-		it('a carried value asks too while a number nobody claimed could replace it', () => {
+		it('asks on a carried value too while an unclaimed number could replace it', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'value', aliases: [], field: 'value' }],
@@ -739,7 +733,7 @@ describe('Clarifier', () => {
 			expect(result.ambiguities.map((ambiguity) => ambiguity.candidates)).toEqual([['7']])
 		})
 
-		it('a stated or computed value does not ask, whatever is left over', () => {
+		it('refuses to ask on a stated or computed value whatever is left over', () => {
 			const clarifier = new Clarifier()
 			const recipe = buildInterpretRecipe({
 				mappings: [
@@ -759,7 +753,7 @@ describe('Clarifier', () => {
 			expect(clarifier.clarify(fresh, recipe, undefined, intent, [7]).ambiguities).toEqual([])
 		})
 
-		it('a low floor accepts the same entity as resolved', () => {
+		it('accepts the same entity as resolved under a low floor', () => {
 			const clarifier = new Clarifier({ floor: 0.3 })
 			const recipe = buildInterpretRecipe({
 				mappings: [{ entity: 'value', aliases: [], field: 'value' }],
@@ -806,7 +800,7 @@ describe('Clarifier — what carries, and what a computation reads', () => {
 		],
 	})
 
-	it('works a computed value out again on the next turn, and never carries it stale', () => {
+	it('recomputes a computed value on the next turn without carrying it stale', () => {
 		const clarifier = new Clarifier()
 		const prior = buildInterpretation({
 			intent,

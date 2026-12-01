@@ -616,7 +616,7 @@ describe('compileEntities', () => {
 			]),
 		)
 	})
-	it("does not treat an equal span as another field's longer owner", () => {
+	it('refuses to treat an equal span as another field longer owner', () => {
 		const text = 'hours 30. hours 40'
 		const result = compileEntities(
 			scanNumbers(text),
@@ -1048,7 +1048,7 @@ describe('compileEntities', () => {
 		expect(result.entities.map((entity) => entity.value)).toEqual([40])
 		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual(['unanchored'])
 	})
-	it('does not rescue an earlier value when the last anchor has none', () => {
+	it('refuses to rescue an earlier value when the last anchor has none', () => {
 		const text = '40 hours. Discuss hours'
 		const result = compileEntities(
 			scanNumbers(text),

@@ -210,7 +210,7 @@ import {
 // pin run-twice determinism directly.
 
 describe('applyReplacements / collapseWhitespace / tokenize', () => {
-	it('findSpanOffset locates ordered starts and ends including equal edges', () => {
+	it('`findSpanOffset` locates ordered starts and ends including equal edges', () => {
 		const spans = [
 			{ start: 1, end: 3 },
 			{ start: 4, end: 6 },
@@ -220,7 +220,7 @@ describe('applyReplacements / collapseWhitespace / tokenize', () => {
 		expect(findSpanOffset(spans, 7, 'end')).toBe(2)
 		expect(findSpanOffset([], 0)).toBe(0)
 	})
-	it('findLinkedNumbers preserves tied distances and forward-only colons', () => {
+	it('`findLinkedNumbers` preserves tied distances and forward-only colons', () => {
 		const spans = [
 			{ start: 0, end: 1 },
 			{ start: 7, end: 8 },
@@ -410,14 +410,14 @@ describe('assignEntities', () => {
 		expect(assignEntities(scanNumbers(after), mappings, after, OPEN_SHAPE)[0]?.value).toBe(25)
 	})
 
-	it('does not assign annual income to the mortgage term', () => {
+	it('refuses to assign annual income to the mortgage term', () => {
 		const text =
 			"What's the monthly payment for borrowing $225,000 over 25 years at 4.5% if I earn $125,000 a year?"
 		const mappings = [{ entity: 'term', aliases: ['year', 'years'], field: 'term' }]
 		expect(assignEntities(scanNumbers(text), mappings, text, OPEN_SHAPE)).toEqual([])
 	})
 
-	it('single mapping onto an array field collects every number, one included', () => {
+	it('collects every number onto a single array mapping, one included', () => {
 		const mappings = [{ entity: 'readings', aliases: ['value', 'values'], field: 'readings' }]
 		const shape = objectShape({ readings: arrayShape(numberShape()) })
 		expect(
@@ -445,7 +445,7 @@ describe('assignEntities', () => {
 		])
 	})
 
-	it('single scalar mapping refuses a link followed by a number word', () => {
+	it('refuses a link followed by a number word on a single scalar mapping', () => {
 		const mappings = [{ entity: 'age', aliases: [], field: 'age' }]
 		const shape = objectShape({ age: numberShape() })
 		expect(assignEntities(scanNumbers('one 1 two 2'), mappings, 'one 1 two 2', shape)).toEqual([])
@@ -454,7 +454,7 @@ describe('assignEntities', () => {
 		).toEqual([])
 	})
 
-	it('a number on an array field among many mappings lands as an array of one', () => {
+	it('lands a single number on an array field among many mappings as an array of one', () => {
 		const mappings = [
 			{ entity: 'age', aliases: [], field: 'age' },
 			{ entity: 'scores', aliases: [], field: 'scores' },
@@ -470,7 +470,7 @@ describe('assignEntities', () => {
 		expect(entities.find((entity) => entity.name === 'age')?.value).toBe(25)
 	})
 
-	it('a tied anchor still contests both adjacent numbers', () => {
+	it('contests both adjacent numbers on a tied anchor', () => {
 		const text = 'loan: amount 50000 income 120000 years'
 		const mappings = [
 			{ entity: 'amount', aliases: [], field: 'amount' },
@@ -533,7 +533,7 @@ describe('assignEntities', () => {
 		expect(entities.find((entity) => entity.name === 'score')?.value).toBe(720)
 	})
 
-	it('load-bearing corpus pin: "score 85 near \'score\'" assigns to the score field', () => {
+	it('assigns "score 85 near \'score\'" to the score field per the corpus pin', () => {
 		const mappings = [{ entity: 'score', aliases: ['credit score'], field: 'score' }]
 		const entities = assignEntities(
 			scanNumbers('the score is 85'),
@@ -551,7 +551,7 @@ describe('assignEntities', () => {
 		])
 	})
 
-	it('load-bearing corpus pin: "age…is 25" / "income was $50,000" — two mappings, keyword proximity', () => {
+	it('assigns "age…is 25" / "income was $50,000" across two mappings by keyword proximity', () => {
 		const mappings = [
 			{ entity: 'age', aliases: ['years old'], field: 'age' },
 			{ entity: 'income', aliases: [], field: 'income' },
@@ -566,7 +566,7 @@ describe('assignEntities', () => {
 		expect(entities.find((entity) => entity.name === 'income')).toBeUndefined()
 	})
 
-	it('the unbound then refuses the number beside a literal metacharacter anchor', () => {
+	it('refuses the number beside a literal metacharacter anchor via unbound then', () => {
 		const mappings = [
 			{ entity: 'net.pay', aliases: [], field: 'pay' },
 			{ entity: 'other', aliases: [], field: 'other' },
@@ -581,7 +581,7 @@ describe('assignEntities', () => {
 		expect(entities).toEqual([])
 	})
 
-	it('no anchor fills no field, because position is a guess', () => {
+	it('fills no field without an anchor because position is a guess', () => {
 		const mappings = [
 			{ entity: 'width', aliases: [], field: 'width' },
 			{ entity: 'height', aliases: [], field: 'height' },
@@ -591,7 +591,7 @@ describe('assignEntities', () => {
 		).toEqual([])
 	})
 
-	it('an anchor claims nothing across a clause, nor from a tie', () => {
+	it('claims nothing across a clause or from a tie', () => {
 		const mappings = [
 			{ entity: 'rate', aliases: [], field: 'rate' },
 			{ entity: 'term', aliases: [], field: 'term' },
@@ -612,7 +612,7 @@ describe('assignEntities', () => {
 		).toEqual([7])
 	})
 
-	it('an unbound and link refuses the nearest claim and the farther anchor', () => {
+	it('refuses the nearest claim and the farther anchor on an unbound and link', () => {
 		const mappings = [
 			{ entity: 'rate', aliases: [], field: 'rate' },
 			{ entity: 'term', aliases: [], field: 'term' },
@@ -626,7 +626,7 @@ describe('assignEntities', () => {
 		expect(entities).toEqual([])
 	})
 
-	it('a number two anchors sit equally close to goes to neither', () => {
+	it('assigns a number equally close to two anchors to neither', () => {
 		const mappings = [
 			{ entity: 'rate', aliases: [], field: 'rate' },
 			{ entity: 'term', aliases: [], field: 'term' },
@@ -636,14 +636,14 @@ describe('assignEntities', () => {
 		)
 	})
 
-	it('an anchor never claims the digits inside its own word', () => {
+	it('never claims the digits inside an anchor word', () => {
 		const mappings = [{ entity: '401k', aliases: [], field: 'plan' }]
 		expect(
 			assignEntities(scanNumbers('401k balance'), mappings, '401k balance', OPEN_SHAPE),
 		).toEqual([])
 	})
 
-	it('a number the extractor did not read shifts nothing and is not claimed', () => {
+	it('leaves a number unread by the extractor unshifted and unclaimed', () => {
 		const mappings = [
 			{ entity: 'age', aliases: [], field: 'age' },
 			{ entity: 'rate', aliases: [], field: 'rate' },
@@ -665,7 +665,7 @@ describe('assignEntities', () => {
 		expect(injected.map((entity) => [entity.name, entity.value])).toEqual([['age', 25]])
 	})
 
-	it('an anchor after a character that changes length in lower case still sits where it is', () => {
+	it('keeps an anchor after a character whose length changes in lower case', () => {
 		const mappings = [{ entity: 'age', aliases: [], field: 'age' }]
 		const entities = assignEntities(
 			scanNumbers('\u0130\u0130 age 30'),
@@ -676,7 +676,7 @@ describe('assignEntities', () => {
 		expect(entities[0]?.value).toBe(30)
 	})
 
-	it('a fuzzy alias claims no entity value', () => {
+	it('claims no entity value via a fuzzy alias', () => {
 		const mappings = [{ entity: 'amount', aliases: ['dollars'], field: 'amount' }]
 		const secondMapping = [{ entity: 'other', aliases: ['euros'], field: 'other' }]
 		const entities = assignEntities(
@@ -753,7 +753,7 @@ describe('classifyIntent', () => {
 			confidence: 0.5,
 		})
 	})
-	it('pinned confidence formula: both fire → average; one fires → half; neither → 0', () => {
+	it('computes average when both fire, half when one fires, and 0 when neither fires', () => {
 		const actions = { calculate: 'compute' }
 		const domains = { rating: ['rate'] }
 		expect(classifyIntent('calculate my rate', actions, domains)).toEqual({
@@ -796,49 +796,49 @@ describe('classifyIntent', () => {
 })
 
 describe('canonicalize / canonicalizeNode / digestValue', () => {
-	it('canonicalize is key-order independent for records', () => {
+	it('`canonicalize` ignores key order for records', () => {
 		expect(canonicalize({ b: 1, a: 2 })).toBe(canonicalize({ a: 2, b: 1 }))
 	})
 
-	it('canonicalize starts the leaf from an empty ancestor path', () => {
+	it('`canonicalize` starts the leaf from an empty ancestor path', () => {
 		const subject = { b: 1, a: 2 }
 		expect(canonicalize(subject)).toBe('{"a":2,"b":1}')
 		expect(canonicalize(subject)).toBe(canonicalizeNode(subject, new Set()))
 	})
 
-	it('canonicalizeNode renders a node already on the ancestor path as the cycle marker', () => {
+	it('`canonicalizeNode` renders a node already on the ancestor path as the cycle marker', () => {
 		const subject = { age: 25 }
 		expect(canonicalizeNode(subject, new Set([subject]))).toBe('"[cycle]"')
 		const items = [1, 2]
 		expect(canonicalizeNode(items, new Set([items]))).toBe('"[cycle]"')
 	})
 
-	it('canonicalizeNode keeps a sibling repeat of one object out of the cycle branch', () => {
+	it('`canonicalizeNode` keeps a sibling repeat of one object out of the cycle branch', () => {
 		const shared = { a: 1 }
 		expect(canonicalizeNode({ left: shared, right: shared }, new Set())).toBe(
 			'{"left":{"a":1},"right":{"a":1}}',
 		)
 	})
 
-	it('digestValue is key-order independent and deterministic', () => {
+	it('`digestValue` returns identical digests independent of key order', () => {
 		const a = digestValue({ subject: { age: 25, income: 50000 }, recipe: 't1' })
 		const b = digestValue({ recipe: 't1', subject: { income: 50000, age: 25 } })
 		expect(a).toBe(b)
 		expect(digestValue({ x: 1 })).toBe(digestValue({ x: 1 }))
 	})
 
-	it('digestValue differs for structurally different values', () => {
+	it('`digestValue` differs for structurally different values', () => {
 		expect(digestValue({ x: 1 })).not.toBe(digestValue({ x: 2 }))
 	})
 
-	it('canonicalize is cycle-safe: a self-referential record terminates and renders the cycle marker', () => {
+	it('`canonicalize` terminates on a self-referential record and renders the cycle marker', () => {
 		const subject: Record<string, unknown> = { age: 25 }
 		subject.self = subject
 		expect(() => canonicalize(subject)).not.toThrow()
 		expect(canonicalize(subject)).toContain('[cycle]')
 	})
 
-	it('digestValue on a self-referential record terminates and yields a stable digest', () => {
+	it('`digestValue` terminates on a self-referential record and yields a stable digest', () => {
 		const subject: Record<string, unknown> = { age: 25 }
 		subject.self = subject
 		const digest = new InterpretFixtureValue('')
@@ -848,7 +848,7 @@ describe('canonicalize / canonicalizeNode / digestValue', () => {
 		expect(digestValue(subject)).toBe(digest.value)
 	})
 
-	it('SubjectManager.add on a self-referential subject terminates and stores a stable hash', () => {
+	it('`subjectManager.add` terminates on a self-referential subject and stores a stable hash', () => {
 		const subject: Record<string, unknown> = { age: 25 }
 		subject.self = subject
 		const manager = new SubjectManager()
@@ -883,7 +883,7 @@ describe('setField', () => {
 		expect(input).toEqual({ a: 1 })
 	})
 
-	it('nested copy-on-write: input and its nested sub-record stay untouched, output is reference-distinct at every level', () => {
+	it('copies nested records on write while leaving input untouched and outputs reference-distinct', () => {
 		const nested = { x: 1 }
 		const input = { a: nested }
 		const output = setField(input, ['a', 'y'], 2)
@@ -895,17 +895,17 @@ describe('setField', () => {
 		expect(output).toEqual({ a: { x: 1, y: 2 } })
 	})
 
-	it('a scalar or array at an intermediate segment is replaced by a fresh record', () => {
+	it('replaces a scalar or array at an intermediate segment with a fresh record', () => {
 		expect(setField({ a: 5 }, ['a', 'b'], 1)).toEqual({ a: { b: 1 } })
 		expect(setField({ a: [1, 2, 3] }, ['a', 'b'], 1)).toEqual({ a: { b: 1 } })
 	})
 
-	it('an empty path returns the input unchanged', () => {
+	it('returns the input unchanged on an empty path', () => {
 		const input = { a: 1 }
 		expect(setField(input, [], 2)).toBe(input)
 	})
 
-	it('a plain string field behaves identically to its single-element array form', () => {
+	it('treats a plain string field identically to its single-element array form', () => {
 		expect(setField({ age: 25 }, 'age', 30)).toEqual(setField({ age: 25 }, ['age'], 30))
 		expect(setField({}, 'address', { city: 'Reno' })).toEqual(
 			setField({}, ['address'], { city: 'Reno' }),
@@ -930,22 +930,22 @@ describe('scoreRecipe / matchRecipe', () => {
 		expect(scoreRecipe({ confidence: 0 }, recipe)).toBe(0)
 	})
 
-	it('matchRecipe returns undefined on an empty registry (explicit no-match, never recipes[0])', () => {
+	it('`matchRecipe` returns undefined on an empty registry without falling back', () => {
 		expect(matchRecipe({ confidence: 0 }, [], 0.3)).toBeUndefined()
 	})
 
-	it('matchRecipe refuses an unclassified intent against a real recipe', () => {
+	it('`matchRecipe` refuses an unclassified intent against a real recipe', () => {
 		expect(matchRecipe({ confidence: 0 }, [buildInterpretRecipe()], 0.3)).toBeUndefined()
 	})
 
-	it('matchRecipe returns undefined when the best score is below floor', () => {
+	it('`matchRecipe` returns undefined when the best score is below floor', () => {
 		const recipe = buildInterpretRecipe()
 		expect(
 			matchRecipe({ action: 'nope', domain: 'nope', confidence: 1 }, [recipe], 0.3),
 		).toBeUndefined()
 	})
 
-	it('matchRecipe returns the best-scoring recipe at or above floor', () => {
+	it('`matchRecipe` returns the best-scoring recipe at or above floor', () => {
 		const recipe = buildInterpretRecipe()
 		expect(
 			matchRecipe({ action: 'calculate', domain: 'arithmetic', confidence: 1 }, [recipe], 0.3),
@@ -980,20 +980,20 @@ describe('resolveExpression', () => {
 		).toBeCloseTo(500, 10)
 	})
 
-	it('divide-by-zero becomes a gap (undefined), never NaN on the subject', () => {
+	it('turns divide-by-zero into undefined rather than NaN on the subject', () => {
 		expect(
 			resolveExpression(createOperation('divide', createConstant(1), createConstant(0)), {}),
 		).toBeUndefined()
 	})
 
-	it('an unresolved input variable is a gap', () => {
+	it('treats an unresolved input variable as a gap', () => {
 		expect(resolveExpression(createVariable('missing'), {})).toBeUndefined()
 		expect(
 			resolveExpression(createOperation('add', createVariable('missing'), createConstant(1)), {}),
 		).toBeUndefined()
 	})
 
-	it('unary operations (round/ceil/floor/abs) ignore the absent right operand', () => {
+	it('ignores the absent right operand on unary operations round, ceil, floor, and abs', () => {
 		expect(resolveExpression(createOperation('floor', createConstant(2.7)), {})).toBe(2)
 		expect(resolveExpression(createOperation('abs', createConstant(-4)), {})).toBe(4)
 	})
@@ -1005,8 +1005,8 @@ describe('resolveExpression', () => {
 		)
 	})
 
-	describe('EXTREME_NUMBERS through a computed expression', () => {
-		it('adding 0 to every extreme value returns it unchanged (finite stays finite)', () => {
+	describe('eXTREME_NUMBERS through a computed expression', () => {
+		it('returns every extreme value unchanged when adding 0', () => {
 			for (const value of EXTREME_NUMBERS) {
 				const tree = createOperation('add', createVariable('x'), createConstant(0))
 				// `-0 + 0` is `+0` by IEEE-754 addition (not `Object.is`-equal to `-0`), so this
@@ -1016,7 +1016,7 @@ describe('resolveExpression', () => {
 			}
 		})
 
-		it('an overflowing multiply (MAX_VALUE * MAX_VALUE) becomes a gap, not Infinity', () => {
+		it('turns an overflowing multiply into a gap instead of Infinity', () => {
 			const tree = createOperation(
 				'multiply',
 				createConstant(Number.MAX_VALUE),
@@ -1025,7 +1025,7 @@ describe('resolveExpression', () => {
 			expect(resolveExpression(tree, {})).toBeUndefined()
 		})
 
-		it('dividing the smallest EXTREME_NUMBERS value by a huge constant stays finite', () => {
+		it('keeps finite results when dividing the smallest extreme value by a huge constant', () => {
 			const tree = createOperation(
 				'divide',
 				createConstant(Number.MIN_VALUE),
@@ -1036,7 +1036,7 @@ describe('resolveExpression', () => {
 			expect(Number.isFinite(result)).toBe(true)
 		})
 
-		it('EPSILON survives an add/subtract round trip through the tree', () => {
+		it('preserves EPSILON across an add and subtract round trip through the tree', () => {
 			const tree = createOperation(
 				'subtract',
 				createOperation('add', createVariable('base'), createConstant(Number.EPSILON)),
@@ -1047,7 +1047,7 @@ describe('resolveExpression', () => {
 	})
 
 	describe('absent-operand parity with the engine (SymbolicReasoner)', () => {
-		it('add with absent right is a gap in resolveExpression, and the engine refuses it', () => {
+		it('returns a gap for add with absent right in `resolveExpression` and refuses in engine', () => {
 			const node = createOperation('add', createVariable('x'))
 			const definition = createSymbolicDefinition(
 				'd',
@@ -1059,12 +1059,12 @@ describe('resolveExpression', () => {
 			expect(createSymbolicReasoner().reason({}, definition).success).toBe(false)
 		})
 
-		it('multiply with absent right is a gap too, never an identity', () => {
+		it('returns a gap for multiply with absent right rather than an identity', () => {
 			const node = createOperation('multiply', createVariable('x'))
 			expect(resolveExpression(node, { x: 5 })).toBeUndefined()
 		})
 
-		it('divide with absent right is a gap here and NaN→gap in the engine (both non-finite)', () => {
+		it('returns a gap for divide with absent right here and in the engine', () => {
 			const node = createOperation('divide', createVariable('x'))
 			const viaHelper = resolveExpression(node, { x: 5 })
 			const definition = createSymbolicDefinition(
@@ -1107,13 +1107,13 @@ describe('renderSubject', () => {
 })
 
 describe('the words', () => {
-	it('findWord reads an own key alone', () => {
+	it('`findWord` reads an own key alone', () => {
 		expect(findWord({ cost: 'Cost' }, 'cost')).toBe('Cost')
 		expect(findWord({ cost: 'Cost' }, 'toString')).toBeUndefined()
 		expect(findWord(undefined, 'cost')).toBeUndefined()
 	})
 
-	it('scanWord finds what is no word', () => {
+	it('`scanWord` finds what is no word', () => {
 		expect(scanWord('w', 'Cost')).toEqual([])
 		expect(scanWord('w', 5)).toEqual(['w is not text'])
 		expect(scanWord('w', undefined)).toEqual(['w is not text'])
@@ -1123,7 +1123,7 @@ describe('the words', () => {
 		}
 	})
 
-	it('scanWords finds a table that is none, an unknown key, and a malformed word', () => {
+	it('`scanWords` finds a table that is none, an unknown key, and a malformed word', () => {
 		expect(scanWords(['rules'], { met: 'holds' }, ['met'])).toEqual([])
 		expect(scanWords(['labels'], { anything: 'at all' })).toEqual([])
 		expect(scanWords(['phrases', 'a b'], null)).toEqual(['phrases."a b" is not a table of words'])
@@ -1133,7 +1133,7 @@ describe('the words', () => {
 		])
 	})
 
-	it('scanFrame finds each slot a frame does not offer, spaced, dotted, and unsafe ones too', () => {
+	it('`scanFrame` finds each slot a frame does not offer, spaced, dotted, and unsafe ones too', () => {
 		expect(scanFrame('rule.settled', '{{ name }} {{verdict}} \\{{raw}}')).toEqual([])
 		expect(scanFrame('subject.empty', 'nothing')).toEqual([])
 		expect(scanFrame('subject.empty', '{{name}}')).toEqual([
@@ -1145,7 +1145,7 @@ describe('the words', () => {
 		])
 	})
 
-	it('scanLexicon admits any one word of any table, and the complete shipped lexicon', () => {
+	it('`scanLexicon` admits any one word of any table, and the complete shipped lexicon', () => {
 		expect(scanLexicon({})).toEqual([])
 		expect(scanLexicon(DEFAULT_LEXICON)).toEqual([])
 		expect(scanLexicon({ comparisons: { from: { fails: 'is below' } } })).toEqual([])
@@ -1237,11 +1237,11 @@ describe('the words', () => {
 			{ dispositions: { held: 'x' } },
 			'dispositions.held is not one of approved, denied, submitted',
 		],
-	])('scanLexicon refuses %j', (input, finding) => {
+	])('`scanLexicon` refuses %j', (input, finding) => {
 		expect(scanLexicon(input)).toEqual([finding])
 	})
 
-	it('scanLexicon and scanGlossary answer whatever the input holds', () => {
+	it('answers whatever the input holds across `scanLexicon` and `scanGlossary`', () => {
 		for (const value of [undefined, null, 5, 'words', [], ...createHostileValues()]) {
 			const read = [scanLexicon(value), scanGlossary(value)]
 			expect(read.flat().every((finding) => finding.length > 0)).toBe(true)
@@ -1251,7 +1251,7 @@ describe('the words', () => {
 		expect(scanGlossary({ labels: {}, units: undefined })).toHaveLength(1)
 	})
 
-	it('scanGlossary admits every table, and a unit with no format', () => {
+	it('`scanGlossary` admits every table, and a unit with no format', () => {
 		expect(
 			scanGlossary({
 				labels: { cost: 'Cost' },
@@ -1303,11 +1303,11 @@ describe('the words', () => {
 		],
 		[{ labels: {}, scopes: [] }, 'scopes is not a table of words'],
 		[{ labels: {}, scopes: { contents: 'a\nb' } }, 'scopes.contents holds a line break'],
-	])('scanGlossary refuses %j', (input, finding) => {
+	])('`scanGlossary` refuses %j', (input, finding) => {
 		expect(scanGlossary(input)).toEqual([finding])
 	})
 
-	it('mergeLexicon overrides one word and keeps every other, in a frozen copy', () => {
+	it('`mergeLexicon` overrides one word and keeps every other, in a frozen copy', () => {
 		const input = {
 			comparisons: { from: { fails: 'is below' } },
 			rules: { met: 'fires' },
@@ -1332,7 +1332,7 @@ describe('the words', () => {
 		expect(Object.isFrozen(merged) && Object.isFrozen(merged.comparisons.from)).toBe(true)
 	})
 
-	it('mergeLexicon overrides one word of each table alone', () => {
+	it('`mergeLexicon` overrides one word of each table alone', () => {
 		const input = {
 			expected: { number: 'a figure' },
 			received: { instance: 'a thing' },
@@ -1378,7 +1378,7 @@ describe('the words', () => {
 		expect(scanLexicon(input)).toEqual([])
 	})
 
-	it('scanGlossary refuses a phrase table under any name the lexicon owns', () => {
+	it('`scanGlossary` refuses a phrase table under any name the lexicon owns', () => {
 		for (const name of Object.keys(DEFAULT_LEXICON)) {
 			expect(scanGlossary({ labels: {}, phrases: { [name]: { a: 'b' } } })).toEqual([
 				`phrases.${name} is a table of the lexicon`,
@@ -1386,7 +1386,7 @@ describe('the words', () => {
 		}
 	})
 
-	it('scanSlots finds each slot a template is not offered', () => {
+	it('`scanSlots` finds each slot a template is not offered', () => {
 		expect(scanSlots('a', 'plain', [])).toEqual([])
 		expect(scanSlots('a', '{{ x }} {{y}} {{z}}', ['x'])).toEqual([
 			'a names the slot "y", and it offers x',
@@ -1395,12 +1395,12 @@ describe('the words', () => {
 		expect(scanSlots('a', '{{x}}', [])).toEqual(['a names the slot "x", and it offers none'])
 	})
 
-	it('collectSlots reads each slot in order', () => {
+	it('`collectSlots` reads each slot in order', () => {
 		expect(collectSlots('plain { {x} }')).toEqual([])
 		expect(collectSlots('{{ b }}{{a}} and {{b}}')).toEqual(['b', 'a', 'b'])
 	})
 
-	it('scanPredicate admits a position from 1 and terms, and finds every other slot', () => {
+	it('`scanPredicate` admits a position from 1 and terms, and finds every other slot', () => {
 		expect(scanPredicate('parent', 'plain')).toEqual([])
 		expect(scanPredicate('parent', '{{1}}{{2}}{{10}}{{terms}}')).toEqual([])
 		expect(scanPredicate('a.b', '{{0}}{{01}}{{-1}}{{1.5}}{{1a}}{{term}}')).toEqual(
@@ -1411,7 +1411,7 @@ describe('the words', () => {
 		)
 	})
 
-	it('resolveGlossary owns its predicates and scopes', () => {
+	it('`resolveGlossary` owns its predicates and scopes', () => {
 		const input = {
 			labels: {},
 			predicates: { parent: '{{1}} is a parent of {{2}}' },
@@ -1493,7 +1493,7 @@ describe('the words', () => {
 	})
 
 	// T11. Each list is the one its package exports, but for the fault reasons.
-	it('T11: every member of every closed vocabulary has a word, one line and not blank', () => {
+	it('words every member of every closed vocabulary in one non-blank line', () => {
 		const tables: ReadonlyArray<readonly [string, object, readonly string[]]> = [
 			['comparisons', DEFAULT_LEXICON.comparisons, COMPARISONS],
 			['checks', DEFAULT_LEXICON.checks, CHECK_STATES],
@@ -1552,7 +1552,7 @@ describe('the words', () => {
 
 	// T12. The English is written by hand, over operands whose order changes the value, and the value
 	// is worked out from the English.
-	it("T12: an operation's words say what the engine computes", () => {
+	it('describes an operation in words matching what the engine computes', () => {
 		expect(OPERATION_READINGS.map(([operation]) => operation)).toEqual(MATH_OPERATIONS)
 		for (const [operation, left, right, text, value] of OPERATION_READINGS) {
 			const slots = { left: String(left), right: String(right) }
@@ -1574,7 +1574,7 @@ describe('the words', () => {
 		}
 	})
 
-	it('DEFAULT_LEXICON words every frame with only the slots it offers', () => {
+	it('`DEFAULT_LEXICON` words every frame with only the slots it offers', () => {
 		expect(Object.keys(DEFAULT_LEXICON.frames).toSorted()).toEqual(
 			Object.keys(FRAME_SLOTS).toSorted(),
 		)
@@ -1585,7 +1585,7 @@ describe('the words', () => {
 		).toEqual([])
 	})
 
-	it('resolveLexicon, resolveGlossary, and resolveLocale own what stands and refuse the rest', () => {
+	it('owns what stands and refuses the rest across `resolveLexicon`, `resolveGlossary`, and `resolveLocale`', () => {
 		expect(resolveLexicon()).toEqual(DEFAULT_LEXICON)
 		expect(resolveLexicon({ missing: 'is unknown' }).missing).toBe('is unknown')
 		expect(resolveGlossary()).toEqual({ labels: {} })
@@ -1609,7 +1609,7 @@ describe('the words', () => {
 })
 
 describe('the gaps', () => {
-	it('matchesNumericCheck reads which checks print a number of their field', () => {
+	it('`matchesNumericCheck` reads which checks print a number of their field', () => {
 		for (const operator of ['above', 'below', 'from', 'to', 'between', 'outside'] as const) {
 			expect(matchesNumericCheck({ field: 'n', operator, value: 'x' })).toBe(true)
 		}
@@ -1620,7 +1620,7 @@ describe('the gaps', () => {
 		expect(matchesNumericCheck({ field: 'n', operator: 'any', value: 5 })).toBe(false)
 	})
 
-	it('collectFieldGaps, collectUnitGaps, and collectNameGaps name what is missing', () => {
+	it('names what is missing across `collectFieldGaps`, `collectUnitGaps`, and `collectNameGaps`', () => {
 		const formats = new Set(['count'])
 		const glossary = { labels: { a: 'A' }, units: { a: 'count', b: 'acre', 'c.d': 'count' } }
 		expect(collectFieldGaps('a', true, glossary, formats)).toEqual([])
@@ -1648,7 +1648,7 @@ describe('the gaps', () => {
 		])
 	})
 
-	it('filterUniqueGaps keeps the first of each, two spellings of one path alike', () => {
+	it('`filterUniqueGaps` keeps the first of each, two spellings of one path alike', () => {
 		expect(
 			filterUniqueGaps([
 				{ word: 'label', field: ['a', 'b'] },
@@ -1663,7 +1663,7 @@ describe('the gaps', () => {
 		])
 	})
 
-	it('collectGaps reads each reasoning, and skips a disabled part and a concluded key', () => {
+	it('`collectGaps` reads each reasoning, and skips a disabled part and a concluded key', () => {
 		const formats = new Set<string>()
 		const logical = createLogicalDefinition('l', 'l', [
 			createRule('r', [createAtom('a', 'above', 1)], createAtom('k', 'equals', true)),
@@ -1761,7 +1761,7 @@ describe('the gaps', () => {
 		])
 	})
 
-	it('matchesNumericSource reads which sources print a number of their field', () => {
+	it('`matchesNumericSource` reads which sources print a number of their field', () => {
 		const sources = [
 			createStaticFactor('s', 1),
 			createFieldFactor('f', 'n'),
@@ -1773,7 +1773,7 @@ describe('the gaps', () => {
 		expect(sources).toEqual([false, true, false, false, true, true])
 	})
 
-	it('matchesChangedFactor reads a change or a bound, and no empty list of changes', () => {
+	it('`matchesChangedFactor` reads a change or a bound, and no empty list of changes', () => {
 		expect(matchesChangedFactor(createStaticFactor('s', 1))).toBe(false)
 		expect(matchesChangedFactor(createStaticFactor('s', 1, { transforms: [] }))).toBe(false)
 		expect(
@@ -1782,7 +1782,7 @@ describe('the gaps', () => {
 		expect(matchesChangedFactor(createStaticFactor('s', 1, { bounds: { maximum: 5 } }))).toBe(true)
 	})
 
-	it('findSubjectKey reads a key of a two-term has fact alone', () => {
+	it('`findSubjectKey` reads a key of a two-term has fact alone', () => {
 		const facts = [
 			createFact('f', 'has', ['tier', 'gold']),
 			createFact('f', 'has', ['', 5]),
@@ -1803,7 +1803,7 @@ describe('the gaps', () => {
 		expect(facts.map((fact) => findSubjectKey(fact, false))).toEqual(['tier', '', '?key', ...none])
 	})
 
-	it('matchesSubjectKeys holds where only a subject states a has fact, and nothing words one', () => {
+	it('`matchesSubjectKeys` holds where only a subject states a has fact, and nothing words one', () => {
 		const pet = createFact('pet', 'has', ['alice', 'dog'])
 		const read = createDeduction('i', [pet], createFact('c', 'owner', ['alice']))
 		const concluded = createDeduction('i', [createFact('p', 'owner', ['?x'])], pet)
@@ -1825,7 +1825,7 @@ describe('the gaps', () => {
 		}
 	})
 
-	it('findFactSentence finds a sentence that names every term and no other', () => {
+	it('`findFactSentence` finds a sentence that names every term and no other', () => {
 		const fact = createFact('f', 'p', ['a', 'b'])
 		const sentences: ReadonlyArray<readonly [string, boolean]> = [
 			['{{1}} over {{2}}', true],
@@ -1849,7 +1849,7 @@ describe('the gaps', () => {
 		}
 	})
 
-	it('collectFactGaps names a missing sentence, or the words of a field of the subject', () => {
+	it('`collectFactGaps` names a missing sentence, or the words of a field of the subject', () => {
 		const formats = new Set(['count'])
 		const glossary = { labels: { tier: 'Tier' }, predicates: { p: '{{1}} is here' } }
 		const whole = createFact('f', 'p', ['a'])
@@ -1882,7 +1882,7 @@ describe('the reasons', () => {
 
 	const held = { check: { field: 'a', operator: 'equals', value: 1 }, result: checks[0] }
 
-	it('matchesChecks reads one result of each check, in order, by its field, operator, and value', () => {
+	it('`matchesChecks` reads one result of each check, in order, by its field, operator, and value', () => {
 		const nested = createCheck(['room', 'size'], 'any', [1, Number.NaN])
 		const result = { check: nested, state: 'met', actual: 1 } as const
 		expect(matchesChecks([], [])).toBe(true)
@@ -1903,7 +1903,7 @@ describe('the reasons', () => {
 		}
 	})
 
-	it('settleOperands gives each operand the checks of its own atoms', () => {
+	it('`settleOperands` gives each operand the checks of its own atoms', () => {
 		const settled = settleOperands([createCompound('and', [a, b]), a], [...checks, checks[0]])
 		expect(settled.map(({ state, end }) => [state, end])).toEqual([
 			['unmet', 2],
@@ -1913,7 +1913,7 @@ describe('the reasons', () => {
 		expect(settleOperands([], checks)).toEqual([])
 	})
 
-	it('settleExpression settles every connective, and reads an absent check as unread', () => {
+	it('`settleExpression` settles every connective, and reads an absent check as unread', () => {
 		const states = LOGICAL_OPERATORS.map(
 			(operator) => settleExpression(createCompound(operator, [a, b]), checks).state,
 		)
@@ -1927,7 +1927,7 @@ describe('the reasons', () => {
 		})
 	})
 
-	it('findConditionRules finds the rules whose value bears on a check of their key', () => {
+	it('`findConditionRules` finds the rules whose value bears on a check of their key', () => {
 		const gold = createRule('gold', [a], createAtom('tier', 'equals', 'gold'))
 		const tin = createRule('tin', [b], createAtom('tier', 'equals', 'tin'))
 		const concluders = collectConcluders([gold, tin])
@@ -1949,7 +1949,7 @@ describe('the reasons', () => {
 		expect(findConditionRules(unknown, concluders)).toEqual([])
 	})
 
-	it("collectListJoins reads a format's joining texts, by locale, type, and neighboring member", () => {
+	it("`collectListJoins` reads a format's joining texts, by locale, type, and neighboring member", () => {
 		const cases = [
 			['en', 'conjunction', [], [' and ', ', ', ', and ']],
 			['en', 'disjunction', ['a', 'b'], [' or ', ', ', ', or ']],
@@ -1965,7 +1965,7 @@ describe('the reasons', () => {
 		}
 	})
 
-	it('cloneFieldPath copies a list of segments, and keeps a string', () => {
+	it('`cloneFieldPath` copies a list of segments, and keeps a string', () => {
 		const path = ['seat', 'cost']
 		const copy = cloneFieldPath(path)
 		expect(copy).toEqual(path)
@@ -1973,7 +1973,7 @@ describe('the reasons', () => {
 		expect(cloneFieldPath('seat.cost')).toBe('seat.cost')
 	})
 
-	it('cloneEvidence keeps a primitive, and copies every object, whatever it holds', () => {
+	it('`cloneEvidence` keeps a primitive, and copies every object, whatever it holds', () => {
 		const mark = Symbol('mark')
 		for (const value of [undefined, null, true, 'a', -0, Number.NaN, 12n, mark]) {
 			expect(cloneEvidence(value)).toBe(value)
@@ -1995,7 +1995,7 @@ describe('the reasons', () => {
 		expect(copy).toEqual([['inner']])
 	})
 
-	it('cloneEvidence projects what the host cannot clone, and never throws', () => {
+	it('`cloneEvidence` projects what the host cannot clone, and never throws', () => {
 		expect(cloneEvidence(Math.max)).toBe(undefined)
 		expect(cloneEvidence({ a: 1, f: Math.max })).toEqual({ a: 1 })
 		expect(cloneEvidence(new Proxy({ a: [1] }, {}))).toEqual({ a: [1] })
@@ -2005,7 +2005,7 @@ describe('the reasons', () => {
 		}
 	})
 
-	it('cloneAccountSource copies the check, its list, the result, the fault, and the refusal', () => {
+	it('`cloneAccountSource` copies the check, its list, the result, the fault, and the refusal', () => {
 		const path = ['seat', 'kind']
 		const list = ['a', 'b']
 		const actual = { deep: [1] }
@@ -2046,7 +2046,7 @@ describe('the reasons', () => {
 		expect(cloneAccountSource({})).toEqual({})
 	})
 
-	it('cloneCheck and cloneRefusal copy what they hold, and add no member', () => {
+	it('copies what they hold and adds no member in `cloneCheck` and `cloneRefusal`', () => {
 		const check = createCheck(['a', 'b'], 'any', [1])
 		expect(cloneCheck(check)).toEqual(check)
 		expect(cloneCheck(check).field).not.toBe(check.field)
@@ -2056,7 +2056,7 @@ describe('the reasons', () => {
 		expect(cloneRefusal(bare)).toEqual(bare)
 	})
 
-	it('cloneGlossaryGap copies a gap and its path', () => {
+	it('`cloneGlossaryGap` copies a gap and its path', () => {
 		const path = ['seat', 'cost']
 		const gap = { word: 'label', field: path } as const
 		const copy = cloneGlossaryGap(gap)
@@ -2068,7 +2068,7 @@ describe('the reasons', () => {
 		})
 	})
 
-	it('readNarratorOption reads an option, and refuses an unreadable one under its code', () => {
+	it('`readNarratorOption` reads an option, and refuses an unreadable one under its code', () => {
 		const revoked = Proxy.revocable<NarratorOptions>({}, {})
 		expect(readNarratorOption(revoked.proxy, 'locale')).toBe(undefined)
 		revoked.revoke()
@@ -2086,7 +2086,7 @@ describe('the reasons', () => {
 		])
 	})
 
-	it('resolveFormatters keeps functions alone, owns them, and refuses an unreadable input', () => {
+	it('`resolveFormatters` keeps functions alone, owns them, and refuses an unreadable input', () => {
 		const input: Record<string, NarratorFormatter> = { acre: String }
 		Reflect.set(input, 'money', 5)
 		const formatters = resolveFormatters(input)
@@ -2102,12 +2102,12 @@ describe('the reasons', () => {
 		])
 	})
 
-	it('findGoalRule finds the workshop approval, and no goal among independent gates', () => {
+	it('`findGoalRule` finds the workshop approval, and no goal among independent gates', () => {
 		expect(findGoalRule(buildWorkshopRules())?.id).toBe('approve')
 		expect(findGoalRule(buildWorkshopGates())).toBe(undefined)
 	})
 
-	it('findGoalRule reads the enabled rules alone', () => {
+	it('`findGoalRule` reads the enabled rules alone', () => {
 		const first = createRule('first', [a], createAtom('one', 'equals', true))
 		const apart = createRule('apart', [b], createAtom('two', 'equals', true))
 		const goal = createRule(
@@ -2133,7 +2133,7 @@ describe('the reasons', () => {
 		}
 	})
 
-	it('findGoalRule reads a key by its display path, and no key a rule reads of itself', () => {
+	it('`findGoalRule` reads a key by its display path, and no key a rule reads of itself', () => {
 		const nested = createRule('nested', [a], createAtom(['seat', 'free'], 'equals', true))
 		const reader = createRule(
 			'reader',
@@ -2150,7 +2150,7 @@ describe('the reasons', () => {
 		expect(findGoalRule(createLogicalDefinition('d', 'D', [nested, reader, selfish]))).toBe(selfish)
 	})
 
-	it('findSoleExpression unwraps an and or an or over one operand, and nothing else', () => {
+	it('`findSoleExpression` unwraps an and or an or over one operand, and nothing else', () => {
 		const negated = createCompound('not', [a])
 		const pair = createCompound('or', [a, b])
 		expect(findSoleExpression(a)).toBe(a)
@@ -2162,7 +2162,7 @@ describe('the reasons', () => {
 		expect(findSoleExpression(empty)).toBe(empty)
 	})
 
-	it('findDecidingOperands names unread operands alone for an unread state, and settling them settles it', () => {
+	it('`findDecidingOperands` names unread operands alone for an unread state, and settling them settles it', () => {
 		const states = ['met', 'unmet', 'unread'] as const
 		const arities = { and: [1, 2, 3], or: [1, 2, 3], not: [1], implies: [2], xor: [2] } as const
 		for (const operator of LOGICAL_OPERATORS) {
@@ -2194,7 +2194,7 @@ describe('the reasons', () => {
 		}
 	})
 
-	it('findDecidingOperands names operands that fix a settled state, over every assignment', () => {
+	it('`findDecidingOperands` names operands that fix a settled state, over every assignment', () => {
 		const states = ['met', 'unmet', 'unread'] as const
 		const arities = { and: [1, 2, 3], or: [1, 2, 3], not: [1], implies: [2], xor: [2] } as const
 		for (const operator of LOGICAL_OPERATORS) {
@@ -2224,12 +2224,12 @@ describe('the reasons', () => {
 		expect(findDecidingOperands('xor', ['unread', 'met'])).toEqual([0])
 	})
 
-	it('settleExpression walks to the deciding atoms', () => {
+	it('`settleExpression` walks to the deciding atoms', () => {
 		const tree = createCompound('not', [createCompound('or', [b, a])])
 		expect(settleExpression(tree, [checks[1], checks[0]]).reasons).toEqual([held])
 	})
 
-	it('collectReasons collects a check cited twice once, and nothing for a result of another rule', () => {
+	it('`collectReasons` collects a check cited twice once, and nothing for a result of another rule', () => {
 		const rule = createRule('r', [createCompound('or', [a, b]), a], createAtom('x', 'equals', true))
 		const result = {
 			id: 'r',
@@ -2247,7 +2247,7 @@ describe('the reasons', () => {
 		expect(collectReasons(rule, { ...result, premises: ['met'] })).toEqual([])
 	})
 
-	it('collectReasons gives nothing for a tree too deep to walk', () => {
+	it('`collectReasons` gives nothing for a tree too deep to walk', () => {
 		const deep = Array.from({ length: 20000 }).reduce<Expression>(
 			(inner) => createCompound('not', [inner]),
 			a,
@@ -2276,12 +2276,12 @@ describe("the account's text", () => {
 		lines: [buildAccountLine({ role: 'reason', decisive: true, text: 'under' })],
 	})
 
-	it('normalizeLine makes one space of each run of line breaks', () => {
+	it('`normalizeLine` makes one space of each run of line breaks', () => {
 		expect(normalizeLine('one\r\n\u{2028}two\vthree')).toBe('one two three')
 		expect(normalizeLine('one  two')).toBe('one  two')
 	})
 
-	it('buildAccountLine fills what is absent, and keeps each gap once', () => {
+	it('`buildAccountLine` fills what is absent, and keeps each gap once', () => {
 		expect(buildAccountLine({ role: 'step', text: 'a\nb' })).toEqual({
 			role: 'step',
 			decisive: false,
@@ -2317,7 +2317,7 @@ describe("the account's text", () => {
 		})
 	})
 
-	it('findReceivedNumber reads a number from its own preview alone, and one that is not finite too', () => {
+	it('`findReceivedNumber` reads a number from its own preview alone, and one that is not finite too', () => {
 		for (const number of [...EXTREME_NUMBERS, 1.5, -2, 1e21, 1e-7, Number.NaN]) {
 			// A preview of `-0` is `0`.
 			expect(findReceivedNumber(preview(number))).toBe(Object.is(number, -0) ? 0 : number)
@@ -2330,7 +2330,7 @@ describe("the account's text", () => {
 		}
 	})
 
-	it('matchesReceivedValue refuses an absent value and a number that is not finite alone', () => {
+	it('`matchesReceivedValue` refuses an absent value and a number that is not finite alone', () => {
 		const absent = [undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]
 		expect(absent.map((value) => matchesReceivedValue(preview(value)))).toEqual(
 			absent.map(() => false),
@@ -2339,7 +2339,7 @@ describe("the account's text", () => {
 		expect(told.map((value) => matchesReceivedValue(preview(value)))).toEqual(told.map(() => true))
 	})
 
-	it('collectFaultFields reads the faults of every line, nested ones too', () => {
+	it('`collectFaultFields` reads the faults of every line, nested ones too', () => {
 		const fault = { reason: 'missing', path: ['a', 'b'], expected: 'number' } as const
 		const inner = buildAccountLine({ role: 'reason', text: 'x', source: { fault } })
 		const outer = buildAccountLine({ role: 'reason', text: 'y', lines: [step, inner] })
@@ -2347,7 +2347,7 @@ describe("the account's text", () => {
 		expect(collectFaultFields([])).toEqual(new Set())
 	})
 
-	it('renderReasons joins reasons, with its own word before the last', () => {
+	it('`renderReasons` joins reasons, with its own word before the last', () => {
 		const joins = { reasons: '; ', last: '; and ' }
 		expect(renderReasons([], joins)).toBe('')
 		expect(renderReasons(['a'], joins)).toBe('a')
@@ -2355,7 +2355,7 @@ describe("the account's text", () => {
 		expect(renderReasons(['a', 'b', 'c'], joins)).toBe('a; b; and c')
 	})
 
-	it('renderCitedReasons counts the reasons past the limit, and keeps the gaps of those it prints', () => {
+	it('`renderCitedReasons` counts the reasons past the limit, and keeps the gaps of those it prints', () => {
 		const reasons = ['a', 'b', 'c'].map((text) => ({
 			text,
 			gaps: [{ word: 'label', field: text } as const],
@@ -2377,7 +2377,7 @@ describe("the account's text", () => {
 		})
 	})
 
-	it('renderName prints the name, then the id, then the quoted id', () => {
+	it('`renderName` prints the name, then the id, then the quoted id', () => {
 		expect(renderName({ id: 'r', name: 'Rule' })).toBe('Rule')
 		expect(renderName({ id: 'r', name: ' ' })).toBe('r')
 		expect(renderName({ id: '', name: '' })).toBe('""')
@@ -2385,7 +2385,7 @@ describe("the account's text", () => {
 		expect(renderName({ id: 'r', name: '' }, '«{{value}}»')).toBe('r')
 	})
 
-	it('collectQuoteMarks reads the trimmed texts around the slot, and leaves an empty one out', () => {
+	it('`collectQuoteMarks` reads the trimmed texts around the slot, and leaves an empty one out', () => {
 		expect(collectQuoteMarks('"{{value}}"')).toEqual(['"', '"'])
 		expect(collectQuoteMarks('« {{ value }} »')).toEqual(['«', '»'])
 		expect(collectQuoteMarks('{{value}}')).toEqual([])
@@ -2394,7 +2394,7 @@ describe("the account's text", () => {
 		expect(collectQuoteMarks('({{value}}|{{value}})')).toEqual(['(', '|', ')'])
 	})
 
-	it('matchesQuotedMember finds a joining text, one a neighbor would complete, and a mark', () => {
+	it('`matchesQuotedMember` finds a joining text, one a neighbor would complete, and a mark', () => {
 		const joins = [' or ', ', ']
 		expect(matchesQuotedMember('a or b', joins, ['"'])).toBe(true)
 		expect(matchesQuotedMember('or else', joins, ['"'])).toBe(true)
@@ -2404,7 +2404,7 @@ describe("the account's text", () => {
 		expect(matchesQuotedMember('', joins, ['"'])).toBe(false)
 	})
 
-	it('renderQuoted writes a backslash before each backslash and mark, and one the close completes', () => {
+	it('`renderQuoted` writes a backslash before each backslash and mark, and one the close completes', () => {
 		expect(renderQuoted('a')).toBe('"a"')
 		expect(renderQuoted('')).toBe('""')
 		expect(renderQuoted('a"\\"')).toBe('"a\\"\\\\\\""')
@@ -2420,7 +2420,7 @@ describe("the account's text", () => {
 		}
 	})
 
-	it('renderAccount prints the verdict, the deciding lines, or every line', () => {
+	it('`renderAccount` prints the verdict, the deciding lines, or every line', () => {
 		const account: Account = { id: 'd', name: 'D', lines: [verdict, step] }
 		expect(renderAccount(account, { detail: 'line' })).toBe('verdict, because why')
 		expect(renderAccount(account, { detail: 'reasons' })).toBe('verdict\n  why')
@@ -2441,20 +2441,20 @@ describe("the recipe's shape", () => {
 		confidence: 1,
 	}
 
-	it("findEntityField reads the entity's own field, then its mapping, then its name", () => {
+	it("`findEntityField` reads the entity's own field, then its mapping, then its name", () => {
 		const mappings = [{ entity: 'age', aliases: [], field: ['person', 'age'] }]
 		expect(findEntityField({ ...entity, field: ['x'] }, mappings)).toEqual(['x'])
 		expect(findEntityField(entity, mappings)).toEqual(['person', 'age'])
 		expect(findEntityField(entity, [])).toBe('age')
 	})
 
-	it('buildSubject lands each entity on its field', () => {
+	it('`buildSubject` lands each entity on its field', () => {
 		expect(
 			buildSubject([entity, { ...entity, name: 'rate', field: ['terms', 'rate'], value: 3 }], []),
 		).toEqual({ age: 25, terms: { rate: 3 } })
 	})
 
-	it('matchesArrayField reads an array and a nullable array, and nothing else', () => {
+	it('`matchesArrayField` reads an array and a nullable array, and nothing else', () => {
 		const shape = objectShape({
 			a: arrayShape(numberShape()),
 			b: nullableShape(arrayShape(numberShape())),
@@ -2470,14 +2470,14 @@ describe("the recipe's shape", () => {
 		expect(matchesArrayField(shape, 'absent')).toBe(false)
 	})
 
-	it('findUnclaimedNumbers takes one number per claim, and reads an array by element', () => {
+	it('`findUnclaimedNumbers` takes one number per claim, and reads an array by element', () => {
 		expect(findUnclaimedNumbers(scanNumbers('25, 700'), [entity])).toEqual([700])
 		expect(findUnclaimedNumbers(scanNumbers('25 25'), [entity])).toEqual([25])
 		expect(findUnclaimedNumbers(scanNumbers('1 2 3'), [{ ...entity, value: [1, 3] }])).toEqual([2])
 		expect(findUnclaimedNumbers([], [entity])).toEqual([])
 	})
 
-	it('findAnchoredNumber claims the one number nearest in the clause', () => {
+	it('`findAnchoredNumber` claims the one number nearest in the clause', () => {
 		const rate = { start: 0, end: 4 }
 		const claimed = findAnchoredNumber('rate 5', rate, [{ start: 5, end: 6 }])
 		expect(claimed).toEqual({ index: 0, gap: 1 })
@@ -2507,7 +2507,7 @@ describe("the recipe's shape", () => {
 		expect(findAnchoredNumber('rate', rate, [])).toBeUndefined()
 	})
 
-	it('findFieldDescription reads through optional and nullable', () => {
+	it('`findFieldDescription` reads through optional and nullable', () => {
 		const shape = objectShape({
 			a: numberShape({ description: 'A?' }),
 			b: optionalShape(numberShape({ description: 'B?' })),
@@ -2521,7 +2521,7 @@ describe("the recipe's shape", () => {
 		expect(findFieldDescription(shape, 'absent')).toBeUndefined()
 	})
 
-	it('collectShapeDefaults, given the subject so far, answers only what the door would fill', () => {
+	it('`collectShapeDefaults` answers only what the door would fill given the subject so far', () => {
 		const shape = objectShape({
 			a: optionalShape(numberShape(), { default: 1 }),
 			b: optionalShape(objectShape({ c: optionalShape(numberShape(), { default: 2 }) })),
@@ -2535,7 +2535,7 @@ describe("the recipe's shape", () => {
 		expect(collectShapeDefaults(shape, { a: undefined })).toEqual([{ field: ['a'], value: 1 }])
 	})
 
-	it('collectShapeDefaults walks objects and stops at a default', () => {
+	it('`collectShapeDefaults` walks objects and stops at a default', () => {
 		const shape = objectShape({
 			a: optionalShape(numberShape(), { default: 1 }),
 			b: optionalShape(numberShape()),
@@ -2552,7 +2552,7 @@ describe("the recipe's shape", () => {
 		])
 	})
 
-	it('settleEntities takes the admitted value and adds what the door filled', () => {
+	it('`settleEntities` takes the admitted value and adds what the door filled', () => {
 		const settled = settleEntities(
 			[{ ...entity, name: 'code', value: 42 }],
 			[
@@ -2580,7 +2580,7 @@ describe("the recipe's shape", () => {
 		])
 	})
 
-	it('settleEntities leaves what a refusal saw alone', () => {
+	it('`settleEntities` leaves what a refusal saw alone', () => {
 		const entities = [entity]
 		expect(
 			settleEntities(entities, [], {
@@ -2592,7 +2592,7 @@ describe("the recipe's shape", () => {
 		).toBe(entities)
 	})
 
-	it('settleEntities keeps the entity itself when nothing changed', () => {
+	it('`settleEntities` keeps the entity itself when nothing changed', () => {
 		const settled = settleEntities([entity], [], {
 			subject: { age: 25 },
 			faults: [],
@@ -2603,7 +2603,7 @@ describe("the recipe's shape", () => {
 		expect(settled[0]).toBe(entity)
 	})
 
-	it('scanRecipeShape reads the shape, what is mapped, and what is computed', () => {
+	it('`scanRecipeShape` reads the shape, what is mapped, and what is computed', () => {
 		const recipe = buildInterpretRecipe({
 			mappings: [
 				{ entity: 'age', aliases: [], field: 'age' },
@@ -2622,7 +2622,7 @@ describe("the recipe's shape", () => {
 		expect(scanRecipeShape(buildInterpretRecipe())).toEqual([])
 	})
 
-	it('assertRecipe throws DEFINITION with what is wrong, and passes what stands', () => {
+	it('`assertRecipe` throws DEFINITION with what is wrong, and passes what stands', () => {
 		expect(() => assertRecipe(buildInterpretRecipe())).not.toThrow()
 		const malformed = captureError(() => assertRecipe({ id: 'r' }))
 		expect(isInterpretError(malformed) ? malformed.code : undefined).toBe('DEFINITION')
@@ -2642,7 +2642,7 @@ describe('choosing a recipe asks rather than picks', () => {
 	const actions = { calculate: 'compute', check: 'verify', constructor: 'build' }
 	const domains = { rating: ['rate'], lending: ['loan'] }
 
-	it('classifyIntent names no domain when two are named, and no action when two are named', () => {
+	it('`classifyIntent` names no domain when two are named, and no action when two are named', () => {
 		expect(classifyIntent('calculate the rate of a loan', actions, domains)).toEqual({
 			action: 'compute',
 			confidence: 0.5,
@@ -2657,29 +2657,29 @@ describe('choosing a recipe asks rather than picks', () => {
 		})
 	})
 
-	it("classifyIntent reads only a vocabulary's own keys", () => {
+	it("`classifyIntent` reads only a vocabulary's own keys", () => {
 		expect(classifyIntent('tostring please', {}, {})).toEqual({ confidence: 0 })
 		expect(classifyIntent('constructor', {}, {})).toEqual({ confidence: 0 })
 		expect(classifyIntent('constructor', actions, {})).toEqual({ action: 'build', confidence: 0.5 })
 	})
 
-	it('matchRecipe refuses an action alone, however few recipes answer it', () => {
+	it('`matchRecipe` refuses an action alone, however few recipes answer it', () => {
 		const recipe = buildInterpretRecipe()
 		expect(matchRecipe({ action: 'calculate', confidence: 0.5 }, [recipe], 0.3)).toBeUndefined()
 	})
 
-	it('matchRecipe refuses a domain no recipe holds, whatever action matches', () => {
+	it('`matchRecipe` refuses a domain no recipe holds, whatever action matches', () => {
 		const recipe = buildInterpretRecipe({ domain: 'claims', intents: ['compute'] })
 		const intent = { action: 'compute', domain: 'rating', confidence: 1 }
 		expect(matchRecipe(intent, [recipe], 0.3)).toBeUndefined()
 	})
 
-	it('matchRecipe takes a domain alone when one recipe holds it', () => {
+	it('`matchRecipe` takes a domain alone when one recipe holds it', () => {
 		const recipe = buildInterpretRecipe()
 		expect(matchRecipe({ domain: 'arithmetic', confidence: 0.5 }, [recipe], 0.3)).toBe(recipe)
 	})
 
-	it('matchRecipe refuses a tie for the best score', () => {
+	it('`matchRecipe` refuses a tie for the best score', () => {
 		const first = buildInterpretRecipe({ id: 'first' })
 		const second = buildInterpretRecipe({ id: 'second' })
 		const intent = { action: 'calculate', domain: 'arithmetic', confidence: 1 }
@@ -2690,7 +2690,7 @@ describe('choosing a recipe asks rather than picks', () => {
 })
 
 describe('a recipe that cannot work', () => {
-	it('scanRecipeShape names a required field nothing fills', () => {
+	it('`scanRecipeShape` names a required field nothing fills', () => {
 		const recipe = buildInterpretRecipe({
 			mappings: [],
 			shape: objectShape({ age: numberShape(), terms: objectShape({ rate: numberShape() }) }),
@@ -2701,7 +2701,7 @@ describe('a recipe that cannot work', () => {
 		])
 	})
 
-	it('scanRecipeShape takes a mapping above or below a required field', () => {
+	it('`scanRecipeShape` takes a mapping above or below a required field', () => {
 		const below = buildInterpretRecipe({
 			mappings: [{ entity: 'rate', aliases: [], field: ['terms', 'rate'] }],
 			shape: objectShape({ terms: objectShape({ rate: numberShape() }) }),
@@ -2714,7 +2714,7 @@ describe('a recipe that cannot work', () => {
 		expect(scanRecipeShape(above)).toEqual([])
 	})
 
-	it('scanRecipeShape names a variable nothing fills, and takes an element of a field', () => {
+	it('`scanRecipeShape` names a variable nothing fills, and takes an element of a field', () => {
 		const typo = buildInterpretRecipe({
 			mappings: [{ entity: 'value', aliases: [], field: 'value' }],
 			computations: [{ field: 'total', expression: createVariable('valuee') }],
@@ -2738,14 +2738,14 @@ describe('a recipe that cannot work', () => {
 		expect(scanRecipeShape(defaulted)).toEqual([])
 	})
 
-	it('scanRecipeShape names a shape that does not compile', () => {
+	it('`scanRecipeShape` names a shape that does not compile', () => {
 		const recipe = buildInterpretRecipe({ mappings: [], shape: UNCOMPILABLE_SHAPE })
 		const errors = scanRecipeShape(recipe)
 		expect(errors).toHaveLength(1)
 		expect(errors[0]).toContain('Shape does not compile')
 	})
 
-	it('collectRequiredFields reads through nullable, and leaves optional and open keys out', () => {
+	it('`collectRequiredFields` reads through nullable, and leaves optional and open keys out', () => {
 		expect(
 			collectRequiredFields(
 				objectShape({
@@ -2759,7 +2759,7 @@ describe('a recipe that cannot work', () => {
 		expect(collectRequiredFields(OPEN_SHAPE)).toEqual([])
 	})
 
-	it('matchesFilledField takes the field, one above it, or one inside it, and never a near name', () => {
+	it('`matchesFilledField` takes the field, one above it, or one inside it, and never a near name', () => {
 		expect(matchesFilledField('a', ['a'])).toBe(true)
 		expect(matchesFilledField('a.b', ['a'])).toBe(true)
 		expect(matchesFilledField('a', ['a.b'])).toBe(true)
@@ -2769,17 +2769,17 @@ describe('a recipe that cannot work', () => {
 })
 
 describe('reading what a text holds beside a recipe', () => {
-	it('resolveExpression reads no bound name from the prototype', () => {
+	it('`resolveExpression` reads no bound name from the prototype', () => {
 		expect(resolveExpression(createVariable('constructor'), {})).toBeUndefined()
 		expect(resolveExpression(createVariable('toString'), {})).toBeUndefined()
 	})
 
-	it('digestValue reads a bigint rather than throwing', () => {
+	it('`digestValue` reads a bigint rather than throwing', () => {
 		expect(digestValue({ a: 1n })).toBe(digestValue({ a: 1n }))
 		expect(digestValue({ a: 1n })).not.toBe(digestValue({ a: 2n }))
 	})
 
-	it('findUnclaimedNumbers sets aside what belongs to no quantity', () => {
+	it('`findUnclaimedNumbers` sets aside what belongs to no quantity', () => {
 		expect(findUnclaimedNumbers(scanNumbers('in 2019, 40 hours'), [])).toEqual([40])
 		expect(findUnclaimedNumbers(scanNumbers('call me at 5551234 about 40 hours'), [])).toEqual([40])
 		expect(findUnclaimedNumbers(scanNumbers('call 555-0142 about 40 hours'), [])).toEqual([
@@ -2792,7 +2792,7 @@ describe('reading what a text holds beside a recipe', () => {
 describe('building on an interpretation', () => {
 	const recipe = buildTermsRecipe()
 
-	it('amendEntities keeps what the text and the interpretation both state, then what is supplied', () => {
+	it('`amendEntities` keeps what the text and the interpretation both state, then what is supplied', () => {
 		const held = [
 			buildStatedEntity('age', 99),
 			buildStatedEntity('gone', 1),
@@ -2818,13 +2818,13 @@ describe('building on an interpretation', () => {
 		).toEqual([buildProposedEntity('plan', 'base')])
 	})
 
-	it('amendEntities takes each of two values stated under one name in turn', () => {
+	it('`amendEntities` takes each of two values stated under one name in turn', () => {
 		const assigned = [buildStatedEntity('age', 1), buildStatedEntity('age', 2)]
 		expect(amendEntities(assigned, assigned, {}, recipe)).toEqual(assigned)
 		expect(amendEntities(assigned.slice(0, 1), assigned, {}, recipe)).toEqual([assigned[0]])
 	})
 
-	it('findNamedField finds what the recipe computes or defaults, and no mapped or other name', () => {
+	it('`findNamedField` finds what the recipe computes or defaults, and no mapped or other name', () => {
 		expect(findNamedField('terms.total', recipe)).toEqual(['terms', 'total'])
 		expect(findNamedField('terms', recipe)).toEqual(['terms'])
 		expect(findNamedField('age', recipe)).toBeUndefined()
@@ -2832,7 +2832,7 @@ describe('building on an interpretation', () => {
 		for (const key of TRICKY_KEYS) expect(findNamedField(key, recipe)).toBeUndefined()
 	})
 
-	it('collectClaims keeps an anchor’s claim while its name stands, and adds each proposed value once', () => {
+	it('`collectClaims` keeps an anchor’s claim while its name stands, and adds each proposed value once', () => {
 		const age = buildStatedEntity('age', 25)
 		const term = buildStatedEntity('term', 12)
 		const older = buildProposedEntity('age', 30)
@@ -2849,7 +2849,7 @@ describe('building on an interpretation', () => {
 		).toEqual([buildStatedEntity('list', [1, 2])])
 	})
 
-	it('assertInterpretation refuses what is none, and names what it received', () => {
+	it('`assertInterpretation` refuses what is none, and names what it received', () => {
 		expect(() => assertInterpretation(buildInterpretation())).not.toThrow()
 		for (const value of [null, 'text', [], {}, ...createHostileValues()]) {
 			const error = captureError(() => assertInterpretation(value))
@@ -2961,7 +2961,7 @@ describe('a refusal’s words', () => {
 	const narrator = createNarrator()
 	const plain = new Intl.NumberFormat('en-US', { useGrouping: false })
 
-	it('collectRefusedParts names each part as its definition does, and by its id where none does', () => {
+	it('`collectRefusedParts` names each part as its definition does, and by its id where none does', () => {
 		expect(collectRefusedParts(refusal, definition)).toEqual([
 			{ id: 'base', name: 'base' },
 			{ part: 'group', id: 'rates', name: 'Rates' },
@@ -2996,7 +2996,7 @@ describe('a refusal’s words', () => {
 		])
 	})
 
-	it('refusalToSource holds the refusal beside the ids of its parts', () => {
+	it('`refusalToSource` holds the refusal beside the ids of its parts', () => {
 		expect(refusalToSource(refusal)).toEqual({ group: 'rates', factor: 'room', refusal })
 		const parts = { rule: 'r', equation: 'e', deduction: 'd' } as const
 		expect(refusalToSource({ cause: 'thrown', ...parts })).toEqual({
@@ -3008,7 +3008,7 @@ describe('a refusal’s words', () => {
 		})
 	})
 
-	it('findRefusedValue states no number that could not be used', () => {
+	it('`findRefusedValue` states no number that could not be used', () => {
 		const stated = REASON_REFUSAL_CAUSES.filter(
 			(cause) => findRefusedValue({ cause, actual: 5 }) === 5,
 		)
@@ -3019,7 +3019,7 @@ describe('a refusal’s words', () => {
 		expect(findRefusedValue({ cause: 'source' })).toBeUndefined()
 	})
 
-	it('collectRefusalGaps asks the words of the field or the key the sentence prints', () => {
+	it('`collectRefusalGaps` asks the words of the field or the key the sentence prints', () => {
 		const formats = new Set(['count'])
 		const label = { word: 'label', field: 'n' }
 		const cases: ReadonlyArray<readonly [ReasonRefusal, readonly unknown[]]> = [
@@ -3037,7 +3037,7 @@ describe('a refusal’s words', () => {
 		}
 	})
 
-	it('renderRefusal names the parts, the entry, and what the refusal holds, and nothing more', () => {
+	it('`renderRefusal` names the parts, the entry, and what the refusal holds, and nothing more', () => {
 		const cases: ReadonlyArray<readonly [ReasonRefusal, readonly string[], string]> = [
 			[
 				refusal,
@@ -3102,7 +3102,7 @@ describe('a refusal’s words', () => {
 		}
 	})
 
-	it('matchesNestedRefusal finds a part’s own refusal under its path, and no other', () => {
+	it('`matchesNestedRefusal` finds a part’s own refusal under its path, and no other', () => {
 		const own = { cause: 'source', path: ['rent'], actual: [1] } as const
 		const nested = { ...own, path: ['rating', 'rent'] }
 		expect(matchesNestedRefusal(nested, 'rating', [{ cause: 'depth' }, own])).toBe(true)
