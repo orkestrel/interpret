@@ -74,17 +74,17 @@
 		"@orkestrel/contract": "^0.0.28",
 		"@orkestrel/emitter": "^0.0.20",
 		"@orkestrel/reason": "^0.0.23",
-		"@orkestrel/template": "^0.0.19"
+		"@orkestrel/template": "^0.0.20"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
-		"@orkestrel/guide": "^0.0.35",
+		"@orkestrel/guide": "^0.0.36",
 		"@orkestrel/probe": "^0.0.34",
 		"@orkestrel/program": "^0.0.26",
 		"@orkestrel/qualifier": "^0.0.27",
 		"@orkestrel/rater": "^0.0.27",
-		"@orkestrel/scaffold": "^0.0.151",
-		"@orkestrel/test": "^0.0.48",
+		"@orkestrel/scaffold": "^0.0.152",
+		"@orkestrel/test": "^0.0.50",
 		"@types/node": "^26.6.11",
 		"oxfmt": "^0.81.0",
 		"oxlint": "^1.96.0",
