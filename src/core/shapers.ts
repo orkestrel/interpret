@@ -83,8 +83,8 @@ export const numberRefusalsShape: ContractShape = objectShape({
 	omitted: numberShape({ min: 0, integer: true }),
 })
 
-/** Describes an `EntityMapping`. */
-export const entityMappingShape: ContractShape = objectShape({
+/** Describes an `EntityRule`. */
+export const entityRuleShape: ContractShape = objectShape({
 	entity: stringShape(),
 	aliases: arrayShape(stringShape()),
 	field: fieldPathShape,
@@ -112,7 +112,7 @@ export function createRecipeShape(): ContractShape {
 		name: stringShape(),
 		domain: stringShape(),
 		intents: arrayShape(stringShape()),
-		mappings: arrayShape(entityMappingShape),
+		mappings: arrayShape(entityRuleShape),
 		computations: arrayShape(
 			objectShape({ field: fieldPathShape, expression: createSymbolicExpressionShape() }),
 		),
@@ -152,8 +152,8 @@ export const ambiguityShape: ContractShape = objectShape({
 	fault: optionalShape(auditFaultShape()),
 })
 
-/** Describes a `FieldMapping` in its JSON projection. */
-export const fieldMappingShape: ContractShape = objectShape({
+/** Describes a `FieldRecord` in its JSON projection. */
+export const fieldRecordShape: ContractShape = objectShape({
 	field: fieldPathShape,
 	entity: optionalShape(stringShape()),
 	value: optionalShape(jsonShape()),
@@ -281,7 +281,7 @@ export const interpretationShape: ContractShape = objectShape({
 	entities: arrayShape(entityShape),
 	subject: optionalShape(recordShape(jsonShape())),
 	definition: optionalShape(recordShape(jsonShape())),
-	mappings: arrayShape(fieldMappingShape),
+	mappings: arrayShape(fieldRecordShape),
 	ambiguities: arrayShape(ambiguityShape),
 	repairs: arrayShape(auditFaultShape()),
 	defaulted: arrayShape(fieldPathShape),

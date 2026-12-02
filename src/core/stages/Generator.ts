@@ -1,4 +1,4 @@
-import type { Entity, FieldMapping, GenerateResult, GeneratorInterface, Recipe } from '../types.js'
+import type { Entity, FieldRecord, GenerateResult, GeneratorInterface, Recipe } from '../types.js'
 import { buildSubject, findEntityField } from '../helpers.js'
 
 /**
@@ -7,14 +7,14 @@ import { buildSubject, findEntityField } from '../helpers.js'
  *
  * @remarks
  * `entity → field` through the entity's own `field`, then `recipe.mappings` (an
- * `EntityMapping.entity` name lookup), then the entity's own `name` — `Clarifier`
+ * `EntityRule.entity` name lookup), then the entity's own `name` — `Clarifier`
  * sets `field` on the defaults and computed fields no mapping names. Every value
  * lands as it stands, because the door has already read it against the recipe's
  * shape. The stage derives no field of its own:
  * an aggregate over an array-valued entity is a `ComputedField` the recipe
  * author declares, resolved by `Clarifier` before this stage runs.
  * `confidence` is the mean of the input entities' own confidences (`0` for
- * an empty entity set). A `FieldMapping` is emitted for every field that
+ * an empty entity set). A `FieldRecord` is emitted for every field that
  * lands on the subject, including defaults and computed fields. The stage
  * takes no options, so construction takes no arguments.
  *
@@ -48,7 +48,7 @@ import { buildSubject, findEntityField } from '../helpers.js'
  */
 export class Generator implements GeneratorInterface {
 	generate(entities: readonly Entity[], recipe: Recipe): GenerateResult {
-		const mappings = entities.map<FieldMapping>((entity) => ({
+		const mappings = entities.map<FieldRecord>((entity) => ({
 			field: findEntityField(entity, recipe.mappings),
 			entity: entity.name,
 			value: entity.value,

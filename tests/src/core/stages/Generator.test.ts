@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { buildInterpretRecipe, TRICKY_KEYS } from '../../../setup.js'
 
 // The `Generator` stage — entity → field, every value as it stands, mean
-// confidence, and a `FieldMapping` for EVERY subject field.
+// confidence, and a `FieldRecord` for EVERY subject field.
 
 describe('Generator', () => {
 	const generator = new Generator()
@@ -101,7 +101,7 @@ describe('Generator', () => {
 		expect(result.mappings).toHaveLength(1)
 	})
 
-	it('emits a FieldMapping for EVERY field, including defaults and computed entries', () => {
+	it('emits a FieldRecord for EVERY field, including defaults and computed entries', () => {
 		const recipe = buildInterpretRecipe()
 		const entities: readonly Entity[] = [
 			{ name: 'value', value: 42, provenance: { category: 'extracted' }, confidence: 0.9 },

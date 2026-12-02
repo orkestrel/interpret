@@ -20,7 +20,7 @@ import { SubjectManager } from './managers/SubjectManager.js'
  * carry-over reads from.
  *
  * @remarks
- * `previous()` is a capped ring buffer (newest-last, oldest dropped after the
+ * `previous()` is a capped ring buffer (most recent last, oldest dropped after the
  * `history` cap is reached — 0 by default, so carry from the history requires an explicit
  * positive cap), never an unbounded array.
  * `entities()` flattens every entity across the buffered history, most recent

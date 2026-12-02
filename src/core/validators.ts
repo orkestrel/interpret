@@ -8,7 +8,7 @@ import type {
 	ComputedField,
 	Entity,
 	EntityInput,
-	EntityMapping,
+	EntityRule,
 	FamilyDerivation,
 	FamilyFinding,
 	FamilyLine,
@@ -25,7 +25,7 @@ import type {
 	FamilyWorksheet,
 	FamilyWorksheetFactor,
 	FamilyWorksheetGroup,
-	FieldMapping,
+	FieldRecord,
 	FrameName,
 	Glossary,
 	GlossaryGap,
@@ -79,7 +79,7 @@ import {
 } from './constants.js'
 import { matchesAccountLines, scanGlossary, scanLexicon } from './helpers.js'
 
-// Every guard here is a total function — adversarial input (junk, hostile
+// Every guard here is a total function — untrusted input (junk, custom
 // prototypes, cyclic/deep nesting) returns `false`, never throws.
 // Input-record guards are exact (`recordOf`): an extra key fails. Foreign
 // result guards are open (`objectOf`): unknown members, class instances, and
@@ -92,22 +92,22 @@ import { matchesAccountLines, scanGlossary, scanLexicon } from './helpers.js'
 // gate. `interprets` therefore owns no recursive expression guard of its own.
 
 /**
- * Determines whether a value is an exact {@link EntityMapping} input
+ * Determines whether a value is an exact {@link EntityRule} input
  * record — a literal alias-phrase extraction rule pointing at a subject
  * field.
  *
  * @param value - The value to test
- * @returns True if `value` is a well-formed entity mapping; false otherwise
+ * @returns True if `value` is a well-formed entity rule; false otherwise
  *
  * @example
  * ```ts
- * import { isEntityMapping } from '@orkestrel/interpret'
+ * import { isEntityRule } from '@orkestrel/interpret'
  *
- * isEntityMapping({ entity: 'age', aliases: ['years old'], field: 'age' }) // true
- * isEntityMapping({ entity: 'age', aliases: [/\d+/], field: 'age' })      // false — RegExp alias
+ * isEntityRule({ entity: 'age', aliases: ['years old'], field: 'age' }) // true
+ * isEntityRule({ entity: 'age', aliases: [/\d+/], field: 'age' })      // false — RegExp alias
  * ```
  */
-export function isEntityMapping(value: unknown): value is EntityMapping {
+export function isEntityRule(value: unknown): value is EntityRule {
 	return recordOf({
 		entity: isString,
 		aliases: arrayOf(isString),
@@ -181,7 +181,7 @@ export function isRecipe(value: unknown): value is Recipe {
 		name: isString,
 		domain: isString,
 		intents: arrayOf(isString),
-		mappings: arrayOf(isEntityMapping),
+		mappings: arrayOf(isEntityRule),
 		computations: arrayOf(isComputedField),
 		definition: isDefinition,
 		shape: isContractShape,
@@ -269,24 +269,24 @@ export function isEntity(value: unknown): value is Entity {
 }
 
 /**
- * Determines whether a value is an open {@link FieldMapping} result record.
+ * Determines whether a value is an open {@link FieldRecord} result record.
  *
  * @remarks
  * `value` is not checked because its published type is `unknown`, and because
  * `objectOf` reads members rather than own keys, an absent `value` also passes.
  *
  * @param value - The value to test
- * @returns True if every checked field-mapping member conforms; false otherwise
+ * @returns True if every checked field-record member conforms; false otherwise
  *
  * @example
  * ```ts
- * import { isFieldMapping } from '@orkestrel/interpret'
+ * import { isFieldRecord } from '@orkestrel/interpret'
  *
- * isFieldMapping({ field: 'age', provenance: { category: 'extracted' }, confidence: 1 }) // true
- * isFieldMapping({ field: [1], provenance: { category: 'extracted' }, confidence: 1 })   // false
+ * isFieldRecord({ field: 'age', provenance: { category: 'extracted' }, confidence: 1 }) // true
+ * isFieldRecord({ field: [1], provenance: { category: 'extracted' }, confidence: 1 })   // false
  * ```
  */
-export function isFieldMapping(value: unknown): value is FieldMapping {
+export function isFieldRecord(value: unknown): value is FieldRecord {
 	return objectOf(
 		{
 			field: isFieldPath,
@@ -420,7 +420,7 @@ export function isInterpretation(value: unknown): value is Interpretation {
 			entities: arrayOf(isEntity),
 			subject: objectOf({}),
 			definition: objectOf({}),
-			mappings: arrayOf(isFieldMapping),
+			mappings: arrayOf(isFieldRecord),
 			ambiguities: arrayOf(isAmbiguity),
 			repairs: arrayOf(isAuditFault),
 			defaulted: arrayOf(isFieldPath),

@@ -30,7 +30,7 @@ import type {
 	AnchorCandidate,
 	AnchorRefusalHandler,
 	Entity,
-	EntityMapping,
+	EntityRule,
 	ExpressionResult,
 	FrameName,
 	Glossary,
@@ -339,7 +339,7 @@ export function findAnchoredNumber(
 	if (next?.gap === nearest.gap) {
 		if (refused !== undefined) {
 			for (const candidate of gaps) {
-				if (candidate.gap === nearest.gap) refused(candidate.index, 'anchor-tie')
+				if (candidate.gap === nearest.gap) refused(candidate.index, 'tie')
 			}
 		}
 		return undefined
@@ -3107,7 +3107,7 @@ export function collectClaims(
  * findEntityField(entity, []) // 'age'
  * ```
  */
-export function findEntityField(entity: Entity, mappings: readonly EntityMapping[]): FieldPath {
+export function findEntityField(entity: Entity, mappings: readonly EntityRule[]): FieldPath {
 	if (entity.field !== undefined) return entity.field
 	const mapping = mappings.find((candidate) => candidate.entity === entity.name)
 	return mapping === undefined ? entity.name : mapping.field
@@ -3130,7 +3130,7 @@ export function findEntityField(entity: Entity, mappings: readonly EntityMapping
  */
 export function buildSubject(
 	entities: readonly Entity[],
-	mappings: readonly EntityMapping[],
+	mappings: readonly EntityRule[],
 ): Subject {
 	return entities.reduce<Subject>(
 		(subject, entity) => setField(subject, findEntityField(entity, mappings), entity.value),
@@ -3295,7 +3295,7 @@ export function collectShapeDefaults(
  */
 export function settleEntities(
 	entities: readonly Entity[],
-	mappings: readonly EntityMapping[],
+	mappings: readonly EntityRule[],
 	admission: SubjectAdmission,
 ): readonly Entity[] {
 	const { subject } = admission
@@ -3396,7 +3396,7 @@ export function scanRecipeShape(recipe: Recipe): readonly string[] {
  * Lists the fields a shape requires, each as its dot-joined path.
  *
  * @remarks
- * An object's own required keys speak for it. One with none is a field of its own, since the door
+ * An object's own required keys speak for it. One with none is a field of its own, because the door
  * still needs the key. Anything under an optional key is not required, and neither is a key of an
  * open object.
  *
@@ -3427,7 +3427,7 @@ export function collectRequiredFields(
 }
 
 /**
- * Determines whether a field is filled by one of the given fields: itself, one above it, or one
+ * Determines whether a field is filled by one of the given fields: itself, an enclosing one, or one
  * inside it.
  *
  * @param field - The dot-joined field

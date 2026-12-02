@@ -44,7 +44,7 @@ import type {
 // === Vocabulary
 
 /**
- * Names how one {@link FieldMapping} or {@link Entity} value was obtained.
+ * Names how one {@link FieldRecord} or {@link Entity} value was obtained.
  *
  * @remarks
  * `extracted` — mined from the raw text through keyword / alias
@@ -121,7 +121,7 @@ export type InterpretErrorCode =
  * case-insensitively, as in-order token sequences surrounding an extracted number. Whether the
  * field is required is the {@link Recipe}'s `shape` to say.
  */
-export interface EntityMapping {
+export interface EntityRule {
 	readonly entity: string
 	readonly aliases: readonly string[]
 	readonly field: FieldPath
@@ -172,7 +172,7 @@ export interface Recipe {
 	readonly name: string
 	readonly domain: string
 	readonly intents: readonly string[]
-	readonly mappings: readonly EntityMapping[]
+	readonly mappings: readonly EntityRule[]
 	readonly computations: readonly ComputedField[]
 	readonly definition: Definition
 	readonly shape: ContractShape
@@ -253,7 +253,7 @@ export interface Ambiguity {
  * Emitted for every field that lands in the generated subject, including
  * defaults and computed fields.
  */
-export interface FieldMapping {
+export interface FieldRecord {
 	readonly field: FieldPath
 	readonly entity?: string
 	readonly value: unknown
@@ -297,7 +297,7 @@ export interface AnchorProbe {
 
 /** Holds a mapping's occurrences and its selected assignment anchor. */
 export interface EntityAnchor {
-	readonly mapping: EntityMapping
+	readonly mapping: EntityRule
 	readonly position: number
 	readonly end: number
 	readonly confidence: number
@@ -309,22 +309,22 @@ export interface EntityAnchor {
  * Names the decision that first prevented a numeric occurrence from being assigned.
  *
  * @remarks
- * `following-word`: the next word, punctuation, or number fails neighbor admission.
- * `preceding-word`: a backward claim has preceding punctuation, another number, or a hedge flag.
+ * `after`: the next word, punctuation, or number fails neighbor admission.
+ * `before`: a backward claim has preceding punctuation, another number, or a hedge flag.
  * `unreadable`: the selected occurrence has no exact value or has an unreadable mark.
- * `anchor-tie`: an anchor has equally near numbers, or a number has competing nearest anchors.
- * `anchor-conflict`: a field's retained anchor spans link to distinct numeric values.
+ * `tie`: an anchor has equally near numbers, or a number has competing nearest anchors.
+ * `conflict`: a field's retained anchor spans link to distinct numeric values.
  * `correction`: an explicit correction cue refuses a suspect or changed occurrence.
  * `negation`: the anchor's clause is negated, refusing its numeric occurrences.
  * `unanchored`: compilation ends without a claim or an earlier refusal for the occurrence.
  * `collection`: a sole array mapping refuses its entire collection after one member fails.
  */
 export type NumberRefusalReason =
-	| 'preceding-word'
-	| 'following-word'
+	| 'before'
+	| 'after'
 	| 'unreadable'
-	| 'anchor-tie'
-	| 'anchor-conflict'
+	| 'tie'
+	| 'conflict'
 	| 'correction'
 	| 'negation'
 	| 'unanchored'
@@ -370,7 +370,7 @@ export interface NumberRefusalDecision {
 }
 
 /** Observes the input occurrence index and the refusal decided by an anchor check. */
-export type AnchorRefusalHandler = (index: number, reason: 'negation' | 'anchor-tie') => void
+export type AnchorRefusalHandler = (index: number, reason: 'negation' | 'tie') => void
 
 /**
  * Names why a number's value cannot be read exactly.
@@ -384,7 +384,7 @@ export type AnchorRefusalHandler = (index: number, reason: 'negation' | 'anchor-
  * ambiguously. `frequency` — "twice a week". `loose` — "a couple". `range` — "12 to 18", "5 or 6".
  * `dimensions` — "20 x 30". `overflow` — past what a number holds exactly.
  * `precision` — scaling would change under six-decimal rounding. The `signed` and `shorthand`
- * literals remain in the public vocabulary; whole-token admission now refuses those forms
+ * literals remain in the public vocabulary; whole-token admission refuses those forms
  * as `undeclared`. Unsupported words after a number are checked at assignment.
  */
 export type NumberUnreadable =
@@ -574,7 +574,7 @@ export interface FormatResult {
 export interface GenerateResult {
 	readonly subject: Subject
 	readonly definition: Definition
-	readonly mappings: readonly FieldMapping[]
+	readonly mappings: readonly FieldRecord[]
 	readonly confidence: number
 }
 
@@ -589,7 +589,7 @@ export interface GenerateResult {
  * is also absent while a required ambiguity is open, because a subject the door refused
  * is no subject. An interpretation is complete when `ambiguities` and `failures` are
  * both empty; no stored flag repeats that fact. `repairs` and `defaulted` are what
- * the door accepted and filled. `recipe` and `version` name the recipe matched, since a
+ * the door accepted and filled. `recipe` and `version` name the recipe matched, because a
  * `definition`'s id is independent of it. `stages` always holds one record per
  * phase, `[normalize, extract, clarify, format, generate]`,
  * in order. `digest` is `digestValue` over `{text, recipeId,
@@ -611,7 +611,7 @@ export interface Interpretation {
 	readonly entities: readonly Entity[]
 	readonly subject?: Subject
 	readonly definition?: Definition
-	readonly mappings: readonly FieldMapping[]
+	readonly mappings: readonly FieldRecord[]
 	readonly ambiguities: readonly Ambiguity[]
 	readonly repairs: readonly AuditFault[]
 	readonly defaulted: readonly FieldPath[]
@@ -2081,7 +2081,7 @@ export interface DefinitionManagerInterface {
  * subject/definition registries carry-over reads from.
  *
  * @remarks
- * `previous()` returns the ring buffer newest-last, capped at the
+ * `previous()` returns the ring buffer most recent last, capped at the
  * configured `history` (default 0, no carry from it). `entities()`
  * flattens every entity recorded across the buffered history, most recent
  * last — the read carry-over consults. `add` pushes one completed
@@ -2093,9 +2093,9 @@ export interface InterpretContextInterface {
 	readonly subjects: SubjectManagerInterface
 	readonly definitions: DefinitionManagerInterface
 	/**
-	 * Lists the buffered history, newest last, capped at `history`.
+	 * Lists the buffered history, most recent last, capped at `history`.
 	 *
-	 * @returns Every buffered interpretation, newest last
+	 * @returns Every buffered interpretation, most recent last
 	 */
 	previous(): readonly Interpretation[]
 	/**

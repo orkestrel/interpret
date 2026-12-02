@@ -192,12 +192,11 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 		abs: 'without its sign',
 	}),
 	refusals: Object.freeze({
-		'preceding-word': '{{text}} was not taken, because the way it is written makes it uncertain',
-		'following-word': '{{text}} was not taken, because what comes after it makes it uncertain',
+		before: '{{text}} was not taken, because the way it is written makes it uncertain',
+		after: '{{text}} was not taken, because what comes after it makes it uncertain',
 		unreadable: '{{text}} was not taken, because it could not be read as an exact number',
-		'anchor-tie':
-			'{{text}} was not taken, because it is not clear which number goes with which value',
-		'anchor-conflict':
+		tie: '{{text}} was not taken, because it is not clear which number goes with which value',
+		conflict:
 			'{{text}} was not taken, because the text gives more than one number for the same value',
 		correction: '{{text}} was not taken, because the text may be correcting or replacing it',
 		negation: '{{text}} was not taken, because the same part of the text holds a negation',
@@ -528,7 +527,7 @@ export const ACCOUNT_SHAPE_DEPTH = 6
 
 /**
  * Lists every `ProvenanceCategory` literal, frozen — the one home the result guards
- * check the union from, so a new category added to `types.ts` is added here
+ * check the union from, so a category added to `types.ts` is added here
  * rather than silently rejected by `isProvenance`.
  */
 export const PROVENANCE_CATEGORIES: readonly ProvenanceCategory[] = Object.freeze([
@@ -830,11 +829,11 @@ export const NUMBER_REFUSAL_LIMIT = 32
 
 /** Lists the frozen vocabulary of first refusal decisions described by `NumberRefusalReason`. */
 export const NUMBER_REFUSAL_REASONS: readonly NumberRefusalReason[] = Object.freeze([
-	'preceding-word',
-	'following-word',
+	'before',
+	'after',
 	'unreadable',
-	'anchor-tie',
-	'anchor-conflict',
+	'tie',
+	'conflict',
 	'correction',
 	'negation',
 	'unanchored',

@@ -23,7 +23,7 @@ import {
 	isAmbiguity,
 	isComputedField,
 	isEntity,
-	isEntityMapping,
+	isEntityRule,
 	isFamilyDerivation,
 	isFamilyFinding,
 	isFamilyLine,
@@ -40,7 +40,7 @@ import {
 	isFamilyWorksheet,
 	isFamilyWorksheetFactor,
 	isFamilyWorksheetGroup,
-	isFieldMapping,
+	isFieldRecord,
 	isFrameName,
 	isGlossary,
 	isIntent,
@@ -587,28 +587,26 @@ const ADVERSARIAL: readonly unknown[] = [
 	[1, 2, 3],
 ]
 
-describe('isEntityMapping', () => {
+describe('isEntityRule', () => {
 	it('accepts a well-formed mapping', () => {
-		expect(isEntityMapping({ entity: 'age', aliases: ['years old'], field: 'age' })).toBe(true)
-		expect(isEntityMapping({ entity: 'age', aliases: [], field: ['nested', 'age'] })).toBe(true)
+		expect(isEntityRule({ entity: 'age', aliases: ['years old'], field: 'age' })).toBe(true)
+		expect(isEntityRule({ entity: 'age', aliases: [], field: ['nested', 'age'] })).toBe(true)
 	})
 
 	it('rejects a RegExp alias, a missing field, and an extra key', () => {
-		expect(isEntityMapping({ entity: 'age', aliases: [/\d+/], field: 'age' })).toBe(false)
-		expect(isEntityMapping({ entity: 'age', aliases: [] })).toBe(false)
-		expect(isEntityMapping({ entity: 'age', aliases: [], field: 'age', extra: true })).toBe(false)
-		expect(isEntityMapping({ entity: 'age', aliases: [], field: 'age', required: true })).toBe(
-			false,
-		)
+		expect(isEntityRule({ entity: 'age', aliases: [/\d+/], field: 'age' })).toBe(false)
+		expect(isEntityRule({ entity: 'age', aliases: [] })).toBe(false)
+		expect(isEntityRule({ entity: 'age', aliases: [], field: 'age', extra: true })).toBe(false)
+		expect(isEntityRule({ entity: 'age', aliases: [], field: 'age', required: true })).toBe(false)
 	})
 
 	it('rejects adversarial junk', () => {
-		for (const value of ADVERSARIAL) expect(isEntityMapping(value)).toBe(false)
+		for (const value of ADVERSARIAL) expect(isEntityRule(value)).toBe(false)
 	})
 
 	it('rejects every tricky-key record probe used as a mapping shape', () => {
 		for (const key of TRICKY_KEYS) {
-			expect(isEntityMapping({ [key]: 'x', aliases: [], field: 'a' })).toBe(false)
+			expect(isEntityRule({ [key]: 'x', aliases: [], field: 'a' })).toBe(false)
 		}
 	})
 
@@ -617,7 +615,7 @@ describe('isEntityMapping', () => {
 		clean.entity = 'age'
 		clean.aliases = []
 		clean.field = 'age'
-		expect(isEntityMapping(clean)).toBe(true)
+		expect(isEntityRule(clean)).toBe(true)
 	})
 
 	it('rejects a hostile-prototype record carrying a stray OWN __proto__ key', () => {
@@ -627,7 +625,7 @@ describe('isEntityMapping', () => {
 		hostile.field = 'age'
 		hostile.__proto__ = 5
 		expect(Object.hasOwn(hostile, '__proto__')).toBe(true)
-		expect(isEntityMapping(hostile)).toBe(false)
+		expect(isEntityRule(hostile)).toBe(false)
 	})
 })
 
@@ -837,10 +835,10 @@ describe('isEntity', () => {
 	})
 })
 
-describe('isFieldMapping', () => {
+describe('isFieldRecord', () => {
 	it('accepts open records, real class instances, field paths, and unchecked value', () => {
 		expect(
-			isFieldMapping({
+			isFieldRecord({
 				field: ['nested', 'value'],
 				provenance: { category: 'computed' },
 				confidence: 1,
@@ -848,7 +846,7 @@ describe('isFieldMapping', () => {
 			}),
 		).toBe(true)
 		expect(
-			isFieldMapping(
+			isFieldRecord(
 				Object.assign(
 					new (class {
 						get metadata(): boolean {
@@ -869,13 +867,13 @@ describe('isFieldMapping', () => {
 
 	it('checks field, provenance, confidence, and optional entity', () => {
 		const mapping = { field: 'value', provenance: { category: 'extracted' }, confidence: 1 }
-		expect(isFieldMapping(mapping)).toBe(true)
-		expect(isFieldMapping({ ...mapping, entity: undefined })).toBe(true)
-		expect(isFieldMapping({ ...mapping, field: [1] })).toBe(false)
-		expect(isFieldMapping({ ...mapping, provenance: { category: 'external' } })).toBe(false)
-		expect(isFieldMapping({ ...mapping, confidence: 'high' })).toBe(false)
-		expect(isFieldMapping({ ...mapping, entity: 1 })).toBe(false)
-		expect(isFieldMapping([])).toBe(false)
+		expect(isFieldRecord(mapping)).toBe(true)
+		expect(isFieldRecord({ ...mapping, entity: undefined })).toBe(true)
+		expect(isFieldRecord({ ...mapping, field: [1] })).toBe(false)
+		expect(isFieldRecord({ ...mapping, provenance: { category: 'external' } })).toBe(false)
+		expect(isFieldRecord({ ...mapping, confidence: 'high' })).toBe(false)
+		expect(isFieldRecord({ ...mapping, entity: 1 })).toBe(false)
+		expect(isFieldRecord([])).toBe(false)
 	})
 })
 
@@ -1124,7 +1122,7 @@ describe('result guard totality', () => {
 			isProvenance,
 			isIntent,
 			isEntity,
-			isFieldMapping,
+			isFieldRecord,
 			isAmbiguity,
 			isStageRecord,
 			isStageFailure,
@@ -1158,9 +1156,9 @@ describe('result guard totality', () => {
 			}),
 		).toBe(false)
 		expect(
-			isFieldMapping({
+			isFieldRecord({
 				get field(): never {
-					throw new Error('hostile field-mapping getter')
+					throw new Error('hostile field-record getter')
 				},
 			}),
 		).toBe(false)

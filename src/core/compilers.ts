@@ -1,5 +1,5 @@
 import type { ContractShape } from '@orkestrel/contract'
-import type { Entity, EntityCompilation, EntityMapping, ReadNumber } from './types.js'
+import type { Entity, EntityCompilation, EntityRule, ReadNumber } from './types.js'
 import { EntityCompiler } from './EntityCompiler.js'
 import { NumberReader } from './NumberReader.js'
 
@@ -9,7 +9,7 @@ import { NumberReader } from './NumberReader.js'
  * @remarks
  * The rightmost exactly matching entity or alias token anchors each mapping; fuzzy aliases
  * claim nothing. Distinct numbers beside a field's retained anchor spans withhold every mapping
- * on that field with `anchor-conflict`, keeping earlier refusals and correction reasons.
+ * on that field with `conflict`, keeping earlier refusals and correction reasons.
  * Each mapping's selected anchor counts. Overlapping mentions keep the later start, then the
  * longer span at equal starts; a span with no linked number leaves its displaced span eligible.
  * Another field's longer declared anchor owns its words only within one clause.
@@ -23,14 +23,14 @@ import { NumberReader } from './NumberReader.js'
  * anchors tied for a number leave it unclaimed. An unreadable occurrence never fills a field.
  * An anchor tied between numbers still contests both. A trailing colon permits only forward
  * claims. A backward claim refuses a preceding lone punctuation token, another number, or
- * the reader's hedge flag; `preceding-word` records that neighbor. Trailing sentence punctuation
+ * the reader's hedge flag; `before` records that neighbor. Trailing sentence punctuation
  * on the previous number forms a boundary. A number's following neighbor must be the text's
  * end, a sentence end, a whole anchor, or a conditional link; otherwise scalar assignment and
  * array collection ask. A comma admits unless followed by a number. The links `is`, `of`, `at`,
  * `to`, `a`, `an`, `the`, `and`, and `with` require a declared whole anchor next, allowing one
  * article (`a`, `an`, or `the`); a numeric target refuses. Sentence punctuation must touch the
  * number and precede whitespace or the text's end. Other words, scripts, punctuation, and
- * adjacent numbers refuse with `following-word` and the immediate neighbor's preview in `word`.
+ * adjacent numbers refuse with `after` and the immediate neighbor's preview in `word`.
  * When the text contains `sorry` (except `sorry to/for`), `hang on`, `used to be`, or
  * `was/were going to be`, suspect or changed occurrences ask without substituting a rival.
  * A sole array mapping collects values only after an anchor claims a number, and refuses
@@ -61,7 +61,7 @@ import { NumberReader } from './NumberReader.js'
  */
 export function assignEntities(
 	numbers: readonly ReadNumber[],
-	mappings: readonly EntityMapping[],
+	mappings: readonly EntityRule[],
 	text: string,
 	shape: ContractShape,
 ): readonly Entity[] {
@@ -94,13 +94,13 @@ export function assignEntities(
  * const text = createNormalizer().normalize('years 3 months').text
  * const result = compileEntities(scanNumbers(text), [{ entity: 'years', aliases: [], field: 'years' }], text, objectShape({ years: numberShape() }))
  * result.entities // []
- * result.refusals?.items[0]?.reason // 'following-word'
+ * result.refusals?.items[0]?.reason // 'after'
  * result.refusals?.items[0]?.start // 6
  * ```
  */
 export function compileEntities(
 	numbers: readonly ReadNumber[],
-	mappings: readonly EntityMapping[],
+	mappings: readonly EntityRule[],
 	text: string,
 	shape: ContractShape,
 ): EntityCompilation {

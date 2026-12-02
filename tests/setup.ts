@@ -154,9 +154,9 @@ export function buildInterpretContractCases() {
 				positive: buildInsuranceRecipe(),
 			},
 			{
-				name: 'entity mapping',
-				wire: createContract(surface.entityMappingShape),
-				guard: surface.isEntityMapping,
+				name: 'entity rule',
+				wire: createContract(surface.entityRuleShape),
+				guard: surface.isEntityRule,
 				positive: { entity: 'age', aliases: [], field: 'age' },
 			},
 			{
@@ -234,9 +234,9 @@ export function buildInterpretContractCases() {
 				positive: { name: 'age', value: NaN, provenance: { category: 'extracted' }, confidence: 1 },
 			},
 			{
-				name: 'field mapping',
-				wire: createContract(surface.fieldMappingShape),
-				guard: surface.isFieldMapping,
+				name: 'field record',
+				wire: createContract(surface.fieldRecordShape),
+				guard: surface.isFieldRecord,
 				positive: {
 					field: 'age',
 					value: NaN,
@@ -314,15 +314,15 @@ export const REFUSAL_READINGS = [
 		names: ['years'],
 		items: [
 			{ text: '"1"', start: 0, end: 1, reason: 'unanchored' },
-			{ text: '"3"', start: 4, end: 5, reason: 'preceding-word', word: '"–"', field: 'years' },
+			{ text: '"3"', start: 4, end: 5, reason: 'before', word: '"–"', field: 'years' },
 		],
 	},
 	{
 		text: 'amount 50000 income 120000',
 		names: ['amount', 'income'],
 		items: [
-			{ text: '"50000"', start: 7, end: 12, reason: 'anchor-tie', field: 'income' },
-			{ text: '"120000"', start: 20, end: 26, reason: 'anchor-tie', field: 'income' },
+			{ text: '"50000"', start: 7, end: 12, reason: 'tie', field: 'income' },
+			{ text: '"120000"', start: 20, end: 26, reason: 'tie', field: 'income' },
 		],
 	},
 	{
@@ -342,9 +342,7 @@ export const REFUSAL_READINGS = [
 	{
 		text: 'years 3 months',
 		names: ['years'],
-		items: [
-			{ text: '"3"', start: 6, end: 7, reason: 'following-word', word: '"months"', field: 'years' },
-		],
+		items: [{ text: '"3"', start: 6, end: 7, reason: 'after', word: '"months"', field: 'years' }],
 	},
 	{
 		text: 'amount 3 000 000',
@@ -364,8 +362,8 @@ export const REFUSAL_READINGS = [
 		text: 'amount 50000 income 120000 years',
 		names: ['amount', 'income', 'years'],
 		items: [
-			{ text: '"50000"', start: 7, end: 12, reason: 'anchor-tie', field: 'income' },
-			{ text: '"120000"', start: 20, end: 26, reason: 'anchor-tie', field: 'income' },
+			{ text: '"50000"', start: 7, end: 12, reason: 'tie', field: 'income' },
+			{ text: '"120000"', start: 20, end: 26, reason: 'tie', field: 'income' },
 		],
 	},
 	{
@@ -392,7 +390,7 @@ export const REFUSAL_READINGS = [
 		names: ['values'],
 		collection: true,
 		items: [
-			{ text: '"10"', start: 7, end: 9, reason: 'following-word', word: '","', field: 'values' },
+			{ text: '"10"', start: 7, end: 9, reason: 'after', word: '","', field: 'values' },
 			{
 				text: '"20"',
 				start: 11,
@@ -413,7 +411,7 @@ export const REFUSAL_RECORDS = [
 					text: '"3"',
 					start: 6,
 					end: 7,
-					reason: 'following-word',
+					reason: 'after',
 					word: '"months"',
 					field: 'years',
 				},
@@ -469,25 +467,25 @@ export const REFUSAL_MAPPINGS = {
 /** Holds, for each refusal reason, a real text, its mappings, and its sentence, with `rate` worded. */
 export const REFUSAL_SENTENCES = [
 	[
-		'preceding-word',
+		'before',
 		'about 5 years',
 		[REFUSAL_MAPPINGS.years],
 		'"5" was not taken, because the way it is written makes it uncertain (considered for plan.years)',
 	],
 	[
-		'preceding-word',
+		'before',
 		'the 5ish years',
 		[REFUSAL_MAPPINGS.years],
 		'"5ish" was not taken, because the way it is written makes it uncertain (considered for plan.years)',
 	],
 	[
-		'preceding-word',
+		'before',
 		'1 – 3 years',
 		[REFUSAL_MAPPINGS.years],
 		'"3" was not taken, because the way it is written makes it uncertain (considered for plan.years)',
 	],
 	[
-		'following-word',
+		'after',
 		'years 3 months',
 		[REFUSAL_MAPPINGS.years],
 		'"3" was not taken, because what comes after it makes it uncertain (considered for plan.years)',
@@ -499,19 +497,19 @@ export const REFUSAL_SENTENCES = [
 		'"12" was not taken, because it is part of a range or a choice (considered for the RATE)',
 	],
 	[
-		'anchor-tie',
+		'tie',
 		'rate 5 rate 6',
 		[REFUSAL_MAPPINGS.rate],
 		'"5" was not taken, because it is not clear which number goes with which value (considered for the RATE)',
 	],
 	[
-		'anchor-tie',
+		'tie',
 		'years 5 rate',
 		[REFUSAL_MAPPINGS.years, REFUSAL_MAPPINGS.rate],
 		'"5" was not taken, because it is not clear which number goes with which value',
 	],
 	[
-		'anchor-conflict',
+		'conflict',
 		'rate 5, rate 6',
 		[REFUSAL_MAPPINGS.rate],
 		'"5" was not taken, because the text gives more than one number for the same value (considered for the RATE)',

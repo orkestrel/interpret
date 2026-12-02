@@ -133,7 +133,7 @@ describe('interprets integration', () => {
 		interpret.destroy()
 	})
 
-	it('carries a FieldMapping on every built subject field', () => {
+	it('carries a FieldRecord on every built subject field', () => {
 		const interpret = buildCorpusInterpret()
 		const result = interpret.interpret('calculate insurance age 25')
 		const subjectFields = Object.keys(result.subject ?? {}).sort()

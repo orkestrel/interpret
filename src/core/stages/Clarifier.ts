@@ -137,7 +137,7 @@ export class Clarifier implements ClarifierInterface {
 		}
 	}
 
-	// Same-domain-only carry-over of what earlier turns stated, the latest turn first: each mapping
+	// Same-domain-only carry-over of what earlier turns stated, the most recent turn first: each mapping
 	// takes a value extracted, supplied, or carried there, and then each name an amendment supplied
 	// that no mapping holds lands on its own field. A supplied value keeps that detail for the turns
 	// after. A chaining pass mutating the shared `resolved` accumulator — an algorithm step, not a

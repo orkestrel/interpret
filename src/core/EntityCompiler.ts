@@ -5,7 +5,7 @@ import type {
 	EntityAnchor,
 	Entity,
 	EntityCompilation,
-	EntityMapping,
+	EntityRule,
 	ReadNumber,
 	NumberRefusal,
 	NumberRefusalDecision,
@@ -31,10 +31,10 @@ import { findLinkedNumbers, findSpanOffset, matchesArrayField, tokenize } from '
  * boundaries as written. Overlapping mentions keep the later start, then the longer span at equal
  * starts. Silent spans hide nothing, and each mapping's selected anchor counts.
  * Another field's longer anchor owns its words only within one clause.
- * Distinct values beside a field's retained anchors refuse assignment with `anchor-conflict`.
+ * Distinct values beside a field's retained anchors refuse assignment with `conflict`.
  * Tied anchors still contest their adjacent numbers; a trailing colon claims only forward.
  * A backward claim refuses preceding lone punctuation, another number, or the reader's hedge
- * flag, with `preceding-word` evidence. A previous number's trailing sentence punctuation is
+ * flag, with `before` evidence. A previous number's trailing sentence punctuation is
  * a boundary. The following neighbor must be the text's end, a sentence end, a whole anchor,
  * or a conditional link. The links `is`, `of`, `at`, `to`,
  * `a`, `an`, `the`, `and`, and `with` require a whole anchor next, allowing one intervening
@@ -57,7 +57,7 @@ export class EntityCompiler {
 
 	execute(
 		numbers: readonly ReadNumber[],
-		mappings: readonly EntityMapping[],
+		mappings: readonly EntityRule[],
 		text: string,
 		shape: ContractShape,
 	): EntityCompilation {
@@ -197,7 +197,7 @@ export class EntityCompiler {
 			if (probe.candidates.length > 1) {
 				for (const candidate of probe.candidates) {
 					const number = numbers[candidate.index]
-					if (number !== undefined) this.#refuse(number, 'anchor-tie', match.mapping.field)
+					if (number !== undefined) this.#refuse(number, 'tie', match.mapping.field)
 				}
 			}
 			const anchored = probe.candidates.length === 1 ? probe.candidates[0] : undefined
@@ -209,11 +209,11 @@ export class EntityCompiler {
 				numbers.some((number) => {
 					const before = precedingWords.get(number)
 					if (before !== undefined && claims.some((claim) => number.end <= claim.match.position)) {
-						this.#refuse(number, 'preceding-word', lone.field, before)
+						this.#refuse(number, 'before', lone.field, before)
 						return true
 					}
 					if (unbound.has(number)) {
-						this.#refuse(number, 'following-word', lone.field, followingWords.get(number))
+						this.#refuse(number, 'after', lone.field, followingWords.get(number))
 						return true
 					}
 					if (number.unreadable !== undefined) {
@@ -265,13 +265,13 @@ export class EntityCompiler {
 			const nearest = Math.min(...rivals.map((other) => other.gap))
 			const held = rivals.filter((other) => other.gap === nearest)
 			if (held.length !== 1) {
-				this.#refuse(number, 'anchor-tie')
+				this.#refuse(number, 'tie')
 				continue
 			}
 			if (held[0] !== claim) continue
 			const before = precedingWords.get(number)
 			if (before !== undefined && number.end <= claim.match.position) {
-				this.#refuse(number, 'preceding-word', claim.match.mapping.field, before)
+				this.#refuse(number, 'before', claim.match.mapping.field, before)
 				continue
 			}
 			if (number.value === undefined) {
@@ -279,12 +279,7 @@ export class EntityCompiler {
 				continue
 			}
 			if (unbound.has(number)) {
-				this.#refuse(
-					number,
-					'following-word',
-					claim.match.mapping.field,
-					followingWords.get(number),
-				)
+				this.#refuse(number, 'after', claim.match.mapping.field, followingWords.get(number))
 				continue
 			}
 			if (number.unreadable !== undefined) {
@@ -345,7 +340,7 @@ export class EntityCompiler {
 		located: readonly EntityAnchor[],
 		lookup: AnchorLookup,
 		correction: boolean,
-	): ReadonlySet<EntityMapping> {
+	): ReadonlySet<EntityRule> {
 		const fields = Map.groupBy(located, (match) =>
 			JSON.stringify(
 				typeof match.mapping.field === 'string' ? [match.mapping.field] : match.mapping.field,
@@ -409,7 +404,7 @@ export class EntityCompiler {
 						number,
 						correction && (number.suspect === true || number.changed === true)
 							? 'correction'
-							: 'anchor-conflict',
+							: 'conflict',
 						field,
 					)
 				}

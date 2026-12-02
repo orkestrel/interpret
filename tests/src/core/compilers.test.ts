@@ -68,7 +68,7 @@ describe('compileEntities — admitted neighbors', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items[0]).toMatchObject({
-			reason: 'following-word',
+			reason: 'after',
 			word: preview('income'),
 		})
 	})
@@ -84,7 +84,7 @@ describe('compileEntities — admitted neighbors', () => {
 			)
 			expect(result.entities).toEqual([])
 			expect(result.refusals?.items[0]).toMatchObject({
-				reason: 'following-word',
+				reason: 'after',
 				word: preview(link),
 			})
 		},
@@ -102,7 +102,7 @@ describe('compileEntities — admitted neighbors', () => {
 				)
 				expect(result.entities).toEqual([])
 				expect(result.refusals?.items.at(-1)).toMatchObject({
-					reason: 'preceding-word',
+					reason: 'before',
 					word: preview(before.trim().split(/\s+/).at(-1)),
 				})
 			}
@@ -120,7 +120,7 @@ describe('compileEntities — admitted neighbors', () => {
 			)
 			expect(result.entities).toEqual([])
 			expect(result.refusals?.items[0]).toMatchObject({
-				reason: 'preceding-word',
+				reason: 'before',
 				word: preview(before.split(' ').at(-1)),
 			})
 		},
@@ -252,8 +252,8 @@ describe('compileEntities — admitted neighbors', () => {
 		const result = compileEntities(scanNumbers(text), mappings, text, OPEN_SHAPE)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual([
-			{ text: '"50000"', start: 7, end: 12, reason: 'anchor-tie', field: 'income' },
-			{ text: '"120000"', start: 20, end: 26, reason: 'anchor-tie', field: 'income' },
+			{ text: '"50000"', start: 7, end: 12, reason: 'tie', field: 'income' },
+			{ text: '"120000"', start: 20, end: 26, reason: 'tie', field: 'income' },
 		])
 	})
 	it.each(UNDECLARED_NEIGHBORS)('refuses the undeclared neighbor %s', (neighbor) => {
@@ -277,7 +277,7 @@ describe('compileEntities — admitted neighbors', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items[0]).toMatchObject({
-			reason: 'following-word',
+			reason: 'after',
 			word: preview(neighbor.split(' ')[0]),
 		})
 		const spoken = `value three ${neighbor}`
@@ -399,9 +399,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'time' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'time' })]),
 		)
 	})
 	it('preserves lab time and an independent time alias', () => {
@@ -449,9 +447,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'hours' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'hours' })]),
 		)
 	})
 	it("includes a selected phrase beside another mapping's later rate", () => {
@@ -467,9 +463,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'rate' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'rate' })]),
 		)
 	})
 	it('lets a displaced phrase speak when its later alias is silent', () => {
@@ -482,9 +476,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'rate' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'rate' })]),
 		)
 	})
 	it('keeps the selected longer entity when its alias shares its start', () => {
@@ -497,9 +489,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'hours' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'hours' })]),
 		)
 	})
 	it('keeps the selected hours inside a token-gated phrase', () => {
@@ -515,9 +505,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities.filter((entity) => entity.name === 'hours')).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'hours' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'hours' })]),
 		)
 	})
 	it('keeps the longer alias at equal starts for term length', () => {
@@ -530,9 +518,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'term' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'term' })]),
 		)
 	})
 	it('keeps the longer billed-hours alias at equal starts', () => {
@@ -545,9 +531,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'hours' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'hours' })]),
 		)
 	})
 	it('keeps the longer interest alias at equal starts', () => {
@@ -560,9 +544,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'rate' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'rate' })]),
 		)
 	})
 	it('lets an earlier alias speak when the kept rate has no link', () => {
@@ -575,9 +557,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'rate' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'rate' })]),
 		)
 	})
 	it('refuses ownership by a phrase crossing a comma', () => {
@@ -593,9 +573,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities.filter((entity) => entity.name === 'hours')).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'hours' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'hours' })]),
 		)
 	})
 	it('refuses ownership by a phrase crossing a semicolon', () => {
@@ -611,9 +589,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities.filter((entity) => entity.name === 'hours')).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'hours' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'hours' })]),
 		)
 	})
 	it('refuses to treat an equal span as another field longer owner', () => {
@@ -629,9 +605,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'hours' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'hours' })]),
 		)
 	})
 	it('keeps the longer equal-start span when both spans speak', () => {
@@ -644,9 +618,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ reason: 'anchor-conflict', field: 'rate' }),
-			]),
+			expect.arrayContaining([expect.objectContaining({ reason: 'conflict', field: 'rate' })]),
 		)
 	})
 	it('tracks the longest prefix owner past an intervening shorter anchor', () => {
@@ -691,9 +663,9 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-conflict',
-			'anchor-conflict',
+			'conflict',
+			'conflict',
+			'conflict',
 		])
 	})
 	it('refuses a tied request and training quantity', () => {
@@ -706,10 +678,7 @@ describe('compileEntities', () => {
 			OPEN_SHAPE,
 		)
 		expect(result.entities).toEqual([])
-		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-conflict',
-		])
+		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual(['conflict', 'conflict'])
 	})
 	it('includes an earlier tie in the field conflict', () => {
 		const text = '20 hours 30. 40 hours'
@@ -722,9 +691,9 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-conflict',
-			'anchor-conflict',
+			'conflict',
+			'conflict',
+			'conflict',
 		])
 	})
 	it('groups different mappings by their target field', () => {
@@ -740,10 +709,7 @@ describe('compileEntities', () => {
 			OPEN_SHAPE,
 		)
 		expect(result.entities).toEqual([])
-		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-conflict',
-		])
+		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual(['conflict', 'conflict'])
 	})
 	it('keeps one value across mappings on a field', () => {
 		const text = 'reserve lab hours 40. duration 40'
@@ -868,10 +834,7 @@ describe('compileEntities', () => {
 			OPEN_SHAPE,
 		)
 		expect(result.entities).toEqual([])
-		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-conflict',
-		])
+		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual(['conflict', 'conflict'])
 	})
 	it('keeps foreign numbers in conflict candidates', () => {
 		const text = 'reserve lab, stop every 3 hours, for 97 hours'
@@ -884,10 +847,7 @@ describe('compileEntities', () => {
 			OPEN_SHAPE,
 		)
 		expect(result.entities).toEqual([])
-		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-conflict',
-		])
+		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual(['conflict', 'conflict'])
 	})
 	it('asks when the same word states its own revision', () => {
 		const text = 'hours 30. now hours 40'
@@ -899,10 +859,7 @@ describe('compileEntities', () => {
 			OPEN_SHAPE,
 		)
 		expect(result.entities).toEqual([])
-		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-conflict',
-		])
+		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual(['conflict', 'conflict'])
 	})
 	it('retains correction on changed candidates', () => {
 		const text = 'hours 30. wait changed hours 40'
@@ -940,10 +897,7 @@ describe('compileEntities', () => {
 			objectShape({ values: arrayShape(numberShape()), other: numberShape() }),
 		)
 		expect(result.entities.map((entry) => [entry.name, entry.value])).toEqual([['other', 5]])
-		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-conflict',
-		])
+		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual(['conflict', 'conflict'])
 	})
 	it('binds the stated number when a sentence-end period follows and the other sentence negates', () => {
 		const text = "I don't need 30 hours. I need 40 hours."
@@ -965,10 +919,7 @@ describe('compileEntities', () => {
 			OPEN_SHAPE,
 		)
 		expect(result.entities).toEqual([])
-		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-conflict',
-		])
+		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual(['conflict', 'conflict'])
 	})
 	it('keeps repeated digits as one value', () => {
 		const text = '40 hours. 40 hours'
@@ -1000,8 +951,8 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items.map((entry) => [entry.reason, entry.field])).toEqual([
-			['anchor-conflict', 'hours'],
-			['anchor-conflict', 'hours'],
+			['conflict', 'hours'],
+			['conflict', 'hours'],
 		])
 	})
 	it('keeps overlapping rate anchors on one value', () => {
@@ -1024,7 +975,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities.map((entity) => [entity.name, entity.value])).toEqual([['training', 30]])
 		expect(result.refusals?.items.map((entry) => [entry.text, entry.reason, entry.field])).toEqual([
-			['"40"', 'anchor-conflict', 'hours'],
+			['"40"', 'conflict', 'hours'],
 		])
 	})
 	it('keeps a withheld anchor in rivalry with other fields', () => {
@@ -1068,11 +1019,7 @@ describe('compileEntities', () => {
 			OPEN_SHAPE,
 		)
 		expect(result.entities).toEqual([])
-		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-tie',
-			'anchor-tie',
-		])
+		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual(['conflict', 'tie', 'tie'])
 	})
 	it('keeps lone array collection across distinct anchor values', () => {
 		const text = '30 hours. 40 hours'
@@ -1096,10 +1043,7 @@ describe('compileEntities', () => {
 			OPEN_SHAPE,
 		)
 		expect(result.entities).toEqual([])
-		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual([
-			'anchor-conflict',
-			'anchor-conflict',
-		])
+		expect(result.refusals?.items.map((entry) => entry.reason)).toEqual(['conflict', 'conflict'])
 	})
 	it('retains correction for a marked candidate in a conflict', () => {
 		const text = 'hours 30. wait hours 40'
@@ -1113,7 +1057,7 @@ describe('compileEntities', () => {
 		)
 		expect(result.entities).toEqual([])
 		expect(result.refusals?.items.map((entry) => [entry.reason, entry.field])).toEqual([
-			['anchor-conflict', 'hours'],
+			['conflict', 'hours'],
 			['correction', 'hours'],
 		])
 	})
@@ -1130,9 +1074,9 @@ describe('compileEntities', () => {
 		expect(
 			result.refusals?.items.map(({ text: raw, reason, field }) => ({ text: raw, reason, field })),
 		).toEqual([
-			{ text: '"97"', reason: 'anchor-conflict', field: 'hours' },
-			{ text: '"38"', reason: 'anchor-conflict', field: 'hours' },
-			{ text: '"16"', reason: 'anchor-conflict', field: 'hours' },
+			{ text: '"97"', reason: 'conflict', field: 'hours' },
+			{ text: '"38"', reason: 'conflict', field: 'hours' },
+			{ text: '"16"', reason: 'conflict', field: 'hours' },
 		])
 	})
 	it.each(WHOLE_NUMBER_FORMS)('preserves assignments for %s', (form) => {
@@ -1178,7 +1122,7 @@ describe('compileEntities', () => {
 				text,
 				OPEN_SHAPE,
 			).refusals,
-		).toEqual({ items: [{ text: '"7"', start: 5, end: 6, reason: 'anchor-tie' }], omitted: 0 })
+		).toEqual({ items: [{ text: '"7"', start: 5, end: 6, reason: 'tie' }], omitted: 0 })
 	})
 	it('drops a tentative tie record when a nearer anchor claims the occurrence', () => {
 		const text = 'amount 1  middle  2 years'

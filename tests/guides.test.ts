@@ -121,11 +121,11 @@ await new GuideCommand({
 		isAmbiguity,
 		isComputedField,
 		isEntity,
-		isEntityMapping,
+		isEntityRule,
 		isFamilyNotice,
 		isFamilyQualification,
 		isFamilyRatingResult,
-		isFieldMapping,
+		isFieldRecord,
 		isIntent,
 		isInterpretation,
 		isInterpretError,
@@ -181,7 +181,7 @@ await new GuideCommand({
 			objectShape({ years: numberShape() }),
 		)
 		expect(result.entities).toEqual([])
-		expect(result.refusals?.items[0]?.reason).toBe('following-word')
+		expect(result.refusals?.items[0]?.reason).toBe('after')
 		expect(result.refusals?.items[0]?.start).toBe(6)
 		const range = '1 – 3 years'
 		const refused = compileEntities(
@@ -191,7 +191,7 @@ await new GuideCommand({
 			objectShape({ years: numberShape() }),
 		)
 		expect(refused.entities).toEqual([])
-		expect(refused.refusals?.items[1]?.reason).toBe('preceding-word')
+		expect(refused.refusals?.items[1]?.reason).toBe('before')
 		expect(refused.refusals?.items[1]?.word).toBe('"–"')
 	})
 	it('lists at least one guide in the manifest', () => {
@@ -1738,7 +1738,7 @@ await new GuideCommand({
 		})
 
 		it('Validators: every guard accepts the record the fence hands it', () => {
-			expect(isEntityMapping({ entity: 'age', aliases: ['years old'], field: 'age' })).toBe(true)
+			expect(isEntityRule({ entity: 'age', aliases: ['years old'], field: 'age' })).toBe(true)
 			expect(
 				isComputedField({
 					field: 'monthly',
@@ -1775,7 +1775,7 @@ await new GuideCommand({
 				}),
 			).toBe(true)
 			expect(
-				isFieldMapping({ field: 'value', provenance: { category: 'extracted' }, confidence: 1 }),
+				isFieldRecord({ field: 'value', provenance: { category: 'extracted' }, confidence: 1 }),
 			).toBe(true)
 			expect(
 				isAmbiguity({
