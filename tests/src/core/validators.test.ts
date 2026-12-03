@@ -43,6 +43,7 @@ import {
 	isFieldRecord,
 	isFrameName,
 	isGlossary,
+	isReadbackResult,
 	isIntent,
 	isInterpretation,
 	isLexiconInput,
@@ -1113,6 +1114,73 @@ describe('isInterpretation', () => {
 		const recipe = buildInterpretRecipe()
 		expect(isRecipe(recipe)).toBe(true)
 		expect(isInterpretation(recipe)).toBe(false)
+	})
+})
+
+describe('isReadbackResult', () => {
+	it('accepts open read-back results, optional peer fields, and class instances', () => {
+		const valid = {
+			passed: false,
+			polarity: 'inverted',
+			values: {
+				missing: ['age', ['nested', 'score']],
+				swaps: [
+					{ field: 'age', expected: 30, actual: 900, peer: 'cost' },
+					{ field: 'active', expected: true, actual: false },
+				],
+				unexpected: [42, -1.5],
+			},
+			labels: ['age'],
+		}
+		expect(isReadbackResult(valid)).toBe(true)
+		expect(isReadbackResult({ ...valid, foreign: true })).toBe(true)
+		expect(
+			isReadbackResult(
+				Object.assign(
+					new (class {
+						get note(): string {
+							return 'instance'
+						}
+					})(),
+					valid,
+				),
+			),
+		).toBe(true)
+	})
+
+	it('rejects invalid polarity, non-finite numbers, missing nested members, and untrusted values', () => {
+		const base = {
+			passed: true,
+			polarity: 'matched',
+			values: { missing: [], swaps: [], unexpected: [] },
+			labels: [],
+		}
+		expect(isReadbackResult({ ...base, polarity: 'unknown' })).toBe(false)
+		expect(
+			isReadbackResult({ ...base, values: { missing: [], swaps: [], unexpected: [Number.NaN] } }),
+		).toBe(false)
+		expect(
+			isReadbackResult({
+				...base,
+				values: {
+					missing: [],
+					swaps: [{ field: 'age', expected: Number.POSITIVE_INFINITY, actual: 1 }],
+					unexpected: [],
+				},
+			}),
+		).toBe(false)
+		expect(isReadbackResult({ ...base, values: {} })).toBe(false)
+		expect(isReadbackResult({ ...base, labels: [1] })).toBe(false)
+		for (const value of createHostileValues()) {
+			expect(isReadbackResult(value)).toBe(false)
+		}
+		expect(
+			isReadbackResult({
+				get passed(): never {
+					throw new Error('untrusted getter')
+				},
+			}),
+		).toBe(false)
 	})
 })
 

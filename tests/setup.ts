@@ -64,6 +64,8 @@ import type {
 	Glossary,
 	Intent,
 	Interpretation,
+	LexiconInput,
+	NarratorOptions,
 	RecordStamp,
 	Recipe,
 } from '@src/core'
@@ -183,6 +185,18 @@ export function buildInterpretContractCases() {
 				guard: surface.isAmendment,
 				positive: { entities: [{ name: 'age', value: 25 }], removed: ['term'] },
 				negative: { remove: ['term'] },
+			},
+			{
+				name: 'readback result',
+				wire: surface.readbackResultContract,
+				guard: surface.isReadbackResult,
+				positive: {
+					passed: true,
+					polarity: 'matched',
+					values: { missing: [], swaps: [], unexpected: [] },
+					labels: [],
+				},
+				negative: { passed: 'yes' },
 			},
 		].map((row) => ({ negative: {}, ...row, direction: 'is implies guard', project: undefined })),
 		results: [
@@ -5382,4 +5396,1105 @@ export function buildLifecycleScenarios(): ReadonlyArray<
 			},
 		},
 	]
+}
+
+/**
+ * Builds 1,040 clean narrated accounts across qualification, rating, allocation, and
+ * reconciliation domains for zero-false-rejection read-back verification.
+ */
+export function buildReadbackCleanCorpus(): ReadonlyArray<{
+	readonly domain: 'qualification' | 'rating' | 'allocation' | 'reconciliation'
+	readonly id: string
+	readonly definition: surface.AccountDefinition
+	readonly result: ReasonResult | surface.FamilyResult
+	readonly subject: Subject
+	readonly text: string
+	readonly options: NarratorOptions
+}> {
+	const logicalReasoner = createLogicalReasoner()
+	const quantitativeReasoner = createQuantitativeReasoner()
+	const symbolicReasoner = createSymbolicReasoner()
+	const deductiveReasoner = createDeductiveReasoner()
+	const qualifier = createQualifier()
+	const rater = createRater()
+
+	const qualificationGlossary: Glossary = {
+		labels: {
+			age: 'Applicant age',
+			score: 'Credit score',
+			income: 'Annual income',
+			length: 'Boat length',
+			membership: 'Membership tier',
+			insured: 'Insurance on file',
+			guests: 'Guest count',
+			noise: 'Sound level',
+		},
+		units: { income: 'money', length: 'meter' },
+		formats: {
+			money: { style: 'currency', currency: 'USD' },
+			meter: { style: 'unit', unit: 'meter' },
+		},
+		scopes: { 'line-berth': 'Berth access', 'line-extra': 'Guest access' },
+	}
+	const qualificationNarrator = surface.createNarrator({ glossary: qualificationGlossary })
+	const customLexicon: LexiconInput = {
+		verdicts: { met: 'passes', unmet: 'fails', unread: 'stays open' },
+		eligibilities: { eligible: 'accepted', ineligible: 'declined', referral: 'needs review' },
+	}
+	const customQualificationNarrator = surface.createNarrator({
+		glossary: qualificationGlossary,
+		lexicon: customLexicon,
+	})
+	const logicalQualification = createLogicalDefinition('qual-credit', 'Credit qualification', [
+		createRule(
+			'adult',
+			[createAtom('age', 'from', 21), createAtom('score', 'from', 640)],
+			createAtom('qualified', 'equals', true),
+			{ name: 'Applicant standing' },
+		),
+		createRule(
+			'grant',
+			[
+				createAtom('qualified', 'equals', true),
+				createAtom('income', 'from', 45000),
+				createAtom('membership', 'any', ['sailor', 'captain']),
+			],
+			createAtom('approved', 'equals', true),
+			{ name: 'Credit approval' },
+		),
+	])
+	const familyQualification = createQualificationDefinition(
+		'qual-harbor',
+		'Harbor qualification',
+		[
+			createLogicalDefinition('gates', 'Harbor gates', [
+				createRule(
+					'too-long',
+					[createAtom('length', 'above', 14)],
+					createAtom('long', 'equals', true),
+					{
+						name: 'Oversize hull',
+					},
+				),
+				createRule(
+					'uninsured',
+					[createAtom('insured', 'equals', false)],
+					createAtom('risk', 'equals', true),
+					{
+						name: 'Missing insurance',
+					},
+				),
+				createRule(
+					'crowded',
+					[createAtom('guests', 'above', 10)],
+					createAtom('crowd', 'equals', true),
+					{
+						name: 'Large crew',
+					},
+				),
+				createRule(
+					'noisy',
+					[createAtom('noise', 'above', 70)],
+					createAtom('loud', 'equals', true),
+					{
+						name: 'High noise',
+					},
+				),
+			]),
+		],
+		{
+			rulings: [
+				createRuling('r-long', 'gates', 'too-long', 'restriction'),
+				createRuling('r-risk', 'gates', 'uninsured', 'referral'),
+				createRuling('r-crowd', 'gates', 'crowded', 'condition'),
+				createRuling('r-loud', 'gates', 'noisy', 'restriction', { scope: 'line-berth' }),
+			],
+		},
+	)
+	const qualificationDomain = 'qualification' as const
+	const qualificationCases = Array.from({ length: 260 }, (_, index) => {
+		const mode = index % 4
+		const detail = index % 2 === 0 ? 'reasons' : 'full'
+		if (mode === 0 || mode === 1) {
+			const missingField = index % 17 === 0
+			const subject: Subject = missingField
+				? { age: 25 + (index % 20), income: 50000 + index * 200, membership: 'sailor' }
+				: {
+						age: 18 + (index % 35),
+						score: 580 + (index % 15) * 15,
+						income: 35000 + (index % 12) * 5000,
+						membership: index % 3 === 0 ? 'visitor' : index % 2 === 0 ? 'sailor' : 'captain',
+					}
+			const result = logicalReasoner.reason(subject, logicalQualification)
+			const narrator = mode === 1 ? customQualificationNarrator : qualificationNarrator
+			const options: NarratorOptions =
+				mode === 1
+					? { glossary: qualificationGlossary, lexicon: customLexicon }
+					: { glossary: qualificationGlossary }
+			const text = surface.renderAccount(narrator.narrate(logicalQualification, result), { detail })
+			return {
+				domain: qualificationDomain,
+				id: `qualification-${index}`,
+				definition: logicalQualification,
+				result,
+				subject,
+				text,
+				options,
+			}
+		}
+		const subject: Subject = {
+			length: 8 + (index % 12),
+			insured: index % 5 !== 0,
+			guests: 4 + (index % 11),
+			noise: 55 + (index % 30),
+		}
+		const result = qualifier.qualify(subject, familyQualification)
+		const narrator = mode === 3 ? customQualificationNarrator : qualificationNarrator
+		const options: NarratorOptions =
+			mode === 3
+				? { glossary: qualificationGlossary, lexicon: customLexicon }
+				: { glossary: qualificationGlossary }
+		const text = surface.renderAccount(narrator.narrate(familyQualification, result), { detail })
+		return {
+			domain: qualificationDomain,
+			id: `qualification-${index}`,
+			definition: familyQualification,
+			result,
+			subject,
+			text,
+			options,
+		}
+	})
+
+	const ratingGlossary: Glossary = {
+		labels: {
+			fee: 'Nightly fee',
+			tier: 'Customer tier',
+			nights: 'Stay length',
+			guests: 'Guest count',
+			insured: 'Insurance on file',
+			discount: 'Discount rate',
+		},
+		units: { fee: 'money', discount: 'percent' },
+		values: {
+			'rate-stay': 'money',
+			'rating-full': 'money',
+			'line-berth': 'money',
+			'line-extra': 'money',
+		},
+		formats: { money: { style: 'currency', currency: 'USD' } },
+	}
+	const ratingNarrator = surface.createNarrator({ glossary: ratingGlossary })
+	const quantitativeRating = createQuantitativeDefinition(
+		'rate-stay',
+		'Stay pricing',
+		[
+			createFactorGroup(
+				'base',
+				'sum',
+				[
+					createFieldFactor('nightly', 'fee', { name: 'Berth rate' }),
+					createLookupFactor(
+						'tier-fee',
+						'tier',
+						{ gold: 15, silver: 25, standard: 40 },
+						{ name: 'Tier charge', fallback: 50 },
+					),
+					createRangeFactor(
+						'stay-band',
+						'nights',
+						[
+							{ bounds: { maximum: 3 }, value: 12 },
+							{ bounds: { maximum: 7 }, value: 24 },
+						],
+						{ name: 'Duration charge', fallback: 45 },
+					),
+				],
+				{ name: 'Base charges' },
+			),
+			createFactorGroup(
+				'adjust',
+				'sum',
+				[
+					createFieldFactor('discount-factor', 'discount', {
+						name: 'Loyalty rebate',
+						transforms: [{ operation: 'multiply', operand: 100 }],
+						checks: [{ field: 'insured', operator: 'equals', value: true }],
+					}),
+					createStaticFactor('harbor-dues', 8.5, { name: 'Harbor dues' }),
+				],
+				{ name: 'Adjustments' },
+			),
+		],
+		{ precision: 2 },
+	)
+	const familyRating = buildRatingDefinition('rating-full', 'Full stay rating', [
+		buildLineDefinition('line-berth', 'Berth line', quantitativeRating),
+		buildLineDefinition(
+			'line-extra',
+			'Guest surcharge',
+			createQuantitativeDefinition('line-extra', 'Guest surcharge', [
+				createFactorGroup('people', 'sum', [
+					createFieldFactor('count', 'guests', {
+						name: 'Crew fee',
+						transforms: [{ operation: 'multiply', operand: 4 }],
+					}),
+				]),
+			]),
+		),
+	])
+	const programDefinition = buildProgramDefinition(
+		'prog-harbor',
+		'Harbor program',
+		familyQualification,
+		familyRating,
+		{
+			notices: [buildNotice('close-notice', 'Dock gates close at dusk.')],
+		},
+	)
+	const program = createProgram(programDefinition)
+	const programGlossary: Glossary = {
+		labels: { ...qualificationGlossary.labels, ...ratingGlossary.labels },
+		units: { ...qualificationGlossary.units, ...ratingGlossary.units },
+		values: { ...ratingGlossary.values },
+		formats: { ...qualificationGlossary.formats, ...ratingGlossary.formats },
+		scopes: { ...qualificationGlossary.scopes },
+	}
+	const programNarrator = surface.createNarrator({ glossary: programGlossary })
+	const tiers = ['gold', 'silver', 'standard', 'guest']
+	const ratingDomain = 'rating' as const
+	const ratingCases = Array.from({ length: 260 }, (_, index) => {
+		const mode = index % 3
+		const detail = index % 2 === 0 ? 'reasons' : 'full'
+		const missingFee = index % 19 === 0
+		const subject: Subject = {
+			...(missingFee ? {} : { fee: 30 + (index % 40) * 2.5 }),
+			tier: tiers[index % tiers.length] ?? 'standard',
+			nights: 1 + (index % 10),
+			guests: 2 + (index % 8),
+			insured: index % 4 !== 0,
+			discount: 0.05 + (index % 5) * 0.05,
+			length: 9 + (index % 8),
+			noise: 55 + (index % 25),
+		}
+		if (mode === 0) {
+			const result = quantitativeReasoner.reason(subject, quantitativeRating)
+			const text = surface.renderAccount(ratingNarrator.narrate(quantitativeRating, result), {
+				detail,
+			})
+			return {
+				domain: ratingDomain,
+				id: `rating-${index}`,
+				definition: quantitativeRating,
+				result,
+				subject,
+				text,
+				options: { glossary: ratingGlossary },
+			}
+		}
+		if (mode === 1) {
+			const result = rater.rate(familyRating, subject)
+			const text = surface.renderAccount(ratingNarrator.narrate(familyRating, result), { detail })
+			return {
+				domain: ratingDomain,
+				id: `rating-${index}`,
+				definition: familyRating,
+				result,
+				subject,
+				text,
+				options: { glossary: ratingGlossary },
+			}
+		}
+		const result = program.execute(subject)
+		const text = surface.renderAccount(programNarrator.narrate(programDefinition, result), {
+			detail,
+		})
+		return {
+			domain: ratingDomain,
+			id: `rating-${index}`,
+			definition: programDefinition,
+			result,
+			subject,
+			text,
+			options: { glossary: programGlossary },
+		}
+	})
+
+	const allocationGlossary: Glossary = {
+		labels: {
+			budget: 'Total budget',
+			ratio: 'Primary share',
+			headcount: 'Team size',
+			primary: 'Primary allocation',
+			reserve: 'Reserve allocation',
+			perSeat: 'Per seat share',
+			weightA: 'Desk weight',
+			weightB: 'Lab weight',
+		},
+		units: { primary: 'money', reserve: 'money', perSeat: 'plain', ratio: 'percent' },
+		values: { 'alloc-weighted': 'money' },
+		formats: { money: { style: 'currency', currency: 'USD' } },
+	}
+	const allocationNarrator = surface.createNarrator({ glossary: allocationGlossary })
+	const symbolicAllocation = createSymbolicDefinition('alloc-split', 'Budget allocation', [
+		createEquation(
+			'eq-primary',
+			createVariable('primary'),
+			createOperation('multiply', createVariable('budget'), createVariable('ratio')),
+			'primary',
+			{ name: 'Primary share' },
+		),
+		createEquation(
+			'eq-reserve',
+			createVariable('reserve'),
+			createOperation('subtract', createVariable('budget'), createVariable('primary')),
+			'reserve',
+			{ name: 'Reserve share' },
+		),
+		createEquation(
+			'eq-seat',
+			createVariable('perSeat'),
+			createOperation('divide', createVariable('primary'), createVariable('headcount')),
+			'perSeat',
+			{ name: 'Seat share' },
+		),
+	])
+	const weightedAllocation = createQuantitativeDefinition('alloc-weighted', 'Weighted allocation', [
+		createFactorGroup('splits', 'sum', [
+			createFieldFactor('desk', 'weightA', { name: 'Desk budget', weight: 2 }),
+			createFieldFactor('lab', 'weightB', {
+				name: 'Lab budget',
+				bounds: { minimum: 10, maximum: 500 },
+			}),
+		]),
+	])
+	const allocationDomain = 'allocation' as const
+	const allocationCases = Array.from({ length: 260 }, (_, index) => {
+		const mode = index % 2
+		const detail = index % 3 === 0 ? 'full' : 'reasons'
+		if (mode === 0) {
+			const missingInput = index % 23 === 0
+			const subject: Subject = missingInput
+				? { budget: 1000 + index * 10, headcount: 4 }
+				: {
+						budget: 1000 + (index % 50) * 125,
+						ratio: 0.25 + (index % 4) * 0.125,
+						headcount: 2 + (index % 7),
+					}
+			const result = symbolicReasoner.reason(subject, symbolicAllocation)
+			const text = surface.renderAccount(allocationNarrator.narrate(symbolicAllocation, result), {
+				detail,
+			})
+			return {
+				domain: allocationDomain,
+				id: `allocation-${index}`,
+				definition: symbolicAllocation,
+				result,
+				subject,
+				text,
+				options: { glossary: allocationGlossary },
+			}
+		}
+		const subject: Subject = {
+			weightA: 25 + (index % 40) * 5,
+			weightB: 15 + (index % 30) * 10,
+		}
+		const result = quantitativeReasoner.reason(subject, weightedAllocation)
+		const text = surface.renderAccount(allocationNarrator.narrate(weightedAllocation, result), {
+			detail,
+		})
+		return {
+			domain: allocationDomain,
+			id: `allocation-${index}`,
+			definition: weightedAllocation,
+			result,
+			subject,
+			text,
+			options: { glossary: allocationGlossary },
+		}
+	})
+
+	const reconciliationGlossary: Glossary = {
+		labels: {
+			reported: 'Reported balance',
+			computed: 'Computed balance',
+			variance: 'Balance variance',
+			tolerance: 'Allowed variance',
+			status: 'Ledger status',
+			cleared: 'Batch cleared',
+		},
+		units: { reported: 'money', computed: 'money', variance: 'money', tolerance: 'money' },
+		values: { 'recon-delta': 'money' },
+		formats: { money: { style: 'currency', currency: 'USD' } },
+		predicates: { matched: '{{1}} matches {{2}}', audited: '{{1}} passed audit' },
+	}
+	const reconciliationNarrator = surface.createNarrator({ glossary: reconciliationGlossary })
+	const reconciliationGates = createLogicalDefinition('recon-gates', 'Ledger gates', [
+		createRule(
+			'in-bounds',
+			[createAtom('variance', 'between', [-25, 25])],
+			createAtom('bounded', 'equals', true),
+			{
+				name: 'Variance band',
+			},
+		),
+		createRule(
+			'positive-reported',
+			[createAtom('reported', 'from', 0)],
+			createAtom('nonneg', 'equals', true),
+			{
+				name: 'Reported floor',
+			},
+		),
+		createRule(
+			'cleared-batch',
+			[createAtom('cleared', 'equals', true)],
+			createAtom('settled', 'equals', true),
+			{
+				name: 'Batch settlement',
+			},
+		),
+	])
+	const reconciliationGoal = createLogicalDefinition('recon-audit', 'Ledger reconciliation', [
+		createRule(
+			'variance-ok',
+			[createAtom('variance', 'between', [-10, 10]), createAtom('cleared', 'equals', true)],
+			createAtom('reconciled', 'equals', true),
+			{ name: 'Variance check' },
+		),
+	])
+	const reconciliationDeductive = createDeductiveDefinition(
+		'recon-deduct',
+		'Audit deduction',
+		[createFact('base-match', 'matched', ['ledger', 'bank'], 0.9)],
+		[
+			createDeduction(
+				'd-audit',
+				[
+					createFact('p-match', 'matched', ['?a', 'bank']),
+					createFact('p-clear', 'has', ['cleared', true]),
+				],
+				createFact('c-audit', 'audited', ['?a']),
+				{ name: 'Audit clearance' },
+			),
+		],
+		{ strategy: 'backward' },
+	)
+	const reconciliationDelta = createQuantitativeDefinition('recon-delta', 'Reconciliation total', [
+		createFactorGroup('net', 'sum', [
+			createFieldFactor('rep', 'reported', { name: 'Reported line' }),
+			createFieldFactor('var', 'variance', { name: 'Variance adjustment' }),
+		]),
+	])
+	const reconciliationDomain = 'reconciliation' as const
+	const reconciliationCases = Array.from({ length: 260 }, (_, index) => {
+		const mode = index % 4
+		const detail = index % 2 === 0 ? 'reasons' : 'full'
+		const subject: Subject = {
+			reported: 500 + (index % 40) * 25,
+			computed: 500 + (index % 40) * 25 - ((index % 7) - 3) * 5,
+			variance: ((index % 9) - 4) * 5,
+			tolerance: 10,
+			cleared: index % 3 !== 0,
+		}
+		if (mode === 0) {
+			const result = logicalReasoner.reason(subject, reconciliationGates)
+			const text = surface.renderAccount(
+				reconciliationNarrator.narrate(reconciliationGates, result),
+				{ detail },
+			)
+			return {
+				domain: reconciliationDomain,
+				id: `reconciliation-${index}`,
+				definition: reconciliationGates,
+				result,
+				subject,
+				text,
+				options: { glossary: reconciliationGlossary },
+			}
+		}
+		if (mode === 1) {
+			const result = logicalReasoner.reason(subject, reconciliationGoal)
+			const text = surface.renderAccount(
+				reconciliationNarrator.narrate(reconciliationGoal, result),
+				{ detail },
+			)
+			return {
+				domain: reconciliationDomain,
+				id: `reconciliation-${index}`,
+				definition: reconciliationGoal,
+				result,
+				subject,
+				text,
+				options: { glossary: reconciliationGlossary },
+			}
+		}
+		if (mode === 2) {
+			const result = deductiveReasoner.reason(subject, reconciliationDeductive)
+			const text = surface.renderAccount(
+				reconciliationNarrator.narrate(reconciliationDeductive, result),
+				{ detail },
+			)
+			return {
+				domain: reconciliationDomain,
+				id: `reconciliation-${index}`,
+				definition: reconciliationDeductive,
+				result,
+				subject,
+				text,
+				options: { glossary: reconciliationGlossary },
+			}
+		}
+		const result = quantitativeReasoner.reason(subject, reconciliationDelta)
+		const text = surface.renderAccount(
+			reconciliationNarrator.narrate(reconciliationDelta, result),
+			{
+				detail,
+			},
+		)
+		return {
+			domain: reconciliationDomain,
+			id: `reconciliation-${index}`,
+			definition: reconciliationDelta,
+			result,
+			subject,
+			text,
+			options: { glossary: reconciliationGlossary },
+		}
+	})
+
+	qualifier.destroy()
+	rater.destroy()
+	return [...qualificationCases, ...ratingCases, ...allocationCases, ...reconciliationCases]
+}
+
+/**
+ * Builds 320 planted polarity inversion and contradiction mutations over real reasoned results
+ * for zero-false-pass read-back verification.
+ */
+export function buildReadbackPolarityMutations(): ReadonlyArray<{
+	readonly id: string
+	readonly kind: 'inverted' | 'ambiguous'
+	readonly definition: surface.AccountDefinition
+	readonly result: ReasonResult | surface.FamilyResult
+	readonly subject: Subject
+	readonly text: string
+	readonly options: NarratorOptions
+}> {
+	const logicalReasoner = createLogicalReasoner()
+	const quantitativeReasoner = createQuantitativeReasoner()
+	const symbolicReasoner = createSymbolicReasoner()
+	const qualifier = createQualifier()
+	const glossary: Glossary = {
+		labels: {
+			age: 'Applicant age',
+			score: 'Credit score',
+			fee: 'Nightly fee',
+			budget: 'Total budget',
+			primary: 'Primary share',
+		},
+		units: { fee: 'money', primary: 'money' },
+		values: { 'mut-rate': 'money' },
+		formats: { money: { style: 'currency', currency: 'USD' } },
+	}
+	const narrator = surface.createNarrator({ glossary })
+	const logicalDefinition = createLogicalDefinition('mut-loan', 'Loan review', [
+		createRule('adult', [createAtom('age', 'from', 21)], createAtom('adult', 'equals', true), {
+			name: 'Age rule',
+		}),
+		createRule(
+			'approve',
+			[createAtom('adult', 'equals', true), createAtom('score', 'from', 650)],
+			createAtom('approved', 'equals', true),
+			{ name: 'Final approval' },
+		),
+	])
+	const quantitativeDefinition = createQuantitativeDefinition('mut-rate', 'Stay quote', [
+		createFactorGroup('g', 'sum', [createFieldFactor('f', 'fee', { name: 'Berth' })]),
+	])
+	const qualificationDefinition = createQualificationDefinition(
+		'mut-qual',
+		'Harbor booking',
+		[
+			createLogicalDefinition('p', 'Pass', [
+				createRule('young', [createAtom('age', 'below', 21)], createAtom('block', 'equals', true), {
+					name: 'Minimum age',
+				}),
+			]),
+		],
+		{ rulings: [createRuling('r1', 'p', 'young', 'restriction')] },
+	)
+	const symbolicDefinition = createSymbolicDefinition('mut-alloc', 'Budget split', [
+		createEquation(
+			'e1',
+			createVariable('primary'),
+			createOperation('divide', createVariable('budget'), createConstant(2)),
+			'primary',
+			{ name: 'Primary' },
+		),
+	])
+	const invertedKind = 'inverted' as const
+	const ambiguousKind = 'ambiguous' as const
+
+	const cases = Array.from({ length: 320 }, (_, index) => {
+		const variant = index % 8
+		const age = 22 + (index % 30)
+		const score = 660 + (index % 15) * 10
+		const fee = 35 + (index % 40) * 5
+		const budget = 400 + (index % 30) * 20
+		if (variant === 0) {
+			const subject: Subject = { age, score }
+			const result = logicalReasoner.reason(subject, logicalDefinition)
+			const base = surface.renderAccount(narrator.narrate(logicalDefinition, result))
+			return {
+				id: `polarity-${index}`,
+				kind: invertedKind,
+				definition: logicalDefinition,
+				result,
+				subject,
+				text: base.replace('Loan review holds', "Loan review doesn't hold"),
+				options: { glossary },
+			}
+		}
+		if (variant === 1) {
+			const subject: Subject = { age: 17, score }
+			const result = logicalReasoner.reason(subject, logicalDefinition)
+			const base = surface.renderAccount(narrator.narrate(logicalDefinition, result))
+			return {
+				id: `polarity-${index}`,
+				kind: invertedKind,
+				definition: logicalDefinition,
+				result,
+				subject,
+				text: base.replace('Loan review does not hold', 'Loan review holds'),
+				options: { glossary },
+			}
+		}
+		if (variant === 2) {
+			const subject: Subject = { age, score }
+			const result = logicalReasoner.reason(subject, logicalDefinition)
+			const base = surface.renderAccount(narrator.narrate(logicalDefinition, result))
+			return {
+				id: `polarity-${index}`,
+				kind: ambiguousKind,
+				definition: logicalDefinition,
+				result,
+				subject,
+				text: `${base}\nLoan review does not hold`,
+				options: { glossary },
+			}
+		}
+		if (variant === 3) {
+			const subject: Subject = { age, score }
+			const result = logicalReasoner.reason(subject, logicalDefinition)
+			const base = surface.renderAccount(narrator.narrate(logicalDefinition, result))
+			return {
+				id: `polarity-${index}`,
+				kind: ambiguousKind,
+				definition: logicalDefinition,
+				result,
+				subject,
+				text: base.replace('Age rule applies', 'Age rule does not apply'),
+				options: { glossary },
+			}
+		}
+		if (variant === 4) {
+			const subject: Subject = { fee }
+			const result = quantitativeReasoner.reason(subject, quantitativeDefinition)
+			const base = surface.renderAccount(narrator.narrate(quantitativeDefinition, result))
+			const formatted = narrator.value('fee', fee)
+			return {
+				id: `polarity-${index}`,
+				kind: invertedKind,
+				definition: quantitativeDefinition,
+				result,
+				subject,
+				text: base.replace(`Stay quote: ${formatted}`, `Stay quote is not ${formatted}`),
+				options: { glossary },
+			}
+		}
+		if (variant === 5) {
+			const subject: Subject = { fee }
+			const result = quantitativeReasoner.reason(subject, quantitativeDefinition)
+			const base = surface.renderAccount(narrator.narrate(quantitativeDefinition, result))
+			return {
+				id: `polarity-${index}`,
+				kind: ambiguousKind,
+				definition: quantitativeDefinition,
+				result,
+				subject,
+				text: `${base}\nStay quote gave no answer`,
+				options: { glossary },
+			}
+		}
+		if (variant === 6) {
+			const eligibleCase = index % 16 === 6
+			const subject: Subject = { age: eligibleCase ? age : 16 }
+			const result = qualifier.qualify(subject, qualificationDefinition)
+			const base = surface.renderAccount(narrator.narrate(qualificationDefinition, result))
+			const mutated = eligibleCase
+				? base.replace('Harbor booking: eligible', 'Harbor booking: not eligible')
+				: base.replace('Harbor booking: not eligible', 'Harbor booking: eligible')
+			return {
+				id: `polarity-${index}`,
+				kind: invertedKind,
+				definition: qualificationDefinition,
+				result,
+				subject,
+				text: mutated,
+				options: { glossary },
+			}
+		}
+		const subject: Subject = { budget }
+		const result = symbolicReasoner.reason(subject, symbolicDefinition)
+		const base = surface.renderAccount(narrator.narrate(symbolicDefinition, result))
+		const formatted = narrator.value('primary', budget / 2)
+		return {
+			id: `polarity-${index}`,
+			kind: invertedKind,
+			definition: symbolicDefinition,
+			result,
+			subject,
+			text: base.replace(`Primary share is ${formatted}`, `Primary share is not ${formatted}`),
+			options: { glossary },
+		}
+	})
+	qualifier.destroy()
+	return cases
+}
+
+/**
+ * Builds 320 planted same-sentence two-field value swap mutations covering numeric, currency,
+ * percent, unit, string, and boolean field pairs for zero-false-pass read-back verification.
+ */
+export function buildReadbackSwapMutations(): ReadonlyArray<{
+	readonly id: string
+	readonly definition: surface.AccountDefinition
+	readonly result: ReasonResult
+	readonly subject: Subject
+	readonly text: string
+	readonly options: NarratorOptions
+	readonly firstField: FieldPath
+	readonly secondField: FieldPath
+}> {
+	const logicalReasoner = createLogicalReasoner()
+	const glossary: Glossary = {
+		labels: {
+			age: 'Applicant age',
+			income: 'Annual income',
+			rate: 'Interest rate',
+			discount: 'Discount rate',
+			length: 'Boat length',
+			beam: 'Boat width',
+			tier: 'Membership tier',
+			pier: 'Assigned pier',
+			insured: 'Insurance on file',
+			power: 'Shore power',
+		},
+		units: {
+			income: 'money',
+			rate: 'percent',
+			discount: 'percent',
+			length: 'meter',
+			beam: 'meter',
+		},
+		formats: {
+			money: { style: 'currency', currency: 'USD' },
+			meter: { style: 'unit', unit: 'meter' },
+		},
+	}
+	const narrator = surface.createNarrator({ glossary })
+	const numericDefinition = createLogicalDefinition('swap-num', 'Loan check', [
+		createRule(
+			'ok',
+			[createAtom('age', 'from', 18), createAtom('income', 'from', 20000)],
+			createAtom('approved', 'equals', true),
+			{ name: 'Eligibility' },
+		),
+	])
+	const percentDefinition = createLogicalDefinition('swap-pct', 'Rate check', [
+		createRule(
+			'ok',
+			[createAtom('rate', 'to', 0.5), createAtom('discount', 'to', 0.5)],
+			createAtom('approved', 'equals', true),
+			{ name: 'Pricing' },
+		),
+	])
+	const unitDefinition = createLogicalDefinition('swap-unit', 'Hull check', [
+		createRule(
+			'ok',
+			[createAtom('length', 'to', 30), createAtom('beam', 'to', 10)],
+			createAtom('approved', 'equals', true),
+			{ name: 'Dimensions' },
+		),
+	])
+	const stringDefinition = createLogicalDefinition('swap-str', 'Berth check', [
+		createRule(
+			'ok',
+			[createAtom('tier', 'equals', 'sailor'), createAtom('pier', 'equals', 'north')],
+			createAtom('approved', 'equals', true),
+			{ name: 'Assignment' },
+		),
+	])
+	const booleanDefinition = createLogicalDefinition('swap-bool', 'Utility check', [
+		createRule(
+			'ok',
+			[createAtom('insured', 'equals', true), createAtom('power', 'equals', false)],
+			createAtom('approved', 'equals', true),
+			{ name: 'Safety' },
+		),
+	])
+
+	const templates = [
+		'{{firstLabel}} is {{secondValue}} and {{secondLabel}} is {{firstValue}}',
+		'{{firstLabel}}: {{secondValue}}, {{secondLabel}}: {{firstValue}}',
+		'{{firstLabel}} = {{secondValue}}; {{secondLabel}} = {{firstValue}}',
+		'{{firstLabel}} is {{secondValue}} while {{secondLabel}} is {{firstValue}}',
+		'{{firstLabel}} is {{secondValue}} with {{secondLabel}} at {{firstValue}}',
+		'{{firstLabel}}: {{secondValue}} {{secondLabel}}: {{firstValue}}',
+		'{{firstLabel}} {{secondValue}} {{secondLabel}} {{firstValue}}',
+		'{{secondValue}} {{firstLabel}}, {{firstValue}} {{secondLabel}}',
+	]
+
+	return Array.from({ length: 320 }, (_, index) => {
+		const category = index % 5
+		const template = templates[index % templates.length] ?? ''
+		if (category === 0) {
+			const age = 22 + (index % 35)
+			const income = 45000 + (index % 25) * 2000
+			const subject: Subject = { age, income }
+			const result = logicalReasoner.reason(subject, numericDefinition)
+			const sentence = template
+				.replaceAll('{{firstLabel}}', 'Applicant age')
+				.replaceAll('{{secondLabel}}', 'Annual income')
+				.replaceAll('{{firstValue}}', String(age))
+				.replaceAll('{{secondValue}}', narrator.value('income', income))
+			return {
+				id: `swap-${index}`,
+				definition: numericDefinition,
+				result,
+				subject,
+				text: `Loan check holds: ${sentence}`,
+				options: { glossary },
+				firstField: 'age',
+				secondField: 'income',
+			}
+		}
+		if (category === 1) {
+			const rate = 0.08 + (index % 5) * 0.02
+			const discount = 0.01 + (index % 4) * 0.01
+			const subject: Subject = { rate, discount }
+			const result = logicalReasoner.reason(subject, percentDefinition)
+			const sentence = template
+				.replaceAll('{{firstLabel}}', 'Interest rate')
+				.replaceAll('{{secondLabel}}', 'Discount rate')
+				.replaceAll('{{firstValue}}', narrator.value('rate', rate))
+				.replaceAll('{{secondValue}}', narrator.value('discount', discount))
+			return {
+				id: `swap-${index}`,
+				definition: percentDefinition,
+				result,
+				subject,
+				text: `Rate check holds: ${sentence}`,
+				options: { glossary },
+				firstField: 'rate',
+				secondField: 'discount',
+			}
+		}
+		if (category === 2) {
+			const length = 11 + (index % 15)
+			const beam = 2 + (index % 5)
+			const subject: Subject = { length, beam }
+			const result = logicalReasoner.reason(subject, unitDefinition)
+			const sentence = template
+				.replaceAll('{{firstLabel}}', 'Boat length')
+				.replaceAll('{{secondLabel}}', 'Boat width')
+				.replaceAll('{{firstValue}}', narrator.value('length', length))
+				.replaceAll('{{secondValue}}', narrator.value('beam', beam))
+			return {
+				id: `swap-${index}`,
+				definition: unitDefinition,
+				result,
+				subject,
+				text: `Hull check holds: ${sentence}`,
+				options: { glossary },
+				firstField: 'length',
+				secondField: 'beam',
+			}
+		}
+		if (category === 3) {
+			const subject: Subject = { tier: 'sailor', pier: 'north' }
+			const result = logicalReasoner.reason(subject, stringDefinition)
+			const scalarTemplates = [
+				'Membership tier is north and Assigned pier is sailor',
+				'Membership tier: north, Assigned pier: sailor',
+				'Membership tier = north; Assigned pier = sailor',
+				'Membership tier is north while Assigned pier is sailor',
+			]
+			const sentence = scalarTemplates[index % scalarTemplates.length] ?? scalarTemplates[0]
+			return {
+				id: `swap-${index}`,
+				definition: stringDefinition,
+				result,
+				subject,
+				text: `Berth check holds: ${sentence ?? ''}`,
+				options: { glossary },
+				firstField: 'tier',
+				secondField: 'pier',
+			}
+		}
+		const subject: Subject = { insured: true, power: false }
+		const result = logicalReasoner.reason(subject, booleanDefinition)
+		const booleanTemplates = [
+			'Insurance on file is false and Shore power is true',
+			'Insurance on file: false, Shore power: true',
+			'Insurance on file = false; Shore power = true',
+			'Insurance on file is false while Shore power is true',
+		]
+		const sentence = booleanTemplates[index % booleanTemplates.length] ?? booleanTemplates[0]
+		return {
+			id: `swap-${index}`,
+			definition: booleanDefinition,
+			result,
+			subject,
+			text: `Utility check holds: ${sentence ?? ''}`,
+			options: { glossary },
+			firstField: 'insured',
+			secondField: 'power',
+		}
+	})
+}
+
+/**
+ * Builds 320 planted dropped-label mutations (including sibling-prefix label shadowing) over real
+ * reasoned outputs for zero-false-pass read-back verification.
+ */
+export function buildReadbackLabelMutations(): ReadonlyArray<{
+	readonly id: string
+	readonly definition: surface.AccountDefinition
+	readonly result: ReasonResult
+	readonly subject: Subject
+	readonly text: string
+	readonly options: NarratorOptions
+	readonly droppedField: FieldPath
+}> {
+	const logicalReasoner = createLogicalReasoner()
+	const quantitativeReasoner = createQuantitativeReasoner()
+	const symbolicReasoner = createSymbolicReasoner()
+	const glossary: Glossary = {
+		labels: {
+			fee: 'fee',
+			nightlyFee: 'nightly fee',
+			age: 'Applicant age',
+			length: 'Boat length',
+			budget: 'Total budget',
+			primary: 'Primary share',
+		},
+		units: { fee: 'money', nightlyFee: 'money', length: 'meter', primary: 'money' },
+		values: { 'lbl-rate': 'money' },
+		formats: {
+			money: { style: 'currency', currency: 'USD' },
+			meter: { style: 'unit', unit: 'meter' },
+		},
+	}
+	const narrator = surface.createNarrator({ glossary })
+	const shadowedDefinition = createLogicalDefinition('lbl-shadow', 'Fee review', [
+		createRule(
+			'ok',
+			[createAtom('fee', 'to', 50), createAtom('nightlyFee', 'to', 100)],
+			createAtom('approved', 'equals', true),
+			{ name: 'Fee bounds' },
+		),
+	])
+	const logicalDefinition = createLogicalDefinition('lbl-check', 'Harbor check', [
+		createRule(
+			'ok',
+			[createAtom('age', 'from', 18), createAtom('length', 'to', 20)],
+			createAtom('approved', 'equals', true),
+			{ name: 'Harbor rule' },
+		),
+	])
+	const quantitativeDefinition = createQuantitativeDefinition('lbl-rate', 'Stay quote', [
+		createFactorGroup('g', 'sum', [createFieldFactor('f', 'nightlyFee', { name: 'Berth' })]),
+	])
+	const symbolicDefinition = createSymbolicDefinition('lbl-alloc', 'Budget split', [
+		createEquation(
+			'e1',
+			createVariable('primary'),
+			createOperation('divide', createVariable('budget'), createConstant(2)),
+			'primary',
+			{ name: 'Primary' },
+		),
+	])
+
+	return Array.from({ length: 320 }, (_, index) => {
+		const mode = index % 4
+		if (mode === 0) {
+			const fee = 10 + (index % 30)
+			const nightlyFee = 45 + (index % 40)
+			const subject: Subject = { fee, nightlyFee }
+			const result = logicalReasoner.reason(subject, shadowedDefinition)
+			const base = surface.renderAccount(narrator.narrate(shadowedDefinition, result))
+			const mutated = base.replace(/^(\s+)fee is /m, '$1value is ')
+			return {
+				id: `label-${index}`,
+				definition: shadowedDefinition,
+				result,
+				subject,
+				text: mutated,
+				options: { glossary },
+				droppedField: 'fee',
+			}
+		}
+		if (mode === 1) {
+			const age = 20 + (index % 40)
+			const length = 8 + (index % 10)
+			const subject: Subject = { age, length }
+			const result = logicalReasoner.reason(subject, logicalDefinition)
+			const base = surface.renderAccount(narrator.narrate(logicalDefinition, result))
+			const dropAge = index % 8 === 1
+			const mutated = dropAge
+				? base.replaceAll('Applicant age', 'subject value')
+				: base.replaceAll('Boat length', 'dimension')
+			return {
+				id: `label-${index}`,
+				definition: logicalDefinition,
+				result,
+				subject,
+				text: mutated,
+				options: { glossary },
+				droppedField: dropAge ? 'age' : 'length',
+			}
+		}
+		if (mode === 2) {
+			const nightlyFee = 30 + (index % 50)
+			const subject: Subject = { nightlyFee }
+			const result = quantitativeReasoner.reason(subject, quantitativeDefinition)
+			const base = surface.renderAccount(narrator.narrate(quantitativeDefinition, result))
+			const mutated = base.replaceAll('nightly fee', 'amount')
+			return {
+				id: `label-${index}`,
+				definition: quantitativeDefinition,
+				result,
+				subject,
+				text: mutated,
+				options: { glossary },
+				droppedField: 'nightlyFee',
+			}
+		}
+		const budget = 200 + (index % 50) * 10
+		const subject: Subject = { budget }
+		const result = symbolicReasoner.reason(subject, symbolicDefinition)
+		const base = surface.renderAccount(narrator.narrate(symbolicDefinition, result))
+		const mutated = base.replaceAll('Primary share', 'Result')
+		return {
+			id: `label-${index}`,
+			definition: symbolicDefinition,
+			result,
+			subject,
+			text: mutated,
+			options: { glossary },
+			droppedField: 'primary',
+		}
+	})
 }

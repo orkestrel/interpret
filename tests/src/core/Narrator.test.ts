@@ -5729,4 +5729,83 @@ describe('Narrator', () => {
 			).toEqual([])
 		})
 	})
+
+	describe('verify', () => {
+		it('reports unexpected finite numbers and missing decisive values accurately', () => {
+			const narrator = new Narrator({
+				glossary: {
+					labels: { age: 'Applicant age' },
+					values: { quote: 'money' },
+					formats: { money: { style: 'currency', currency: 'USD' } },
+				},
+			})
+			const definition = createQuantitativeDefinition('quote', 'Stay quote', [
+				createFactorGroup('g', 'sum', [createStaticFactor('flat', 40, { name: 'Flat fee' })]),
+			])
+			const result = REASON.reason({}, definition)
+			const fabricated = narrator.verify('Stay quote: $99.00', definition, result)
+			expect(fabricated.passed).toBe(false)
+			expect(fabricated.values.missing).toEqual(['quote'])
+			expect(fabricated.values.unexpected).toEqual([99])
+
+			const extraNumber = narrator.verify('Stay quote: $40.00 (note 777)', definition, result)
+			expect(extraNumber.passed).toBe(true)
+			expect(extraNumber.values.unexpected).toEqual([777])
+		})
+
+		it('distinguishes a quantitative part heading from a swapped field value when names match', () => {
+			const narrator = new Narrator({ glossary: { labels: { age: 'Age' } } })
+			const definition = createQuantitativeDefinition('score', 'Score', [
+				createFactorGroup('g', 'sum', [
+					createFieldFactor('age-factor', 'age', {
+						name: 'Age',
+						transforms: [{ operation: 'multiply', operand: 2 }],
+					}),
+				]),
+			])
+			const subject = { age: 30 }
+			const result = REASON.reason(subject, definition)
+			const text = renderAccount(narrator.narrate(definition, result))
+			const verified = narrator.verify(text, definition, result, { subject })
+			expect(verified).toEqual({
+				passed: true,
+				polarity: 'matched',
+				values: { missing: [], swaps: [], unexpected: [] },
+				labels: [],
+			})
+		})
+
+		it('verifies localized comma decimals and custom lexicon wording', () => {
+			const german = new Narrator({
+				locale: 'de-DE',
+				lexicon: {
+					comparisons: { to: { holds: 'ist höchstens', fails: 'ist mehr als' } },
+					frames: { 'fact.compared': '{{label}} ist {{actual}} und {{comparison}} {{expected}}' },
+				},
+				glossary: { labels: { length: 'Bootslänge' } },
+			})
+			const definition = createLogicalDefinition('berth', 'Liegeplatz', [
+				createRule('size', [createAtom('length', 'to', 12)], createAtom('fits', 'equals', true), {
+					name: 'Größe',
+				}),
+			])
+			const subject = { length: 12.5 }
+			const result = REASON.reason(subject, definition)
+			const text = renderAccount(german.narrate(definition, result))
+			expect(german.verify(text, definition, result, { subject }).passed).toBe(true)
+		})
+
+		it('reports missing polarity on blank narration', () => {
+			const narrator = new Narrator()
+			const definition = createLogicalDefinition('loan', 'Loan', [
+				createRule('ok', [createAtom('age', 'from', 18)], createAtom('approved', 'equals', true)),
+			])
+			const result = REASON.reason({ age: 25 }, definition)
+			const verified = narrator.verify('   ', definition, result)
+			expect(verified.passed).toBe(false)
+			expect(verified.polarity).toBe('missing')
+			expect(verified.values.missing).toEqual(['age'])
+			expect(verified.labels).toEqual(['age'])
+		})
+	})
 })

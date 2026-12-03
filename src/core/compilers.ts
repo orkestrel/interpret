@@ -1,6 +1,17 @@
 import type { ContractShape } from '@orkestrel/contract'
-import type { Entity, EntityCompilation, EntityRule, ReadNumber } from './types.js'
+import type { ReasonResult } from '@orkestrel/reason'
+import type {
+	AccountDefinition,
+	Entity,
+	EntityCompilation,
+	EntityRule,
+	FamilyResult,
+	ReadNumber,
+	ReadbackOptions,
+	ReadbackResult,
+} from './types.js'
 import { EntityCompiler } from './EntityCompiler.js'
+import { Narrator } from './Narrator.js'
 import { NumberReader } from './NumberReader.js'
 
 /**
@@ -133,4 +144,51 @@ export function compileEntities(
  */
 export function scanNumbers(text: string): readonly ReadNumber[] {
 	return new NumberReader().read(text)
+}
+
+/**
+ * Scans a natural-language explanation against a definition and its result, reporting verdict
+ * polarity, missing values, swapped field values, unexpected numbers, and lost field labels.
+ *
+ * @remarks
+ * Constructs a `Narrator` from `options.lexicon`, `options.glossary`, and `options.locale`, then
+ * verifies `text` with `options.subject` and `options.labels`.
+ *
+ * @param text - The natural-language text to verify
+ * @param definition - The definition the result answers
+ * @param result - The reasoned or family result the text explains
+ * @param options - Optional wording, subject, and label verification settings
+ * @returns The verification result
+ * @throws {@link InterpretError} Thrown when `options.lexicon` or `options.locale` is invalid (`LEXICON`), `options.glossary` is invalid (`GLOSSARY`), or `text` exceeds {@link INTERPRET_TEXT_LIMIT} UTF-16 units (`TEXT_LIMIT`)
+ *
+ * @example
+ * ```ts
+ * import { createAtom, createLogicalDefinition, createLogicalReasoner, createRule } from '@orkestrel/reason'
+ * import { createNarrator, renderAccount, scanAccountNarration } from '@orkestrel/interpret'
+ *
+ * const definition = createLogicalDefinition('loan', 'Loan', [
+ * 	createRule('adult', [createAtom('age', 'from', 18)], createAtom('approved', 'equals', true), {
+ * 		name: 'Adult',
+ * 	}),
+ * ])
+ * const result = createLogicalReasoner().reason({ age: 25 }, definition)
+ * const text = renderAccount(createNarrator().narrate(definition, result))
+ * scanAccountNarration(text, definition, result).passed // true
+ * ```
+ */
+export function scanAccountNarration(
+	text: string,
+	definition: AccountDefinition,
+	result: ReasonResult | FamilyResult,
+	options?: ReadbackOptions,
+): ReadbackResult {
+	const narrator = new Narrator({
+		...(options?.lexicon === undefined ? {} : { lexicon: options.lexicon }),
+		...(options?.glossary === undefined ? {} : { glossary: options.glossary }),
+		...(options?.locale === undefined ? {} : { locale: options.locale }),
+	})
+	return narrator.verify(text, definition, result, {
+		...(options?.subject === undefined ? {} : { subject: options.subject }),
+		...(options?.labels === undefined ? {} : { labels: options.labels }),
+	})
 }

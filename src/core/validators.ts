@@ -35,6 +35,7 @@ import type {
 	NumberRefusal,
 	NumberRefusals,
 	Provenance,
+	ReadbackResult,
 	StageFailure,
 	StageRecord,
 	Recipe,
@@ -44,6 +45,7 @@ import {
 	holds,
 	isAuditFault,
 	isBoolean,
+	isFiniteNumber,
 	isJSONValue,
 	isNumber,
 	isNonNegativeInteger,
@@ -73,6 +75,7 @@ import {
 	INTERPRET_ERROR_CODES,
 	INTERPRET_STAGES,
 	PROVENANCE_CATEGORIES,
+	READBACK_POLARITIES,
 	NUMBER_REFUSAL_LIMIT,
 	NUMBER_REFUSAL_REASONS,
 	NUMBER_UNREADABLE_REASONS,
@@ -705,6 +708,48 @@ export function isAccount(value: unknown): value is Account {
 		]),
 		(account): account is Account => matchesAccountLines([account].flatMap((read) => read.lines)),
 	)(value)
+}
+
+/**
+ * Determines whether a value is an open {@link ReadbackResult} record.
+ *
+ * @param value - The value to test
+ * @returns True if every published read-back member conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isReadbackResult } from '@orkestrel/interpret'
+ *
+ * isReadbackResult({
+ * 	passed: true,
+ * 	polarity: 'matched',
+ * 	values: { missing: [], swaps: [], unexpected: [] },
+ * 	labels: [],
+ * }) // true
+ * isReadbackResult({ passed: true }) // false
+ * ```
+ */
+export function isReadbackResult(value: unknown): value is ReadbackResult {
+	return objectOf({
+		passed: isBoolean,
+		polarity: literalOf(READBACK_POLARITIES),
+		values: objectOf({
+			missing: arrayOf(isFieldPath),
+			swaps: arrayOf(
+				objectOf(
+					{
+						field: isFieldPath,
+						expected: unionOf(isFiniteNumber, isString, isBoolean),
+						actual: unionOf(isFiniteNumber, isString, isBoolean),
+						peer: isFieldPath,
+					},
+					['peer'],
+				),
+			),
+			unexpected: arrayOf(isFiniteNumber),
+		}),
+		labels: arrayOf(isFieldPath),
+	})(value)
 }
 
 /**

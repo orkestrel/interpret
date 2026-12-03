@@ -11,12 +11,16 @@ import {
 	isAccount,
 	isAccountLine,
 	isAmendment,
+	isReadbackResult,
 	projectAccount,
 	projectAccountLine,
 	projectInterpretation,
+	readbackResultContract,
+	readbackResultShape,
 	readNumberShape,
 	readNumbersContract,
 	renderAccount,
+	scanAccountNarration,
 	scanNumbers,
 } from '@src/core'
 import { createHostileValues } from '@orkestrel/test'
@@ -223,5 +227,41 @@ describe('standing guard contract table', () => {
 		const fault = { reason: 'variant', path: ['x'], variants: 2, key: 'kind', expected: ['a', 'b'] }
 		expect(row.wire.is({ ...projected, repairs: [fault] })).toBe(true)
 		expect(row.wire.is({ ...projected, repairs: [{ reason: 'invented', path: [] }] })).toBe(false)
+	})
+})
+
+describe('readbackResultContract', () => {
+	it('implies isReadbackResult across 100 generated admissions and rejects extra members', () => {
+		const compiled = createContract(readbackResultShape)
+		const outcomes = Array.from({ length: 100 }, (_, seed) => {
+			const value = readbackResultContract.generate(seededRandom(seed))
+			return {
+				seed,
+				contractAdmitted: readbackResultContract.is(value),
+				shapeAdmitted: compiled.is(value),
+				guarded: isReadbackResult(value),
+			}
+		})
+		expect(
+			outcomes.filter((entry) => !entry.contractAdmitted || !entry.shapeAdmitted || !entry.guarded),
+		).toEqual([])
+		const base = {
+			passed: true,
+			polarity: 'matched',
+			values: { missing: [], swaps: [], unexpected: [] },
+			labels: [],
+		}
+		expect(readbackResultContract.is({ ...base, extra: true })).toBe(false)
+		expect(isReadbackResult({ ...base, extra: true })).toBe(true)
+	})
+
+	it('admits live scanAccountNarration outputs across JSON round trip', () => {
+		const definition = buildRuleChain(2)
+		const result = createLogicalReasoner().reason({ seed: true }, definition)
+		const text = renderAccount(createNarrator().narrate(definition, result))
+		const verified = scanAccountNarration(text, definition, result)
+		const roundTripped: unknown = JSON.parse(JSON.stringify(verified))
+		expect(readbackResultContract.audit(roundTripped)).toEqual([])
+		expect(isReadbackResult(roundTripped)).toBe(true)
 	})
 })

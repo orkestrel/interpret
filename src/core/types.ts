@@ -1184,6 +1184,57 @@ export interface NarratorOptions {
 	readonly locale?: string
 }
 
+/** Names the verdict polarity outcome of a read-back verification check. */
+export type ReadbackPolarity = 'matched' | 'inverted' | 'missing' | 'ambiguous'
+
+/**
+ * Represents one field whose narrated value disagrees with its expected value, naming the sibling
+ * field when two values trade places.
+ */
+export interface ReadbackSwap {
+	readonly field: FieldPath
+	readonly expected: number | string | boolean
+	readonly actual: number | string | boolean
+	readonly peer?: FieldPath
+}
+
+/**
+ * Configures `scanAccountNarration`.
+ *
+ * @remarks
+ * `lexicon`, `glossary`, and `locale` configure the narrator wording used during verification.
+ * `subject` supplies additional known field values for swap detection and number grounding.
+ * `labels` controls label verification: if `true`, every decisive field's glossary label must
+ * appear; if `false`, lost labels are not flagged. Default: `true`.
+ */
+export interface ReadbackOptions {
+	readonly lexicon?: LexiconInput
+	readonly glossary?: Glossary
+	readonly locale?: string
+	readonly subject?: Subject
+	readonly labels?: boolean
+}
+
+/**
+ * Represents the outcome of verifying a natural-language explanation against a definition and
+ * its result.
+ *
+ * @remarks
+ * `passed` is `true` when `polarity` is `'matched'`, `values.missing` and `values.swaps` are empty,
+ * and `labels` is empty. `values` holds missing decisive fields, swapped field values, and
+ * unexpected finite numbers. `labels` lists decisive fields whose glossary label tokens are absent.
+ */
+export interface ReadbackResult {
+	readonly passed: boolean
+	readonly polarity: ReadbackPolarity
+	readonly values: {
+		readonly missing: readonly FieldPath[]
+		readonly swaps: readonly ReadbackSwap[]
+		readonly unexpected: readonly number[]
+	}
+	readonly labels: readonly FieldPath[]
+}
+
 // === The family's definitions and results, as an account reads them
 
 // A number is `null` in a result's JSON projection where it is not finite.
@@ -1880,6 +1931,28 @@ export interface NarratorInterface {
 	 * @returns Each gap once
 	 */
 	audit(definitions: readonly AccountDefinition[]): readonly GlossaryGap[]
+	/**
+	 * Verifies a natural-language explanation against a definition and its result, reporting verdict
+	 * polarity, missing values, swapped field values, unexpected numbers, and lost field labels.
+	 *
+	 * @remarks
+	 * `options.subject` supplies supplementary known field values for swap detection and number
+	 * grounding. `options.labels` controls label verification: if `true`, every decisive field's
+	 * glossary label must appear; if `false`, lost labels are not flagged. Default: `true`.
+	 *
+	 * @param text - The natural-language text to check
+	 * @param definition - The definition the result answers
+	 * @param result - The reasoned or family result the text explains
+	 * @param options - Optional subject record and label verification switch
+	 * @returns The verification result
+	 * @throws {@link InterpretError} Thrown when `text` exceeds {@link INTERPRET_TEXT_LIMIT} UTF-16 units (`TEXT_LIMIT`)
+	 */
+	verify(
+		text: string,
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		options?: { readonly subject?: Subject; readonly labels?: boolean },
+	): ReadbackResult
 }
 
 /**

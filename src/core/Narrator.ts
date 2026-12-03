@@ -26,6 +26,7 @@ import type {
 	ReasonResult,
 	Rule,
 	RuleResult,
+	Subject,
 	SymbolicExpression,
 	SymbolicResult,
 	Transform,
@@ -38,6 +39,8 @@ import type {
 	AccountRole,
 	AccountSource,
 	AccountText,
+	EntityRule,
+	FamilyFinding,
 	FamilyNarratorInterface,
 	FamilyProgram,
 	FamilyProgramResult,
@@ -46,6 +49,7 @@ import type {
 	FamilyRating,
 	FamilyRatingResult,
 	FamilyResult,
+	FamilyWorksheetFactor,
 	FrameName,
 	Glossary,
 	GlossaryGap,
@@ -54,11 +58,17 @@ import type {
 	NarratorInterface,
 	NarratorOptions,
 	NumberRefusal,
+	ReadNumber,
+	ReadbackPolarity,
+	ReadbackResult,
+	ReadbackSwap,
 	RuleReason,
+	TextSpan,
 	WorksheetContext,
 } from './types.js'
 import {
 	attempt,
+	escapeRegExp,
 	isArray,
 	isAuditFault,
 	isBoolean,
@@ -66,9 +76,12 @@ import {
 	isInteger,
 	isNull,
 	isNumber,
+	isObject,
+	isRecord,
 	isString,
 	isSuccess,
 	isUndefined,
+	objectShape,
 	preview,
 } from '@orkestrel/contract'
 import {
@@ -87,10 +100,14 @@ import {
 	roundTo,
 } from '@orkestrel/reason'
 import { fillTemplate } from '@orkestrel/template'
-import { DEFAULT_FORMATS, TEXT_BREAK_PATTERN } from './constants.js'
+import { CLAUSE_BREAK_PATTERN, DEFAULT_FORMATS, TEXT_BREAK_PATTERN } from './constants.js'
+import { EntityCompiler } from './EntityCompiler.js'
 import { FamilyNarrator } from './FamilyNarrator.js'
+import { NumberReader } from './NumberReader.js'
+import { Normalizer } from './stages/Normalizer.js'
 import {
 	buildAccountLine,
+	collapseWhitespace,
 	collectFactGaps,
 	collectFaultFields,
 	collectFieldGaps,
@@ -172,6 +189,24 @@ export class Narrator implements NarratorInterface {
 	readonly #either: Intl.ListFormat
 	readonly #units: ReadonlySet<string>
 	readonly #aggregator: AggregatorInterface = createAggregator()
+	readonly #numberReader = new NumberReader()
+	readonly #entityCompiler = new EntityCompiler()
+	readonly #normalizer = new Normalizer({
+		contractions: {
+			"doesn't": 'does not',
+			"didn't": 'did not',
+			"isn't": 'is not',
+			"aren't": 'are not',
+			"wasn't": 'was not',
+			"weren't": 'were not',
+			"hasn't": 'has not',
+			"haven't": 'have not',
+			"hadn't": 'had not',
+			"wouldn't": 'would not',
+			"couldn't": 'could not',
+			"shouldn't": 'should not',
+		},
+	})
 	readonly #family: FamilyNarratorInterface
 
 	constructor(options?: NarratorOptions) {
@@ -284,6 +319,53 @@ export class Narrator implements NarratorInterface {
 					: this.#family.audit([definition]),
 			),
 		)
+	}
+
+	verify(
+		text: string,
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		options?: { readonly subject?: Subject; readonly labels?: boolean },
+	): ReadbackResult {
+		const normalized = this.#normalizeReadback(text)
+		const account = this.narrate(definition, result)
+		const singleLine = !normalized.includes('\n')
+		const fields = this.#collectReadbackFields(
+			definition,
+			result,
+			account,
+			options?.subject,
+			singleLine,
+		)
+		const numbers = this.#scanReadbackNumbers(normalized)
+		const grounded = this.#collectGroundedNumbers(
+			definition,
+			result,
+			account,
+			fields,
+			options?.subject,
+		)
+		const partOutcomes = this.#collectPartOutcomes(definition, result)
+		const partNames = [
+			account.name,
+			...this.#collectChildPartNames(definition, result, account.name),
+		]
+		const polarity = this.#readPolarity(normalized, definition, result, account, numbers)
+		const swaps = this.#collectSwappedValues(normalized, fields, numbers, partOutcomes, partNames)
+		const missing = this.#collectMissingValues(normalized, definition, result, fields, numbers)
+		const unexpected = numbers.flatMap((entry) =>
+			entry.value !== undefined && !this.#matchesGrounded(entry, grounded) ? [entry.value] : [],
+		)
+		const labels =
+			options?.labels === false ? [] : this.#collectLostLabels(normalized, fields, partNames)
+		const passed =
+			polarity === 'matched' && missing.length === 0 && swaps.length === 0 && labels.length === 0
+		return {
+			passed,
+			polarity,
+			values: { missing, swaps, unexpected },
+			labels,
+		}
 	}
 
 	#fill(template: string, values: Readonly<Record<string, unknown>>): string {
@@ -1949,5 +2031,1998 @@ export class Narrator implements NarratorInterface {
 			named.flatMap((entry) => entry.gaps),
 			inner && rules.length > 1,
 		)
+	}
+
+	// === Deterministic read-back verification
+
+	// Validates the text length cap and expands contractions while keeping line breaks as clause boundaries.
+	#normalizeReadback(text: string): string {
+		const prepared = text.replaceAll('\u2019', "'")
+		const whole = this.#normalizer.normalize(prepared)
+		if (whole.changes.length === 0) {
+			return prepared
+				.split(TEXT_BREAK_PATTERN)
+				.map((line) => collapseWhitespace(line))
+				.filter((line) => line.length > 0)
+				.join('\n')
+		}
+		return prepared
+			.split(TEXT_BREAK_PATTERN)
+			.map((line) =>
+				line.includes("'") ? this.#normalizer.normalize(line).text : collapseWhitespace(line),
+			)
+			.filter((line) => line.length > 0)
+			.join('\n')
+	}
+
+	// Detects whether the active locale uses a comma as its decimal separator.
+	#usesCommaDecimal(): boolean {
+		return this.#plain.format(1.5).includes(',')
+	}
+
+	// Scans numbers with NumberReader and recovers finite literals from unit-suffixed, parenthesized, signed, or range spans.
+	#scanReadbackNumbers(text: string): readonly ReadNumber[] {
+		const commaDecimal = this.#usesCommaDecimal()
+		return this.#numberReader
+			.read(text)
+			.map((entry) => this.#recoverReadNumber(entry, commaDecimal))
+	}
+
+	#recoverReadNumber(entry: ReadNumber, commaDecimal: boolean): ReadNumber {
+		if (entry.value !== undefined && isFiniteNumber(entry.value)) return entry
+		const leading = /^\(+/.exec(entry.raw)?.[0].length ?? 0
+		const trailing = /\)+$/.exec(entry.raw)?.[0].length ?? 0
+		const trimmed = entry.raw.slice(leading, entry.raw.length - trailing)
+		const start = entry.start + leading
+		const end = Math.max(start, entry.end - trailing)
+		const parsed = this.#parseLiteralNumber(trimmed, commaDecimal)
+		if (parsed === undefined) return entry
+		return {
+			raw: trimmed,
+			start,
+			end,
+			value: parsed.value,
+			sentence: entry.sentence,
+			segment: entry.segment,
+			...(parsed.percent || entry.percent === true ? { percent: true } : {}),
+			...(entry.money === true ? { money: true } : {}),
+			...(entry.unit === undefined ? {} : { unit: entry.unit }),
+		}
+	}
+
+	#parseLiteralNumber(
+		raw: string,
+		commaDecimal: boolean,
+	): { readonly value: number; readonly percent: boolean } | undefined {
+		const standard =
+			/^(?<leadSign>[+-])?\s*(?:(?:us\$|c\$|a\$|usd|\$|\u20ac|\u00a3|\u00a5)\s*)?(?<midSign>[+-])?\s*(?<digits>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)\s*(?<percentMark>%|\bpercent\b|\bpct\b)?(?:\s+[a-z\u0080-\uffff./°]+)?$/i.exec(
+				raw,
+			)
+		if (standard?.groups !== undefined) {
+			const { leadSign, midSign, digits, percentMark } = standard.groups
+			if (leadSign !== undefined && midSign !== undefined) return undefined
+			if (digits === undefined) return undefined
+			const magnitude = Number(digits.replace(/,/g, ''))
+			if (!isFiniteNumber(magnitude)) return undefined
+			const sign = leadSign === '-' || midSign === '-' ? -1 : 1
+			return { value: sign * magnitude, percent: percentMark !== undefined }
+		}
+		if (!commaDecimal) return undefined
+		const localized =
+			/^(?<leadSign>[+-])?\s*(?:(?:us\$|c\$|a\$|usd|\$|\u20ac|\u00a3|\u00a5)\s*)?(?<midSign>[+-])?\s*(?<digits>(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?)\s*(?<percentMark>%|\bpercent\b|\bpct\b)?(?:\s+[a-z\u0080-\uffff./°]+)?$/i.exec(
+				raw,
+			)
+		if (localized?.groups === undefined) return undefined
+		const { leadSign, midSign, digits, percentMark } = localized.groups
+		if (leadSign !== undefined && midSign !== undefined) return undefined
+		if (digits === undefined) return undefined
+		const magnitude = Number(digits.replace(/\./g, '').replace(',', '.'))
+		if (!isFiniteNumber(magnitude)) return undefined
+		const sign = leadSign === '-' || midSign === '-' ? -1 : 1
+		return { value: sign * magnitude, percent: percentMark !== undefined }
+	}
+
+	#isScalarValue(value: unknown): value is number | string | boolean {
+		return isFiniteNumber(value) || isBoolean(value) || (isString(value) && value.trim() !== '')
+	}
+
+	// Collects decisive fields and supplementary subject/non-decisive fields for swap, label, and missing-value checks.
+	#collectReadbackFields(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		account: Account,
+		subject: Subject | undefined,
+		singleLine: boolean,
+	): ReadonlyArray<{
+		readonly field: FieldPath
+		readonly key: string
+		readonly label: string
+		readonly expected?: number | string | boolean
+		readonly validValues: ReadonlyArray<number | string | boolean>
+		readonly renderedStrings: readonly string[]
+		readonly renderedNumbers: readonly number[]
+		readonly requiredValue: boolean
+		readonly requiredLabel: boolean
+	}> {
+		const authoredMessages = this.#collectAuthoredFindingIds(result)
+		const decisiveObservations = [
+			...this.#walkDecisiveLines(
+				definition,
+				result,
+				account.lines,
+				authoredMessages,
+				singleLine,
+				undefined,
+			),
+			...this.#collectSymbolicSolutionObservations(definition, result),
+			...this.#collectDeductiveKeyObservations(definition, result),
+			...this.#collectFamilySlotObservations(result),
+		]
+		const supplementaryObservations = [
+			...this.#collectNonDecisiveResultObservations(definition, result),
+			...(subject === undefined ? [] : this.#collectSubjectObservations(subject, [], 0)),
+		]
+		const combined = [...decisiveObservations, ...supplementaryObservations]
+		const orderedKeys = [...new Set(combined.map((entry) => formatField(entry.field)))]
+		return orderedKeys.flatMap((key) => {
+			const group = combined.filter((entry) => formatField(entry.field) === key)
+			const first = group[0]
+			if (first === undefined) return []
+			const validValues = group.flatMap<number | string | boolean>((entry) =>
+				entry.expected === undefined ? [] : [entry.expected],
+			)
+			const uniqueValues = validValues.filter(
+				(value, index) => validValues.findIndex((other) => Object.is(other, value)) === index,
+			)
+			const expected = uniqueValues[0]
+			const renderedStrings = uniqueValues.map((value) => this.value(first.field, value))
+			const renderedNumbers = renderedStrings.flatMap((text) =>
+				this.#scanReadbackNumbers(text).flatMap((scanned) =>
+					scanned.value === undefined ? [] : [scanned.value],
+				),
+			)
+			const requiredLabel = group.some((entry) => entry.requiredLabel)
+			const requiredValue = group.some((entry) => entry.requiredValue)
+			return [
+				{
+					field: first.field,
+					key,
+					label: this.label(first.field),
+					...(expected === undefined ? {} : { expected }),
+					validValues: uniqueValues,
+					renderedStrings,
+					renderedNumbers,
+					requiredValue,
+					requiredLabel,
+				},
+			]
+		})
+	}
+
+	#collectAuthoredFindingIds(result: ReasonResult | FamilyResult): ReadonlySet<string> {
+		if ('reasoning' in result) return new Set()
+		const findings: readonly FamilyFinding[] =
+			'findings' in result
+				? result.findings
+				: 'qualification' in result
+					? [...result.qualification.findings, ...result.determinations]
+					: []
+		return new Set(
+			findings
+				.filter(
+					(finding) =>
+						finding.state === 'met' && finding.message !== undefined && finding.message.length > 0,
+				)
+				.map((finding) => finding.id),
+		)
+	}
+
+	#walkDecisiveLines(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		lines: readonly AccountLine[],
+		authoredMessages: ReadonlySet<string>,
+		singleLine: boolean,
+		insideAuthoredFinding: boolean | undefined,
+	): ReadonlyArray<{
+		readonly field: FieldPath
+		readonly expected?: number | string | boolean
+		readonly requiredValue: boolean
+		readonly requiredLabel: boolean
+	}> {
+		return lines
+			.filter((line) => line.decisive)
+			.flatMap((line) => {
+				const inAuthored =
+					insideAuthoredFinding === true ||
+					(line.source.finding !== undefined && authoredMessages.has(line.source.finding))
+				const own = this.#readLineObservation(definition, result, line, singleLine && inAuthored)
+				return [
+					...own,
+					...this.#walkDecisiveLines(
+						definition,
+						result,
+						line.lines,
+						authoredMessages,
+						singleLine,
+						inAuthored,
+					),
+				]
+			})
+	}
+
+	#readLineObservation(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		line: AccountLine,
+		suppressedLabel: boolean,
+	): ReadonlyArray<{
+		readonly field: FieldPath
+		readonly expected?: number | string | boolean
+		readonly requiredValue: boolean
+		readonly requiredLabel: boolean
+	}> {
+		const { rule, check, result: checkResult, fault, refusal, group, factor } = line.source
+		if (rule === undefined && check !== undefined) {
+			if (checkResult !== undefined && checkResult.state !== 'unread') {
+				const scalar = this.#isScalarValue(checkResult.actual) ? checkResult.actual : undefined
+				return [
+					{
+						field: check.field,
+						...(scalar === undefined ? {} : { expected: scalar }),
+						requiredValue: scalar !== undefined,
+						requiredLabel: !suppressedLabel,
+					},
+				]
+			}
+			return [{ field: check.field, requiredValue: false, requiredLabel: !suppressedLabel }]
+		}
+		if (fault !== undefined && fault.path.length > 0) {
+			return [{ field: fault.path, requiredValue: false, requiredLabel: true }]
+		}
+		if (refusal?.field !== undefined) {
+			const scalar = this.#isScalarValue(refusal.actual) ? refusal.actual : undefined
+			return [
+				{
+					field: refusal.field,
+					...(scalar === undefined ? {} : { expected: scalar }),
+					requiredValue: scalar !== undefined,
+					requiredLabel: true,
+				},
+			]
+		}
+		if (
+			line.role === 'reason' &&
+			group !== undefined &&
+			factor !== undefined &&
+			check === undefined &&
+			fault === undefined &&
+			refusal === undefined
+		) {
+			const found = this.#findFactorPair(definition, result, line.source)
+			if (found === undefined || found.factor.source.origin === 'static') return []
+			const rawValue =
+				found.factor.source.origin === 'field' ? found.outcome?.raw : found.outcome?.actual
+			const scalar = this.#isScalarValue(rawValue) ? rawValue : undefined
+			return [
+				{
+					field: found.factor.source.field,
+					...(scalar === undefined ? {} : { expected: scalar }),
+					requiredValue: scalar !== undefined,
+					requiredLabel: true,
+				},
+			]
+		}
+		return []
+	}
+
+	#findFactorPair(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		source: AccountSource,
+	):
+		| {
+				readonly factor: Factor
+				readonly outcome: FactorResult | FamilyWorksheetFactor | undefined
+		  }
+		| undefined {
+		if (source.group === undefined || source.factor === undefined) return undefined
+		const pairs = this.#collectQuantitativePairs(definition, result)
+		for (const pair of pairs) {
+			const authoredGroup = pair.definition.groups.find((entry) => entry.id === source.group)
+			const authoredFactor = authoredGroup?.factors.find((entry) => entry.id === source.factor)
+			if (authoredFactor === undefined) continue
+			const outcomeGroup = pair.groups.find((entry) => entry.id === source.group)
+			const outcomeFactor = outcomeGroup?.factors.find((entry) => entry.id === source.factor)
+			return { factor: authoredFactor, outcome: outcomeFactor }
+		}
+		return undefined
+	}
+
+	#collectQuantitativePairs(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+	): ReadonlyArray<{
+		readonly definition: QuantitativeDefinition
+		readonly groups: ReadonlyArray<{
+			readonly id: string
+			readonly value?: number | null
+			readonly factors: ReadonlyArray<FactorResult | FamilyWorksheetFactor>
+		}>
+	}> {
+		if (
+			'reasoning' in definition &&
+			'reasoning' in result &&
+			definition.reasoning === 'quantitative' &&
+			result.reasoning === 'quantitative'
+		) {
+			return [{ definition, groups: result.groups }]
+		}
+		if (!('reasoning' in definition) && !('reasoning' in result)) {
+			const ratingDefinition =
+				'lines' in definition ? definition : 'rating' in definition ? definition.rating : undefined
+			const ratingResult =
+				'lines' in result ? result : 'rating' in result ? result.rating : undefined
+			if (ratingDefinition === undefined || ratingResult === undefined) return []
+			return ratingResult.lines.flatMap((lineResult, index) => {
+				const paired = ratingDefinition.lines[index]
+				const authored =
+					paired?.id === lineResult.id
+						? paired
+						: ratingDefinition.lines.find((entry) => entry.id === lineResult.id)
+				return authored === undefined
+					? []
+					: [{ definition: authored.rate, groups: lineResult.worksheet.groups }]
+			})
+		}
+		return []
+	}
+
+	#collectSymbolicSolutionObservations(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+	): ReadonlyArray<{
+		readonly field: FieldPath
+		readonly expected?: number | string | boolean
+		readonly requiredValue: boolean
+		readonly requiredLabel: boolean
+	}> {
+		if (
+			!('reasoning' in definition) ||
+			!('reasoning' in result) ||
+			definition.reasoning !== 'symbolic' ||
+			result.reasoning !== 'symbolic' ||
+			!result.success
+		) {
+			return []
+		}
+		return Object.entries(result.solutions).flatMap(([target, value]) =>
+			isFiniteNumber(value)
+				? [{ field: target, expected: value, requiredValue: true, requiredLabel: true }]
+				: [],
+		)
+	}
+
+	#collectDeductiveKeyObservations(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+	): ReadonlyArray<{
+		readonly field: FieldPath
+		readonly expected?: number | string | boolean
+		readonly requiredValue: boolean
+		readonly requiredLabel: boolean
+	}> {
+		if (
+			!('reasoning' in definition) ||
+			!('reasoning' in result) ||
+			definition.reasoning !== 'deductive' ||
+			result.reasoning !== 'deductive' ||
+			!result.success ||
+			!matchesSubjectKeys(definition, this.#glossary)
+		) {
+			return []
+		}
+		return result.derived.flatMap((fact) => {
+			const key = findSubjectKey(fact, false)
+			if (key === undefined) return []
+			const scalar = this.#isScalarValue(fact.terms[1]) ? fact.terms[1] : undefined
+			return [
+				{
+					field: key,
+					...(scalar === undefined ? {} : { expected: scalar }),
+					requiredValue: scalar !== undefined,
+					requiredLabel: true,
+				},
+			]
+		})
+	}
+
+	#collectFamilySlotObservations(result: ReasonResult | FamilyResult): ReadonlyArray<{
+		readonly field: FieldPath
+		readonly expected?: number | string | boolean
+		readonly requiredValue: boolean
+		readonly requiredLabel: boolean
+	}> {
+		if ('reasoning' in result) return []
+		const findings: readonly FamilyFinding[] =
+			'findings' in result
+				? result.findings
+				: 'qualification' in result
+					? [...result.qualification.findings, ...result.determinations]
+					: []
+		return findings
+			.filter((finding) => finding.state === 'met' && finding.message !== undefined)
+			.flatMap((finding) =>
+				(finding.message ?? []).flatMap((part) => {
+					if (!isObject(part) || !('field' in part)) return []
+					const scalar = this.#isScalarValue(part.actual) ? part.actual : undefined
+					return scalar === undefined
+						? []
+						: [
+								{
+									field: part.field,
+									expected: scalar,
+									requiredValue: true,
+									requiredLabel: false,
+								},
+							]
+				}),
+			)
+	}
+
+	#collectNonDecisiveResultObservations(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+	): ReadonlyArray<{
+		readonly field: FieldPath
+		readonly expected?: number | string | boolean
+		readonly requiredValue: boolean
+		readonly requiredLabel: boolean
+	}> {
+		if ('reasoning' in result && result.reasoning === 'logical') {
+			return result.rules.flatMap((rule) =>
+				rule.checks.flatMap((entry) =>
+					entry.state !== 'unread' && this.#isScalarValue(entry.actual)
+						? [
+								{
+									field: entry.check.field,
+									expected: entry.actual,
+									requiredValue: false,
+									requiredLabel: false,
+								},
+							]
+						: [],
+				),
+			)
+		}
+		const quantitativeObservations = this.#collectQuantitativePairs(definition, result).flatMap(
+			(pair) =>
+				pair.groups.flatMap((groupResult) => {
+					const authoredGroup = pair.definition.groups.find((entry) => entry.id === groupResult.id)
+					return groupResult.factors.flatMap((factorResult) => {
+						const authoredFactor = authoredGroup?.factors.find(
+							(entry) => entry.id === factorResult.id,
+						)
+						const sourceObservations = this.#readFactorSourceObservation(
+							authoredFactor,
+							factorResult,
+						)
+						const checkObservations = (factorResult.checks ?? []).flatMap((entry) =>
+							entry.state !== 'unread' && this.#isScalarValue(entry.actual)
+								? [
+										{
+											field: entry.check.field,
+											expected: entry.actual,
+											requiredValue: false,
+											requiredLabel: false,
+										},
+									]
+								: [],
+						)
+						return [...sourceObservations, ...checkObservations]
+					})
+				}),
+		)
+		if ('reasoning' in result) return quantitativeObservations
+		const findings: readonly FamilyFinding[] =
+			'findings' in result
+				? result.findings
+				: 'qualification' in result
+					? [...result.qualification.findings, ...result.determinations]
+					: []
+		const findingObservations = findings.flatMap((finding) =>
+			finding.checks.flatMap((entry) =>
+				entry.state !== 'unread' && this.#isScalarValue(entry.actual)
+					? [
+							{
+								field: entry.check.field,
+								expected: entry.actual,
+								requiredValue: false,
+								requiredLabel: false,
+							},
+						]
+					: [],
+			),
+		)
+		const derivations =
+			'derivations' in result
+				? result.derivations
+				: 'qualification' in result
+					? result.qualification.derivations
+					: []
+		const derivationObservations = derivations.flatMap((derivation) =>
+			isFiniteNumber(derivation.value)
+				? [
+						{
+							field: ['qualification', derivation.id],
+							expected: derivation.value,
+							requiredValue: false,
+							requiredLabel: false,
+						},
+					]
+				: [],
+		)
+		return [...quantitativeObservations, ...findingObservations, ...derivationObservations]
+	}
+
+	#readFactorSourceObservation(
+		authoredFactor: Factor | undefined,
+		factorResult: FactorResult | FamilyWorksheetFactor,
+	): ReadonlyArray<{
+		readonly field: FieldPath
+		readonly expected: number | string | boolean
+		readonly requiredValue: boolean
+		readonly requiredLabel: boolean
+	}> {
+		if (authoredFactor === undefined || authoredFactor.source.origin === 'static') return []
+		const rawValue =
+			authoredFactor.source.origin === 'field' ? factorResult.raw : factorResult.actual
+		return this.#isScalarValue(rawValue)
+			? [
+					{
+						field: authoredFactor.source.field,
+						expected: rawValue,
+						requiredValue: false,
+						requiredLabel: false,
+					},
+				]
+			: []
+	}
+
+	#collectSubjectObservations(
+		record: unknown,
+		prefix: readonly string[],
+		depth: number,
+	): ReadonlyArray<{
+		readonly field: FieldPath
+		readonly expected?: number | string | boolean
+		readonly requiredValue: boolean
+		readonly requiredLabel: boolean
+	}> {
+		if (depth > 8 || !isRecord(record)) return []
+		return Object.entries(record).flatMap(([key, value]) => {
+			const nextPath = [...prefix, key]
+			const field: FieldPath = nextPath.length === 1 ? key : nextPath
+			if (this.#isScalarValue(value)) {
+				return [{ field, expected: value, requiredValue: false, requiredLabel: false }]
+			}
+			return isRecord(value) ? this.#collectSubjectObservations(value, nextPath, depth + 1) : []
+		})
+	}
+
+	// Collects computed worksheet/line/definition outcomes by part name so a part heading is not misread as a field swap.
+	#collectPartOutcomes(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+	): ReadonlyMap<string, readonly number[]> {
+		const entries: ReadonlyArray<readonly [string, number]> = [
+			...this.#collectDefinitionTotalOutcomes(definition, result),
+			...this.#collectQuantitativePairs(definition, result).flatMap((pair) => [
+				...pair.groups.flatMap((groupResult) => {
+					const authoredGroup = pair.definition.groups.find((entry) => entry.id === groupResult.id)
+					const groupName =
+						authoredGroup === undefined
+							? groupResult.id
+							: renderName(authoredGroup, this.#lexicon.frames['value.quoted'])
+					const groupPairs: ReadonlyArray<readonly [string, number]> = isFiniteNumber(
+						groupResult.value,
+					)
+						? [[groupName.toLowerCase(), groupResult.value]]
+						: []
+					const factorPairs = groupResult.factors.flatMap<readonly [string, number]>(
+						(factorResult) => {
+							if (!isFiniteNumber(factorResult.value)) return []
+							const authoredFactor = authoredGroup?.factors.find(
+								(entry) => entry.id === factorResult.id,
+							)
+							const factorName =
+								authoredFactor === undefined
+									? factorResult.id
+									: renderName(authoredFactor, this.#lexicon.frames['value.quoted'])
+							return [[factorName.toLowerCase(), factorResult.value]]
+						},
+					)
+					return [...groupPairs, ...factorPairs]
+				}),
+			]),
+		]
+		const keys = [...new Set(entries.map(([key]) => key))]
+		return new Map(
+			keys.map((key) => [
+				key,
+				entries.filter(([entryKey]) => entryKey === key).map(([, value]) => value),
+			]),
+		)
+	}
+
+	#collectDefinitionTotalOutcomes(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+	): ReadonlyArray<readonly [string, number]> {
+		const definitionName = renderName(
+			definition,
+			this.#lexicon.frames['value.quoted'],
+		).toLowerCase()
+		if (
+			'reasoning' in result &&
+			result.reasoning === 'quantitative' &&
+			isFiniteNumber(result.value)
+		) {
+			return [[definitionName, result.value]]
+		}
+		if (!('reasoning' in result) && 'lines' in result) {
+			const totalEntry: ReadonlyArray<readonly [string, number]> = isFiniteNumber(result.total)
+				? [[definitionName, result.total]]
+				: []
+			const lineEntries = result.lines.flatMap<readonly [string, number]>((line) =>
+				isFiniteNumber(line.amount) ? [[line.name.toLowerCase(), line.amount]] : [],
+			)
+			return [...totalEntry, ...lineEntries]
+		}
+		if (!('reasoning' in result) && 'rating' in result && result.rating !== undefined) {
+			const ratingName =
+				!('reasoning' in definition) && 'rating' in definition && definition.rating !== undefined
+					? renderName(definition.rating, this.#lexicon.frames['value.quoted']).toLowerCase()
+					: definitionName
+			const totalEntry: ReadonlyArray<readonly [string, number]> = isFiniteNumber(
+				result.rating.total,
+			)
+				? [[ratingName, result.rating.total]]
+				: []
+			const lineEntries = result.rating.lines.flatMap<readonly [string, number]>((line) =>
+				isFiniteNumber(line.amount) ? [[line.name.toLowerCase(), line.amount]] : [],
+			)
+			return [...totalEntry, ...lineEntries]
+		}
+		return []
+	}
+
+	// Collects every finite number grounded in the definition, result, account narration, and optional subject.
+	#collectGroundedNumbers(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		account: Account,
+		fields: ReadonlyArray<{
+			readonly validValues: ReadonlyArray<number | string | boolean>
+			readonly renderedNumbers: readonly number[]
+		}>,
+		subject: Subject | undefined,
+	): readonly number[] {
+		const fromStructure = [
+			...this.#extractFiniteNumbers(definition, 0),
+			...this.#extractFiniteNumbers(result, 0),
+			...(subject === undefined ? [] : this.#extractFiniteNumbers(subject, 0)),
+		]
+		const fromFields = fields.flatMap((field) => [
+			...field.validValues.filter((value): value is number => isFiniteNumber(value)),
+			...field.renderedNumbers,
+		])
+		const fromAccountText = this.#collectAccountRenderedNumbers(account.lines)
+		const all = [...fromStructure, ...fromFields, ...fromAccountText]
+		return all.filter((value, index) => all.indexOf(value) === index)
+	}
+
+	#collectAccountRenderedNumbers(lines: readonly AccountLine[]): readonly number[] {
+		return lines.flatMap((line) => [
+			...(/\d/.test(line.text)
+				? this.#scanReadbackNumbers(line.text).flatMap((entry) =>
+						entry.value === undefined ? [] : [entry.value],
+					)
+				: []),
+			...(line.summary === line.text || !/\d/.test(line.summary)
+				? []
+				: this.#scanReadbackNumbers(line.summary).flatMap((entry) =>
+						entry.value === undefined ? [] : [entry.value],
+					)),
+			...this.#collectAccountRenderedNumbers(line.lines),
+		])
+	}
+
+	#extractFiniteNumbers(value: unknown, depth: number): readonly number[] {
+		if (depth > 12) return []
+		if (isFiniteNumber(value)) return [value]
+		if (isArray(value)) {
+			return value.flatMap((entry) => this.#extractFiniteNumbers(entry, depth + 1))
+		}
+		if (isRecord(value)) {
+			return Object.values(value).flatMap((entry) => this.#extractFiniteNumbers(entry, depth + 1))
+		}
+		return []
+	}
+
+	#matchesGrounded(entry: ReadNumber, grounded: readonly number[]): boolean {
+		const value = entry.value
+		if (value === undefined) return true
+		return grounded.some(
+			(candidate) =>
+				Math.abs(candidate - value) <= 1e-9 ||
+				(entry.percent === true && Math.abs(candidate * 100 - value) <= 1e-9),
+		)
+	}
+
+	#matchesFieldNumber(
+		entry: ReadNumber,
+		field: {
+			readonly validValues: ReadonlyArray<number | string | boolean>
+			readonly renderedNumbers: readonly number[]
+		},
+	): boolean {
+		const value = entry.value
+		if (value === undefined) return false
+		const numericValid = field.validValues.filter((candidate): candidate is number =>
+			isFiniteNumber(candidate),
+		)
+		return (
+			numericValid.some(
+				(candidate) =>
+					Math.abs(candidate - value) <= 1e-9 ||
+					(entry.percent === true && Math.abs(candidate * 100 - value) <= 1e-9),
+			) || field.renderedNumbers.some((candidate) => Math.abs(candidate - value) <= 1e-9)
+		)
+	}
+
+	#splitClauses(
+		text: string,
+	): ReadonlyArray<{ readonly text: string; readonly start: number; readonly end: number }> {
+		const breaks = [
+			...text.matchAll(new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)),
+		]
+		const starts = [0, ...breaks.map((found) => found.index + found[0].length)]
+		const ends = [...breaks.map((found) => found.index), text.length]
+		return starts.flatMap((start, index) => {
+			const end = ends[index] ?? text.length
+			const slice = text.slice(start, end)
+			return slice.trim().length === 0 ? [] : [{ text: slice, start, end }]
+		})
+	}
+
+	// Finds all Unicode whole-phrase spans of a label or verdict phrase in text.
+	#findPhraseSpans(text: string, phrase: string): readonly TextSpan[] {
+		const trimmed = phrase.trim()
+		if (trimmed.length === 0 || text.length === 0) return []
+		const words = [...trimmed.matchAll(/[\p{L}\p{N}]+/gu)].map((match) => match[0])
+		if (words.length > 0 && words.every((word) => /^[\x20-\x7e]+$/.test(word))) {
+			const lowerText = text.toLowerCase()
+			if (words.some((word) => !lowerText.includes(word.toLowerCase()))) return []
+		}
+		const pattern =
+			words.length > 0
+				? new RegExp(
+						`(?<![\\p{L}\\p{N}])${words.map((word) => escapeRegExp(word)).join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
+						'giu',
+					)
+				: new RegExp(escapeRegExp(trimmed), 'gi')
+		return [...text.matchAll(pattern)].map((match) => ({
+			start: match.index,
+			end: match.index + match[0].length,
+		}))
+	}
+
+	#collectLostLabels(
+		normalized: string,
+		fields: ReadonlyArray<{
+			readonly field: FieldPath
+			readonly label: string
+			readonly requiredLabel: boolean
+		}>,
+		partNames: readonly string[],
+	): readonly FieldPath[] {
+		const required = fields.filter((entry) => entry.requiredLabel)
+		if (required.length === 0) return []
+		const knownPhrases = [...new Set([...fields.map((entry) => entry.label), ...partNames])]
+		const allLabelSpans = knownPhrases.map((phrase) => ({
+			lower: phrase.trim().toLowerCase(),
+			spans: this.#findPhraseSpans(normalized, phrase),
+		}))
+		const spansByLower = new Map(allLabelSpans.map((entry) => [entry.lower, entry.spans]))
+		return required.flatMap((entry) => {
+			const lower = entry.label.trim().toLowerCase()
+			const ownSpans = spansByLower.get(lower) ?? []
+			const unowned = ownSpans.some(
+				(span) =>
+					!allLabelSpans.some(
+						(other) =>
+							other.lower !== lower &&
+							other.spans.some(
+								(outer) =>
+									outer.start <= span.start &&
+									outer.end >= span.end &&
+									(outer.start < span.start || outer.end > span.end),
+							),
+					),
+			)
+			return unowned ? [] : [entry.field]
+		})
+	}
+
+	#collectMissingValues(
+		normalized: string,
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		fields: ReadonlyArray<{
+			readonly field: FieldPath
+			readonly key: string
+			readonly expected?: number | string | boolean
+			readonly validValues: ReadonlyArray<number | string | boolean>
+			readonly renderedStrings: readonly string[]
+			readonly renderedNumbers: readonly number[]
+			readonly requiredValue: boolean
+		}>,
+		numbers: readonly ReadNumber[],
+	): readonly FieldPath[] {
+		const missingFields = fields.flatMap((entry) => {
+			if (!entry.requiredValue || entry.expected === undefined) return []
+			const present = isFiniteNumber(entry.expected)
+				? numbers.some((number) => this.#matchesFieldNumber(number, entry)) ||
+					entry.renderedStrings.some((text) => this.#findPhraseSpans(normalized, text).length > 0)
+				: entry.renderedStrings.some(
+						(text) => this.#findPhraseSpans(normalized, text).length > 0,
+					) ||
+					(isBoolean(entry.expected) &&
+						this.#findPhraseSpans(normalized, String(entry.expected)).length > 0)
+			return present ? [] : [entry.field]
+		})
+		const totalExpected = this.#findVerdictTotal(definition, result)
+		if (totalExpected === undefined) return missingFields
+		const totalPresent =
+			numbers.some((number) => {
+				const value = number.value
+				return (
+					value !== undefined &&
+					(Math.abs(value - totalExpected.value) <= 1e-9 ||
+						totalExpected.renderedNumbers.some(
+							(renderedValue) => Math.abs(value - renderedValue) <= 1e-9,
+						))
+				)
+			}) || this.#findPhraseSpans(normalized, totalExpected.rendered).length > 0
+		if (totalPresent) return missingFields
+		const already = missingFields.some((field) => formatField(field) === definition.id)
+		return already ? missingFields : [definition.id, ...missingFields]
+	}
+
+	#findVerdictTotal(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+	):
+		| {
+				readonly value: number
+				readonly rendered: string
+				readonly renderedNumbers: readonly number[]
+		  }
+		| undefined {
+		const value =
+			'reasoning' in result && result.reasoning === 'quantitative' && result.success
+				? isFiniteNumber(result.value)
+					? result.value
+					: undefined
+				: !('reasoning' in result) && 'lines' in result && result.success
+					? isFiniteNumber(result.total)
+						? result.total
+						: undefined
+					: undefined
+		if (value === undefined) return undefined
+		const unit = findWord(this.#glossary.values, definition.id)
+		const rendered = this.#writeNumber(unit, value)
+		const renderedNumbers = this.#scanReadbackNumbers(rendered).flatMap((entry) =>
+			entry.value === undefined ? [] : [entry.value],
+		)
+		return { value, rendered, renderedNumbers }
+	}
+
+	// Runs EntityCompiler and clause-local anchor binding to detect swapped or wrong values across numeric, string, and boolean fields.
+	#collectSwappedValues(
+		normalized: string,
+		fields: ReadonlyArray<{
+			readonly field: FieldPath
+			readonly key: string
+			readonly label: string
+			readonly expected?: number | string | boolean
+			readonly validValues: ReadonlyArray<number | string | boolean>
+			readonly renderedStrings: readonly string[]
+			readonly renderedNumbers: readonly number[]
+		}>,
+		numbers: readonly ReadNumber[],
+		partOutcomes: ReadonlyMap<string, readonly number[]>,
+		partNames: readonly string[],
+	): readonly ReadbackSwap[] {
+		const scalarFields = fields.filter((entry) => entry.expected !== undefined)
+		if (scalarFields.length === 0) return []
+		const compilerSwaps = this.#collectCompilerSwaps(
+			normalized,
+			scalarFields,
+			numbers,
+			partOutcomes,
+		)
+		const clauseSwaps = this.#splitClauses(normalized).flatMap((clause) =>
+			this.#collectClauseSwaps(normalized, clause, scalarFields, numbers, partOutcomes, partNames),
+		)
+		const all = [...clauseSwaps, ...compilerSwaps]
+		return all.filter(
+			(swap, index) =>
+				all.findIndex(
+					(other) =>
+						formatField(other.field) === formatField(swap.field) &&
+						Object.is(other.actual, swap.actual),
+				) === index,
+		)
+	}
+
+	#collectCompilerSwaps(
+		normalized: string,
+		fields: ReadonlyArray<{
+			readonly field: FieldPath
+			readonly key: string
+			readonly label: string
+			readonly expected?: number | string | boolean
+			readonly validValues: ReadonlyArray<number | string | boolean>
+			readonly renderedStrings: readonly string[]
+			readonly renderedNumbers: readonly number[]
+		}>,
+		numbers: readonly ReadNumber[],
+		partOutcomes: ReadonlyMap<string, readonly number[]>,
+	): readonly ReadbackSwap[] {
+		const numericFields = fields.filter((entry) => isFiniteNumber(entry.expected))
+		const mappings: readonly EntityRule[] = numericFields.flatMap((entry) => {
+			const entity = entry.label.trim().toLowerCase()
+			return entity.length === 0 ? [] : [{ entity, aliases: [], field: entry.field }]
+		})
+		if (mappings.length === 0) return []
+		const compiled = this.#entityCompiler.execute(numbers, mappings, normalized, objectShape({}))
+		return compiled.entities.flatMap((entity) => {
+			const entityValue = entity.value
+			if (!isFiniteNumber(entityValue)) return []
+			const fieldEntry = numericFields.find(
+				(candidate) =>
+					candidate.key === formatField(entity.field ?? entity.name) ||
+					candidate.label.trim().toLowerCase() === entity.name,
+			)
+			if (fieldEntry === undefined || !isFiniteNumber(fieldEntry.expected)) return []
+			const lowerLabel = fieldEntry.label.trim().toLowerCase()
+			const matchesPartOutcome = [...partOutcomes.entries()].some(
+				([partKey, values]) =>
+					(partKey === lowerLabel || this.#findPhraseSpans(partKey, lowerLabel).length > 0) &&
+					values.some((value) => Math.abs(value - entityValue) <= 1e-9),
+			)
+			if (matchesPartOutcome) return []
+			const synthetic: ReadNumber = {
+				raw: String(entityValue),
+				start: 0,
+				end: 0,
+				value: entityValue,
+				sentence: 0,
+				segment: 0,
+			}
+			if (this.#matchesFieldNumber(synthetic, fieldEntry)) return []
+			return [this.#buildNumericSwap(fieldEntry, synthetic, fields)]
+		})
+	}
+
+	#collectClauseSwaps(
+		text: string,
+		clause: { readonly text: string; readonly start: number; readonly end: number },
+		fields: ReadonlyArray<{
+			readonly field: FieldPath
+			readonly key: string
+			readonly label: string
+			readonly expected?: number | string | boolean
+			readonly validValues: ReadonlyArray<number | string | boolean>
+			readonly renderedStrings: readonly string[]
+			readonly renderedNumbers: readonly number[]
+		}>,
+		numbers: readonly ReadNumber[],
+		partOutcomes: ReadonlyMap<string, readonly number[]>,
+		partNames: readonly string[],
+	): readonly ReadbackSwap[] {
+		const rawAnchors = fields.flatMap((fieldEntry, fieldIndex) =>
+			this.#findPhraseSpans(clause.text, fieldEntry.label).map((span) => ({
+				fieldIndex,
+				fieldEntry,
+				start: clause.start + span.start,
+				end: clause.start + span.end,
+			})),
+		)
+		const partSpans = partNames.flatMap((name) =>
+			this.#findPhraseSpans(clause.text, name).map((span) => ({
+				lower: name.trim().toLowerCase(),
+				start: clause.start + span.start,
+				end: clause.start + span.end,
+			})),
+		)
+		const anchors = rawAnchors.filter(
+			(anchor) =>
+				!rawAnchors.some(
+					(other) =>
+						other !== anchor &&
+						other.start <= anchor.start &&
+						other.end >= anchor.end &&
+						(other.start < anchor.start || other.end > anchor.end),
+				) &&
+				!partSpans.some(
+					(outer) =>
+						outer.lower !== anchor.fieldEntry.label.trim().toLowerCase() &&
+						outer.start <= anchor.start &&
+						outer.end >= anchor.end &&
+						(outer.start < anchor.start || outer.end > anchor.end),
+				),
+		)
+		if (anchors.length === 0) return []
+		const clauseNumbers = numbers.filter(
+			(entry) =>
+				entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
+		)
+		const numericLinks = anchors.map((anchor, anchorIndex) => ({
+			anchorIndex,
+			anchor,
+			candidates: this.#findClauseNumericLinks(text, anchor, clauseNumbers),
+		}))
+		const numericClaims = this.#resolveClauseClaims(numericLinks, new Set(), new Set(), [])
+		const numericSwaps = numericClaims.flatMap(({ anchor, number }) => {
+			const { fieldEntry } = anchor
+			const numericValue = number.value
+			if (fieldEntry.expected === undefined || numericValue === undefined) return []
+			const partValues = partOutcomes.get(fieldEntry.label.trim().toLowerCase()) ?? []
+			const isColonPart =
+				text.slice(anchor.end, number.start).trim().startsWith(':') &&
+				partValues.some((value) => Math.abs(value - numericValue) <= 1e-9)
+			if (isColonPart) return []
+			if (isFiniteNumber(fieldEntry.expected)) {
+				if (this.#matchesFieldNumber(number, fieldEntry)) return []
+				return [this.#buildNumericSwap(fieldEntry, number, fields)]
+			}
+			const peer = this.#findNumericPeer(number, fieldEntry.key, fields)
+			return [
+				{
+					field: fieldEntry.field,
+					expected: fieldEntry.expected,
+					actual: numericValue,
+					...(peer === undefined ? {} : { peer }),
+				},
+			]
+		})
+		const scalarSwaps = anchors.flatMap((anchor) => {
+			if (isFiniteNumber(anchor.fieldEntry.expected)) return []
+			return this.#findNonNumericAnchorSwap(text, clause, anchor, fields)
+		})
+		return [...numericSwaps, ...scalarSwaps]
+	}
+
+	#findClauseNumericLinks(
+		text: string,
+		anchor: { readonly start: number; readonly end: number },
+		clauseNumbers: readonly ReadNumber[],
+	): ReadonlyArray<{
+		readonly numberIndex: number
+		readonly number: ReadNumber
+		readonly gap: number
+	}> {
+		const forwardCue = /^\s*(?::|=|\b(?:is|was|are|were|equals|at|of|to)\b)/i.test(
+			text.slice(anchor.end),
+		)
+		return clauseNumbers
+			.map((number, numberIndex) => ({ numberIndex, number }))
+			.filter(({ number }) => number.end <= anchor.start || number.start >= anchor.end)
+			.filter(({ number }) => !forwardCue || number.start >= anchor.end)
+			.filter(({ number }) => {
+				if (number.start >= anchor.end) {
+					const between = text.slice(anchor.end, number.start)
+					return /^(?:\s|=|:|\b(?:is|was|are|were|equals|of|at|to|a|an|the)\b)*$/i.test(between)
+				}
+				const between = text.slice(number.end, anchor.start)
+				const unit = number.unit === undefined ? '' : escapeRegExp(number.unit)
+				const stripped =
+					unit.length > 0 ? between.replace(new RegExp(`^\\s*${unit}s?\\b`, 'i'), '') : between
+				return /^(?:\s|=|:|\b(?:for|of)\b)*$/i.test(stripped)
+			})
+			.map(({ numberIndex, number }) => ({
+				numberIndex,
+				number,
+				gap: Math.max(number.start - anchor.end, anchor.start - number.end, 0),
+			}))
+			.toSorted((left, right) => left.gap - right.gap)
+	}
+
+	// Resolves anchor-to-number bindings inside one clause by unique-candidate unit propagation, then nearest distance.
+	#resolveClauseClaims<TAnchor extends { readonly start: number; readonly end: number }>(
+		entries: ReadonlyArray<{
+			readonly anchorIndex: number
+			readonly anchor: TAnchor
+			readonly candidates: ReadonlyArray<{
+				readonly numberIndex: number
+				readonly number: ReadNumber
+				readonly gap: number
+			}>
+		}>,
+		claimedAnchors: ReadonlySet<number>,
+		claimedNumbers: ReadonlySet<number>,
+		resolved: ReadonlyArray<{ readonly anchor: TAnchor; readonly number: ReadNumber }>,
+	): ReadonlyArray<{ readonly anchor: TAnchor; readonly number: ReadNumber }> {
+		const open = entries
+			.filter((entry) => !claimedAnchors.has(entry.anchorIndex))
+			.map((entry) => ({
+				...entry,
+				candidates: entry.candidates.filter(
+					(candidate) => !claimedNumbers.has(candidate.numberIndex),
+				),
+			}))
+			.filter((entry) => entry.candidates.length > 0)
+		if (open.length === 0) return resolved
+		const forced = open.find((entry) => entry.candidates.length === 1)
+		const chosen =
+			forced ??
+			open.reduce((best, current) => {
+				const bestGap = best.candidates[0]?.gap ?? Number.POSITIVE_INFINITY
+				const currentGap = current.candidates[0]?.gap ?? Number.POSITIVE_INFINITY
+				return currentGap < bestGap ? current : best
+			})
+		const top = chosen.candidates[0]
+		if (top === undefined) return resolved
+		const nextAnchors = new Set([...claimedAnchors, chosen.anchorIndex])
+		const nextNumbers = new Set([...claimedNumbers, top.numberIndex])
+		return this.#resolveClauseClaims(entries, nextAnchors, nextNumbers, [
+			...resolved,
+			{ anchor: chosen.anchor, number: top.number },
+		])
+	}
+
+	#buildNumericSwap(
+		fieldEntry: {
+			readonly field: FieldPath
+			readonly key: string
+			readonly expected?: number | string | boolean
+			readonly renderedStrings: readonly string[]
+		},
+		number: ReadNumber,
+		fields: ReadonlyArray<{
+			readonly field: FieldPath
+			readonly key: string
+			readonly expected?: number | string | boolean
+			readonly validValues: ReadonlyArray<number | string | boolean>
+			readonly renderedNumbers: readonly number[]
+		}>,
+	): ReadbackSwap {
+		const expected = fieldEntry.expected ?? 0
+		const rawValue = number.value ?? 0
+		const percentScaled =
+			number.percent === true &&
+			isFiniteNumber(expected) &&
+			Math.abs(expected) <= 1 &&
+			Math.abs(expected) > 0 &&
+			fieldEntry.renderedStrings.some((rendered) => rendered.includes('%'))
+		const actual = percentScaled ? roundTo(rawValue / 100, 12) : rawValue
+		const peer = this.#findNumericPeer(number, fieldEntry.key, fields)
+		return {
+			field: fieldEntry.field,
+			expected,
+			actual,
+			...(peer === undefined ? {} : { peer }),
+		}
+	}
+
+	#findNumericPeer(
+		number: ReadNumber,
+		ownKey: string,
+		fields: ReadonlyArray<{
+			readonly field: FieldPath
+			readonly key: string
+			readonly validValues: ReadonlyArray<number | string | boolean>
+			readonly renderedNumbers: readonly number[]
+		}>,
+	): FieldPath | undefined {
+		return fields.find((other) => other.key !== ownKey && this.#matchesFieldNumber(number, other))
+			?.field
+	}
+
+	#findNonNumericAnchorSwap(
+		text: string,
+		clause: { readonly start: number; readonly end: number },
+		anchor: {
+			readonly fieldEntry: {
+				readonly field: FieldPath
+				readonly key: string
+				readonly expected?: number | string | boolean
+				readonly validValues: ReadonlyArray<number | string | boolean>
+				readonly renderedStrings: readonly string[]
+			}
+			readonly start: number
+			readonly end: number
+		},
+		fields: ReadonlyArray<{
+			readonly field: FieldPath
+			readonly key: string
+			readonly expected?: number | string | boolean
+			readonly validValues: ReadonlyArray<number | string | boolean>
+			readonly renderedStrings: readonly string[]
+		}>,
+	): readonly ReadbackSwap[] {
+		const { fieldEntry } = anchor
+		if (fieldEntry.expected === undefined || isFiniteNumber(fieldEntry.expected)) return []
+		const tail = text.slice(anchor.end, clause.end)
+		const linkMatch = /^(?:\s*(?::|=)|\s+\b(?:is|was|are|were|equals)\b)\s*/i.exec(tail)
+		if (linkMatch === null) return []
+		const afterLink = tail.slice(linkMatch[0].length)
+		if (isBoolean(fieldEntry.expected)) {
+			const trueWords = [this.#lexicon.values.true, 'true']
+			const falseWords = [this.#lexicon.values.false, 'false']
+			const startsTrue = trueWords.some((word) => this.#startsWithPhrase(afterLink, word))
+			const startsFalse = falseWords.some((word) => this.#startsWithPhrase(afterLink, word))
+			if (!startsTrue && !startsFalse) return []
+			const observed = startsTrue
+			if (observed === fieldEntry.expected) return []
+			const peer = fields.find(
+				(other) => other.key !== fieldEntry.key && other.validValues.includes(observed),
+			)?.field
+			return [
+				{
+					field: fieldEntry.field,
+					expected: fieldEntry.expected,
+					actual: observed,
+					...(peer === undefined ? {} : { peer }),
+				},
+			]
+		}
+		if (
+			fieldEntry.renderedStrings.some((rendered) => this.#startsWithPhrase(afterLink, rendered))
+		) {
+			return []
+		}
+		const rival = fields.find(
+			(other) =>
+				other.key !== fieldEntry.key &&
+				isString(other.expected) &&
+				!fieldEntry.validValues.includes(other.expected) &&
+				other.renderedStrings.some((rendered) => this.#startsWithPhrase(afterLink, rendered)),
+		)
+		if (rival === undefined || rival.expected === undefined) return []
+		return [
+			{
+				field: fieldEntry.field,
+				expected: fieldEntry.expected,
+				actual: rival.expected,
+				peer: rival.field,
+			},
+		]
+	}
+
+	#startsWithPhrase(text: string, phrase: string): boolean {
+		const trimmed = phrase.trim()
+		if (trimmed.length === 0) return false
+		const spans = this.#findPhraseSpans(text, trimmed)
+		return spans.some((span) => span.start === 0)
+	}
+
+	// Evaluates verdict polarity across all reasoning and family modes while respecting custom lexicon wording.
+	#readPolarity(
+		normalized: string,
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		account: Account,
+		numbers: readonly ReadNumber[],
+	): ReadbackPolarity {
+		if (normalized.length === 0) return 'missing'
+		const clauses = this.#splitClauses(normalized)
+		const definitionName = account.name
+		const namedClauses = clauses.filter(
+			(clause) => this.#findPhraseSpans(clause.text, definitionName).length > 0,
+		)
+		const verdictClauses = namedClauses.length > 0 ? namedClauses : clauses
+		const childNames = this.#collectChildPartNames(definition, result, definitionName)
+		const topLevelClauses = clauses.filter(
+			(clause) =>
+				this.#findPhraseSpans(clause.text, definitionName).length > 0 ||
+				!childNames.some((child) => this.#findPhraseSpans(clause.text, child).length > 0),
+		)
+		const refusedStem = this.line('result.refused', { name: '' }).trim()
+		const refusedText = this.line('result.refused', { name: definitionName })
+		const isRefused = account.lines[0]?.text === refusedText
+		if (isRefused) {
+			return this.#readRefusedPolarity(
+				definition,
+				verdictClauses,
+				topLevelClauses,
+				numbers,
+				refusedStem,
+			)
+		}
+		if ('reasoning' in definition && 'reasoning' in result) {
+			if (definition.reasoning === 'logical' && result.reasoning === 'logical') {
+				return this.#readLogicalPolarity(
+					definition,
+					result,
+					account,
+					verdictClauses,
+					topLevelClauses,
+					normalized,
+					refusedStem,
+				)
+			}
+			if (definition.reasoning === 'quantitative' && result.reasoning === 'quantitative') {
+				return this.#readNumericVerdictPolarity(
+					definition,
+					result.value,
+					verdictClauses,
+					topLevelClauses,
+					numbers,
+					refusedStem,
+				)
+			}
+			if (definition.reasoning === 'symbolic' && result.reasoning === 'symbolic') {
+				return this.#readSymbolicPolarity(result, clauses, topLevelClauses, numbers, refusedStem)
+			}
+			if (definition.reasoning === 'deductive' && result.reasoning === 'deductive') {
+				return this.#readDeductivePolarity(
+					result,
+					account,
+					verdictClauses,
+					topLevelClauses,
+					numbers,
+					refusedStem,
+				)
+			}
+		}
+		if (!('reasoning' in definition) && !('reasoning' in result)) {
+			if ('passes' in definition && 'eligibility' in result && !('status' in result)) {
+				return this.#readQualificationPolarity(
+					result,
+					account,
+					verdictClauses,
+					topLevelClauses,
+					normalized,
+					refusedStem,
+				)
+			}
+			if ('lines' in definition && 'lines' in result && isFiniteNumber(result.total)) {
+				return this.#readNumericVerdictPolarity(
+					definition,
+					result.total,
+					verdictClauses,
+					topLevelClauses,
+					numbers,
+					refusedStem,
+				)
+			}
+			if ('qualification' in definition && 'status' in result) {
+				return this.#readProgramPolarity(
+					result,
+					account,
+					verdictClauses,
+					topLevelClauses,
+					clauses,
+					normalized,
+					refusedStem,
+				)
+			}
+		}
+		return 'missing'
+	}
+
+	#collectChildPartNames(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		definitionName: string,
+	): readonly string[] {
+		const own = definitionName.trim().toLowerCase()
+		const raw: readonly string[] =
+			'reasoning' in definition
+				? definition.reasoning === 'logical'
+					? definition.rules.map((rule) => renderName(rule, this.#lexicon.frames['value.quoted']))
+					: definition.reasoning === 'quantitative'
+						? definition.groups.flatMap((group) => [
+								renderName(group, this.#lexicon.frames['value.quoted']),
+								...group.factors.map((factor) =>
+									renderName(factor, this.#lexicon.frames['value.quoted']),
+								),
+							])
+						: []
+				: 'lines' in definition
+					? definition.lines.map((line) => renderName(line, this.#lexicon.frames['value.quoted']))
+					: 'qualification' in definition
+						? [
+								renderName(definition.qualification, this.#lexicon.frames['value.quoted']),
+								...(definition.rating === undefined
+									? []
+									: [
+											renderName(definition.rating, this.#lexicon.frames['value.quoted']),
+											...definition.rating.lines.map((line) =>
+												renderName(line, this.#lexicon.frames['value.quoted']),
+											),
+										]),
+							]
+						: 'passes' in definition
+							? Object.keys(
+									!('reasoning' in result) && 'scopes' in result ? result.scopes : {},
+								).map((scope) => findWord(this.#glossary.scopes, scope) ?? scope)
+							: []
+		return raw.filter((entry) => entry.trim().length > 0 && entry.trim().toLowerCase() !== own)
+	}
+
+	#combinePolarity(hasExpected: boolean, hasRival: boolean): ReadbackPolarity {
+		if (hasExpected && hasRival) return 'ambiguous'
+		if (hasExpected) return 'matched'
+		if (hasRival) return 'inverted'
+		return 'missing'
+	}
+
+	#hasRefusalCue(clauses: ReadonlyArray<{ readonly text: string }>, refusedStem: string): boolean {
+		const cues = [
+			refusedStem,
+			this.#lexicon.verdicts.unread,
+			'gave no answer',
+			'cannot be decided',
+			'no answer',
+			'unable to decide',
+		].filter((cue) => cue.length > 0)
+		return clauses.some((clause) =>
+			cues.some((cue) => this.#findPhraseSpans(clause.text, cue).length > 0),
+		)
+	}
+
+	#hasNegationBefore(clauseText: string, position: number): boolean {
+		const prefix = clauseText.slice(0, position)
+		return /\b(?:not|no|never|neither|nor|cannot|fails?\s+to|did\s+not|does\s+not|is\s+not|was\s+not|were\s+not|are\s+not)\b|n['’]t\b/i.test(
+			prefix,
+		)
+	}
+
+	// Matches labeled phrase candidates in one clause using longest-span masking and clause-local negation flipping.
+	#classifyClausePhrases<TBucket extends string>(
+		clauseText: string,
+		candidates: ReadonlyArray<{ readonly phrase: string; readonly bucket: TBucket }>,
+		flipBucket?: (bucket: TBucket) => TBucket | undefined,
+	): readonly TBucket[] {
+		const hits = candidates.flatMap((candidate) =>
+			this.#findPhraseSpans(clauseText, candidate.phrase).map((span) => ({
+				bucket: candidate.bucket,
+				start: span.start,
+				end: span.end,
+			})),
+		)
+		const kept = hits.filter(
+			(hit) =>
+				!hits.some(
+					(other) =>
+						other.start <= hit.start &&
+						other.end >= hit.end &&
+						(other.start < hit.start || other.end > hit.end),
+				),
+		)
+		return kept.map((hit) => {
+			if (flipBucket === undefined || !this.#hasNegationBefore(clauseText, hit.start)) {
+				return hit.bucket
+			}
+			return flipBucket(hit.bucket) ?? hit.bucket
+		})
+	}
+
+	#hasSubruleContradiction(account: Account, normalized: string): boolean {
+		const subrules = this.#collectDecisiveSubrules(account.lines)
+		const stateByName = new Map<string, readonly CheckState[]>(
+			[...new Set(subrules.map((entry) => entry.name.toLowerCase()))].map((lower) => [
+				lower,
+				subrules.filter((entry) => entry.name.toLowerCase() === lower).map((entry) => entry.state),
+			]),
+		)
+		return subrules.some((entry) => {
+			const states = stateByName.get(entry.name.toLowerCase()) ?? []
+			if (new Set(states).size !== 1) return false
+			const opposite = entry.state === 'met' ? this.#lexicon.rules.unmet : this.#lexicon.rules.met
+			const oppositeLine = this.line('rule.settled', { name: entry.name, verdict: opposite })
+			return this.#findPhraseSpans(normalized, oppositeLine).length > 0
+		})
+	}
+
+	#readDecisiveSubrule(
+		line: AccountLine,
+	): ReadonlyArray<{ readonly name: string; readonly state: CheckState }> {
+		if (
+			line.role === 'verdict' ||
+			line.source.rule === undefined ||
+			(line.state !== 'met' && line.state !== 'unmet')
+		) {
+			return []
+		}
+		const word = this.#lexicon.rules[line.state]
+		const suffix = ` ${word}`
+		return line.text.endsWith(suffix)
+			? [{ name: line.text.slice(0, line.text.length - suffix.length), state: line.state }]
+			: []
+	}
+
+	#collectDecisiveSubrules(
+		lines: readonly AccountLine[],
+	): ReadonlyArray<{ readonly name: string; readonly state: CheckState }> {
+		return lines
+			.filter((line) => line.decisive)
+			.flatMap((line) => [
+				...this.#readDecisiveSubrule(line),
+				...this.#collectDecisiveSubrules(line.lines),
+			])
+	}
+
+	#readRefusedPolarity(
+		definition: AccountDefinition,
+		verdictClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		topLevelClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		numbers: readonly ReadNumber[],
+		refusedStem: string,
+	): ReadbackPolarity {
+		const hasExpected =
+			this.#hasRefusalCue(topLevelClauses, refusedStem) ||
+			topLevelClauses.some(
+				(clause) => this.#findPhraseSpans(clause.text, this.#lexicon.missing).length > 0,
+			)
+		const positiveWords = [
+			this.#lexicon.verdicts.met,
+			this.#lexicon.verdicts.unmet,
+			...Object.values(this.#lexicon.eligibilities),
+			...Object.values(this.#lexicon.statuses),
+			'holds',
+			'does not hold',
+			'approved',
+			'denied',
+		].filter((word) => word.length > 0)
+		const hasPositiveWord = verdictClauses.some(
+			(clause) =>
+				!this.#hasRefusalCue([clause], refusedStem) &&
+				positiveWords.some((word) => this.#findPhraseSpans(clause.text, word).length > 0),
+		)
+		const hasNumericClaim =
+			(('reasoning' in definition &&
+				(definition.reasoning === 'quantitative' || definition.reasoning === 'symbolic')) ||
+				(!('reasoning' in definition) && 'lines' in definition)) &&
+			verdictClauses.some(
+				(clause) =>
+					!this.#hasRefusalCue([clause], refusedStem) &&
+					!this.#hasNegationBefore(clause.text, clause.text.length) &&
+					numbers.some(
+						(entry) =>
+							entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
+					),
+			)
+		const hasDerivedClaim =
+			'reasoning' in definition &&
+			definition.reasoning === 'deductive' &&
+			verdictClauses.some(
+				(clause) =>
+					!this.#hasRefusalCue([clause], refusedStem) &&
+					this.#findPhraseSpans(clause.text, this.line('result.derived', { count: '' }).trim())
+						.length > 0,
+			)
+		const hasRival = hasPositiveWord || hasNumericClaim || hasDerivedClaim
+		return this.#combinePolarity(hasExpected, hasRival)
+	}
+
+	#readLogicalPolarity(
+		definition: LogicalDefinition,
+		result: LogicalResult,
+		account: Account,
+		verdictClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		topLevelClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		normalized: string,
+		refusedStem: string,
+	): ReadbackPolarity {
+		const goal = findGoalRule(definition)
+		const goalResult =
+			goal === undefined ? undefined : result.rules.find((entry) => entry.id === goal.id)
+		if (goalResult === undefined) {
+			const metCount = result.rules.filter((entry) => entry.state === 'met').length
+			const hasRefusal = this.#hasRefusalCue(topLevelClauses, refusedStem)
+			const clauseNumbers = verdictClauses.flatMap((clause) => ({
+				clause,
+				readings: this.#scanReadbackNumbers(clause.text).flatMap((entry) =>
+					entry.value === undefined ? [] : [{ value: entry.value, start: entry.start }],
+				),
+			}))
+			const hasExpected = clauseNumbers.some(({ clause, readings }) =>
+				readings.some(
+					(reading) =>
+						Math.abs(reading.value - metCount) <= 1e-9 &&
+						!this.#hasNegationBefore(clause.text, reading.start),
+				),
+			)
+			const hasNegated = clauseNumbers.some(({ clause, readings }) =>
+				readings.some((reading) => this.#hasNegationBefore(clause.text, reading.start)),
+			)
+			const hasFlippedCount = clauseNumbers.some(({ readings }) => {
+				const first = readings[0]?.value
+				if (first === undefined) return false
+				return (metCount > 0 && first === 0) || (metCount === 0 && first > 0)
+			})
+			const hasRival =
+				hasRefusal ||
+				hasNegated ||
+				hasFlippedCount ||
+				this.#hasSubruleContradiction(account, normalized)
+			return this.#combinePolarity(hasExpected, hasRival)
+		}
+		const rawCandidates: ReadonlyArray<{
+			readonly phrase: string
+			readonly bucket: 'met' | 'unmet' | 'unread'
+		}> = [
+			{ phrase: this.#lexicon.verdicts.met, bucket: 'met' },
+			{ phrase: this.#lexicon.verdicts.unmet, bucket: 'unmet' },
+			{ phrase: this.#lexicon.verdicts.unread, bucket: 'unread' },
+			{ phrase: refusedStem, bucket: 'unread' },
+			{ phrase: 'holds', bucket: 'met' },
+			{ phrase: 'passed', bucket: 'met' },
+			{ phrase: 'passes', bucket: 'met' },
+			{ phrase: 'approved', bucket: 'met' },
+			{ phrase: 'qualified', bucket: 'met' },
+			{ phrase: 'eligible', bucket: 'met' },
+			{ phrase: 'does not hold', bucket: 'unmet' },
+			{ phrase: 'did not hold', bucket: 'unmet' },
+			{ phrase: 'never holds', bucket: 'unmet' },
+			{ phrase: 'fails to hold', bucket: 'unmet' },
+			{ phrase: 'not hold', bucket: 'unmet' },
+			{ phrase: 'fails', bucket: 'unmet' },
+			{ phrase: 'failed', bucket: 'unmet' },
+			{ phrase: 'rejected', bucket: 'unmet' },
+			{ phrase: 'denied', bucket: 'unmet' },
+			{ phrase: 'ineligible', bucket: 'unmet' },
+			{ phrase: 'not eligible', bucket: 'unmet' },
+			{ phrase: 'unmet', bucket: 'unmet' },
+			{ phrase: 'not met', bucket: 'unmet' },
+			{ phrase: 'cannot be decided', bucket: 'unread' },
+			{ phrase: 'gave no answer', bucket: 'unread' },
+			{ phrase: 'undecided', bucket: 'unread' },
+		]
+		const verdictCandidates = rawCandidates.filter((entry) => entry.phrase.trim().length > 0)
+		const buckets = topLevelClauses.flatMap((clause) =>
+			this.#classifyClausePhrases(clause.text, verdictCandidates, (bucket) =>
+				bucket === 'met' ? 'unmet' : bucket === 'unmet' ? 'met' : undefined,
+			),
+		)
+		const hasExpected = buckets.includes(goalResult.state)
+		const hasRival =
+			buckets.some((bucket) => bucket !== goalResult.state) ||
+			this.#hasSubruleContradiction(account, normalized)
+		return this.#combinePolarity(hasExpected, hasRival)
+	}
+
+	#readNumericVerdictPolarity(
+		definition: AccountDefinition,
+		total: number,
+		verdictClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		topLevelClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		numbers: readonly ReadNumber[],
+		refusedStem: string,
+	): ReadbackPolarity {
+		const unit = findWord(this.#glossary.values, definition.id)
+		const rendered = this.#writeNumber(unit, total)
+		const renderedNumbers = this.#scanReadbackNumbers(rendered).flatMap((entry) =>
+			entry.value === undefined ? [] : [entry.value],
+		)
+		const hasRefusal = this.#hasRefusalCue(topLevelClauses, refusedStem)
+		const verdictNumbers = verdictClauses.flatMap((clause) =>
+			numbers
+				.filter(
+					(entry) =>
+						entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
+				)
+				.map((entry) => ({
+					clause,
+					value: entry.value ?? 0,
+					offset: entry.start - clause.start,
+				})),
+		)
+		const matchesTarget = verdictNumbers.filter(
+			(reading) =>
+				Math.abs(reading.value - total) <= 1e-9 ||
+				renderedNumbers.some((renderedValue) => Math.abs(reading.value - renderedValue) <= 1e-9),
+		)
+		const hasExpected =
+			matchesTarget.some(
+				(reading) => !this.#hasNegationBefore(reading.clause.text, reading.offset),
+			) ||
+			verdictClauses.some((clause) =>
+				this.#findPhraseSpans(clause.text, rendered).some(
+					(span) => !this.#hasNegationBefore(clause.text, span.start),
+				),
+			)
+		const hasNegated = verdictNumbers.some((reading) =>
+			this.#hasNegationBefore(reading.clause.text, reading.offset),
+		)
+		const hasSignFlip =
+			total !== 0 &&
+			verdictNumbers.some(
+				(reading) =>
+					Math.abs(reading.value + total) <= 1e-9 ||
+					renderedNumbers.some(
+						(renderedValue) =>
+							renderedValue !== 0 && Math.abs(reading.value + renderedValue) <= 1e-9,
+					),
+			)
+		return this.#combinePolarity(hasExpected, hasRefusal || hasNegated || hasSignFlip)
+	}
+
+	#readSymbolicPolarity(
+		result: SymbolicResult,
+		clauses: ReadonlyArray<{ readonly text: string; readonly start: number; readonly end: number }>,
+		topLevelClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		numbers: readonly ReadNumber[],
+		refusedStem: string,
+	): ReadbackPolarity {
+		const hasRefusal = this.#hasRefusalCue(topLevelClauses, refusedStem)
+		const outcomes = Object.entries(result.solutions).map(([target, value]) => {
+			const label = this.label(target)
+			const matchedClauses = clauses.filter(
+				(clause) => this.#findPhraseSpans(clause.text, label).length > 0,
+			)
+			const scoped = matchedClauses.length > 0 ? matchedClauses : clauses
+			const rendered = this.value(target, value)
+			const renderedNumbers = this.#scanReadbackNumbers(rendered).flatMap((entry) =>
+				entry.value === undefined ? [] : [entry.value],
+			)
+			const scopedNumbers = scoped.flatMap((clause) =>
+				numbers
+					.filter(
+						(entry) =>
+							entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
+					)
+					.map((entry) => ({
+						clause,
+						value: entry.value ?? 0,
+						offset: entry.start - clause.start,
+					})),
+			)
+			const matched = scopedNumbers.some(
+				(reading) =>
+					(Math.abs(reading.value - value) <= 1e-9 ||
+						renderedNumbers.some(
+							(renderedValue) => Math.abs(reading.value - renderedValue) <= 1e-9,
+						)) &&
+					!this.#hasNegationBefore(reading.clause.text, reading.offset),
+			)
+			const negated = scopedNumbers.some((reading) =>
+				this.#hasNegationBefore(reading.clause.text, reading.offset),
+			)
+			const flipped =
+				value !== 0 &&
+				scopedNumbers.some(
+					(reading) =>
+						Math.abs(reading.value + value) <= 1e-9 ||
+						renderedNumbers.some(
+							(renderedValue) =>
+								renderedValue !== 0 && Math.abs(reading.value + renderedValue) <= 1e-9,
+						),
+				)
+			return { matched, rival: negated || flipped }
+		})
+		const hasExpected = outcomes.length > 0 && outcomes.every((entry) => entry.matched)
+		const hasPartial = outcomes.some((entry) => entry.matched)
+		const hasRival = hasRefusal || outcomes.some((entry) => entry.rival)
+		return this.#combinePolarity(hasExpected || (hasPartial && hasRival), hasRival)
+	}
+
+	#readDeductivePolarity(
+		result: DeductiveResult,
+		account: Account,
+		verdictClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		topLevelClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		numbers: readonly ReadNumber[],
+		refusedStem: string,
+	): ReadbackPolarity {
+		const hasRefusal = this.#hasRefusalCue(topLevelClauses, refusedStem)
+		const proved = result.proof !== undefined && result.derived.length === 1
+		if (proved) {
+			const expectedText = account.lines[0]?.text ?? ''
+			const hasExpected = verdictClauses.some((clause) =>
+				this.#findPhraseSpans(clause.text, expectedText).some(
+					(span) => !this.#hasNegationBefore(clause.text, span.start),
+				),
+			)
+			const hasNegated = verdictClauses.some(
+				(clause) =>
+					this.#hasNegationBefore(clause.text, clause.text.length) &&
+					!this.#hasNegationBefore(expectedText, expectedText.length),
+			)
+			return this.#combinePolarity(hasExpected, hasRefusal || hasNegated)
+		}
+		const expectedCount = result.derived.length
+		const verdictNumbers = verdictClauses.flatMap((clause) =>
+			numbers
+				.filter(
+					(entry) =>
+						entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
+				)
+				.map((entry) => ({
+					clause,
+					value: entry.value ?? 0,
+					offset: entry.start - clause.start,
+				})),
+		)
+		const hasExpected = verdictNumbers.some(
+			(reading) =>
+				Math.abs(reading.value - expectedCount) <= 1e-9 &&
+				!this.#hasNegationBefore(reading.clause.text, reading.offset),
+		)
+		const hasNegated = verdictNumbers.some((reading) =>
+			this.#hasNegationBefore(reading.clause.text, reading.offset),
+		)
+		const hasFlippedCount = verdictNumbers.some(
+			(reading) =>
+				(expectedCount > 0 && reading.value === 0) || (expectedCount === 0 && reading.value > 0),
+		)
+		return this.#combinePolarity(hasExpected, hasRefusal || hasNegated || hasFlippedCount)
+	}
+
+	#readQualificationPolarity(
+		result: FamilyQualificationResult,
+		account: Account,
+		verdictClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		topLevelClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		normalized: string,
+		refusedStem: string,
+	): ReadbackPolarity {
+		const expectedKey = result.eligibility
+		const expectedWord = this.phrase('eligibilities', expectedKey)
+		const candidates: ReadonlyArray<{ readonly phrase: string; readonly bucket: string }> = [
+			{ phrase: this.#lexicon.eligibilities.eligible, bucket: 'eligible' },
+			{ phrase: this.#lexicon.eligibilities.ineligible, bucket: 'ineligible' },
+			{ phrase: this.#lexicon.eligibilities.referral, bucket: 'referral' },
+			...(expectedWord !== this.#lexicon.eligibilities.eligible &&
+			expectedWord !== this.#lexicon.eligibilities.ineligible &&
+			expectedWord !== this.#lexicon.eligibilities.referral
+				? [{ phrase: expectedWord, bucket: expectedKey }]
+				: []),
+			{ phrase: 'eligible', bucket: 'eligible' },
+			{ phrase: 'approved', bucket: 'eligible' },
+			{ phrase: 'qualified', bucket: 'eligible' },
+			{ phrase: 'not eligible', bucket: 'ineligible' },
+			{ phrase: 'ineligible', bucket: 'ineligible' },
+			{ phrase: 'denied', bucket: 'ineligible' },
+			{ phrase: 'rejected', bucket: 'ineligible' },
+			{ phrase: 'referred for review', bucket: 'referral' },
+			{ phrase: 'referred', bucket: 'referral' },
+		].filter((entry) => entry.phrase.trim().length > 0)
+		const buckets = verdictClauses.flatMap((clause) =>
+			this.#classifyClausePhrases(clause.text, candidates, (bucket) =>
+				bucket === 'eligible' ? 'ineligible' : bucket === 'ineligible' ? 'eligible' : undefined,
+			),
+		)
+		const hasExpected = buckets.includes(expectedKey)
+		const hasRival =
+			buckets.some((bucket) => bucket !== expectedKey) ||
+			this.#hasRefusalCue(topLevelClauses, refusedStem) ||
+			this.#hasSubruleContradiction(account, normalized)
+		return this.#combinePolarity(hasExpected, hasRival)
+	}
+
+	#readProgramPolarity(
+		result: FamilyProgramResult,
+		account: Account,
+		verdictClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		topLevelClauses: ReadonlyArray<{
+			readonly text: string
+			readonly start: number
+			readonly end: number
+		}>,
+		clauses: ReadonlyArray<{ readonly text: string; readonly start: number; readonly end: number }>,
+		normalized: string,
+		refusedStem: string,
+	): ReadbackPolarity {
+		const expectedStatus = result.status
+		const expectedWord = this.phrase('statuses', expectedStatus)
+		const statusCandidates: ReadonlyArray<{ readonly phrase: string; readonly bucket: string }> = [
+			{ phrase: this.#lexicon.statuses.eligible, bucket: 'eligible' },
+			{ phrase: this.#lexicon.statuses.ineligible, bucket: 'ineligible' },
+			{ phrase: this.#lexicon.statuses.referral, bucket: 'referral' },
+			{ phrase: this.#lexicon.statuses.incomplete, bucket: 'incomplete' },
+			{ phrase: this.#lexicon.statuses.conditional, bucket: 'conditional' },
+			{ phrase: this.#lexicon.statuses.unrated, bucket: 'unrated' },
+			...(!Object.values(this.#lexicon.statuses).includes(expectedWord)
+				? [{ phrase: expectedWord, bucket: expectedStatus }]
+				: []),
+			{ phrase: 'eligible with conditions', bucket: 'conditional' },
+			{ phrase: 'not fully rated', bucket: 'unrated' },
+			{ phrase: 'referred for review', bucket: 'referral' },
+			{ phrase: 'not eligible', bucket: 'ineligible' },
+			{ phrase: 'ineligible', bucket: 'ineligible' },
+			{ phrase: 'incomplete', bucket: 'incomplete' },
+			{ phrase: 'eligible', bucket: 'eligible' },
+		].filter((entry) => entry.phrase.trim().length > 0)
+		const statusBuckets = verdictClauses.flatMap((clause) =>
+			this.#classifyClausePhrases(clause.text, statusCandidates, (bucket) =>
+				bucket === 'eligible' ? 'ineligible' : bucket === 'ineligible' ? 'eligible' : undefined,
+			),
+		)
+		const dispositionRival =
+			result.disposition === undefined
+				? false
+				: this.#hasDispositionContradiction(result.disposition, clauses)
+		const hasExpected = statusBuckets.includes(expectedStatus)
+		const hasRival =
+			statusBuckets.some((bucket) => bucket !== expectedStatus) ||
+			dispositionRival ||
+			this.#hasRefusalCue(topLevelClauses, refusedStem) ||
+			this.#hasSubruleContradiction(account, normalized)
+		return this.#combinePolarity(hasExpected, hasRival)
+	}
+
+	#hasDispositionContradiction(
+		expectedDisposition: string,
+		clauses: ReadonlyArray<{ readonly text: string }>,
+	): boolean {
+		const candidates: ReadonlyArray<{ readonly phrase: string; readonly bucket: string }> = [
+			{ phrase: this.#lexicon.dispositions.approved, bucket: 'approved' },
+			{ phrase: this.#lexicon.dispositions.denied, bucket: 'denied' },
+			{ phrase: this.#lexicon.dispositions.submitted, bucket: 'submitted' },
+			{ phrase: 'submitted for review', bucket: 'submitted' },
+			{ phrase: 'approved', bucket: 'approved' },
+			{ phrase: 'denied', bucket: 'denied' },
+		].filter((entry) => entry.phrase.trim().length > 0)
+		const buckets = clauses.flatMap((clause) =>
+			this.#classifyClausePhrases(clause.text, candidates, (bucket) =>
+				bucket === 'approved' ? 'denied' : bucket === 'denied' ? 'approved' : undefined,
+			),
+		)
+		return buckets.some((bucket) => bucket !== expectedDisposition)
 	}
 }

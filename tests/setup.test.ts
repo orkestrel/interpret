@@ -93,6 +93,10 @@ import {
 	buildInterpretation,
 	buildInterpretSolvedDefinition,
 	buildLoanRecipe,
+	buildReadbackCleanCorpus,
+	buildReadbackLabelMutations,
+	buildReadbackPolarityMutations,
+	buildReadbackSwapMutations,
 	buildStatisticsRecipe,
 	buildSymbolicTrees,
 	buildWorkshopArea,
@@ -2111,5 +2115,41 @@ describe('remaining setup helpers and matrix builders', () => {
 		} finally {
 			for (const interpret of instances) interpret.destroy()
 		}
+	})
+})
+
+describe('buildReadbackCleanCorpus', () => {
+	it('builds at least 1,000 narrated accounts evenly across all four verification domains', () => {
+		const corpus = buildReadbackCleanCorpus()
+		expect(corpus.length).toBeGreaterThanOrEqual(1000)
+		expect(corpus.filter((entry) => entry.domain === 'qualification')).toHaveLength(260)
+		expect(corpus.filter((entry) => entry.domain === 'rating')).toHaveLength(260)
+		expect(corpus.filter((entry) => entry.domain === 'allocation')).toHaveLength(260)
+		expect(corpus.filter((entry) => entry.domain === 'reconciliation')).toHaveLength(260)
+	})
+})
+
+describe('buildReadbackPolarityMutations', () => {
+	it('builds at least 300 polarity inversion and contradiction mutations', () => {
+		const mutations = buildReadbackPolarityMutations()
+		expect(mutations.length).toBeGreaterThanOrEqual(300)
+		expect(mutations.some((entry) => entry.kind === 'inverted')).toBe(true)
+		expect(mutations.some((entry) => entry.kind === 'ambiguous')).toBe(true)
+	})
+})
+
+describe('buildReadbackSwapMutations', () => {
+	it('builds at least 300 same-sentence two-field value swap mutations', () => {
+		const mutations = buildReadbackSwapMutations()
+		expect(mutations.length).toBeGreaterThanOrEqual(300)
+		expect(mutations.every((entry) => entry.firstField !== entry.secondField)).toBe(true)
+	})
+})
+
+describe('buildReadbackLabelMutations', () => {
+	it('builds at least 300 dropped field label mutations', () => {
+		const mutations = buildReadbackLabelMutations()
+		expect(mutations.length).toBeGreaterThanOrEqual(300)
+		expect(mutations.some((entry) => entry.droppedField === 'fee')).toBe(true)
 	})
 })

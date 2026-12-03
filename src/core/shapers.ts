@@ -11,6 +11,7 @@ import {
 	recordShape,
 	shapeShape,
 	stringShape,
+	unionShape,
 } from '@orkestrel/contract'
 import {
 	CHECK_STATES,
@@ -32,6 +33,7 @@ import {
 	NUMBER_REFUSAL_REASONS,
 	NUMBER_REFUSAL_LIMIT,
 	PROVENANCE_CATEGORIES,
+	READBACK_POLARITIES,
 } from './constants.js'
 
 // A recipe, an interpretation, an amendment, and an account as shapes, so they reach an LLM, a tool,
@@ -249,6 +251,25 @@ export const accountShape: ContractShape = objectShape({
 	name: stringShape(),
 	success: optionalShape(booleanShape()),
 	lines: arrayShape(createAccountLineShape()),
+})
+
+/** Describes a `ReadbackResult`. */
+export const readbackResultShape: ContractShape = objectShape({
+	passed: booleanShape(),
+	polarity: literalShape(READBACK_POLARITIES),
+	values: objectShape({
+		missing: arrayShape(fieldPathShape),
+		swaps: arrayShape(
+			objectShape({
+				field: fieldPathShape,
+				expected: unionShape(numberShape(), stringShape(), booleanShape()),
+				actual: unionShape(numberShape(), stringShape(), booleanShape()),
+				peer: optionalShape(fieldPathShape),
+			}),
+		),
+		unexpected: arrayShape(numberShape()),
+	}),
+	labels: arrayShape(fieldPathShape),
 })
 
 /** Describes an `EntityInput`. */

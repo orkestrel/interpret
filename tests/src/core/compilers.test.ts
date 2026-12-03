@@ -1,8 +1,29 @@
 import { arrayShape, numberShape, objectShape, preview } from '@orkestrel/contract'
-import { assignEntities, compileEntities, scanNumbers, NUMBER_REFUSAL_LIMIT } from '@src/core'
+import {
+	createAtom,
+	createLogicalDefinition,
+	createLogicalReasoner,
+	createRule,
+} from '@orkestrel/reason'
+import { captureError } from '@orkestrel/test'
+import {
+	assignEntities,
+	compileEntities,
+	INTERPRET_TEXT_LIMIT,
+	isInterpretError,
+	isReadbackResult,
+	NUMBER_REFUSAL_LIMIT,
+	readbackResultContract,
+	scanAccountNarration,
+	scanNumbers,
+} from '@src/core'
 import { describe, expect, it } from 'vitest'
 import {
 	ADMITTED_CLAIMS,
+	buildReadbackCleanCorpus,
+	buildReadbackLabelMutations,
+	buildReadbackPolarityMutations,
+	buildReadbackSwapMutations,
 	NEIGHBOR_FORMS,
 	PRECEDING_NEIGHBORS,
 	OPEN_SHAPE,
@@ -1137,5 +1158,128 @@ describe('compileEntities', () => {
 			['years', 2],
 		])
 		expect(result.refusals).toBeUndefined()
+	})
+})
+
+describe('scanAccountNarration', () => {
+	const cleanCorpus = buildReadbackCleanCorpus()
+	const polarityMutations = buildReadbackPolarityMutations()
+	const swapMutations = buildReadbackSwapMutations()
+	const labelMutations = buildReadbackLabelMutations()
+
+	it.each(['qualification', 'rating', 'allocation', 'reconciliation'])(
+		'passes all 260 clean %s narrator outputs with zero false rejections',
+		(domain) => {
+			expect(cleanCorpus.length).toBeGreaterThanOrEqual(1000)
+			const subset = cleanCorpus.filter((entry) => entry.domain === domain)
+			expect(subset).toHaveLength(260)
+			const evaluated = subset.map((entry) => {
+				const outcome = scanAccountNarration(entry.text, entry.definition, entry.result, {
+					...entry.options,
+					subject: entry.subject,
+				})
+				return {
+					id: entry.id,
+					domain: entry.domain,
+					outcome,
+					text: entry.text,
+					validContract: isReadbackResult(outcome) && readbackResultContract.is(outcome),
+				}
+			})
+			const rejected = evaluated.filter(
+				({ outcome, validContract }) =>
+					!outcome.passed ||
+					outcome.polarity !== 'matched' ||
+					outcome.values.missing.length > 0 ||
+					outcome.values.swaps.length > 0 ||
+					outcome.values.unexpected.length > 0 ||
+					outcome.labels.length > 0 ||
+					!validContract,
+			)
+			expect(rejected).toEqual([])
+		},
+	)
+
+	it('rejects all 320 planted polarity inversions and contradictions with zero false passes', () => {
+		expect(polarityMutations.length).toBeGreaterThanOrEqual(300)
+		const evaluated = polarityMutations.map((entry) => ({
+			id: entry.id,
+			kind: entry.kind,
+			text: entry.text,
+			outcome: scanAccountNarration(entry.text, entry.definition, entry.result, {
+				...entry.options,
+				subject: entry.subject,
+			}),
+		}))
+		const missed = evaluated.filter(
+			({ outcome }) =>
+				outcome.passed || (outcome.polarity !== 'inverted' && outcome.polarity !== 'ambiguous'),
+		)
+		expect(missed).toEqual([])
+	})
+
+	it('rejects all 320 planted same-sentence two-field value swaps with zero false passes', () => {
+		expect(swapMutations.length).toBeGreaterThanOrEqual(300)
+		const evaluated = swapMutations.map((entry) => ({
+			id: entry.id,
+			text: entry.text,
+			outcome: scanAccountNarration(entry.text, entry.definition, entry.result, {
+				...entry.options,
+				subject: entry.subject,
+			}),
+		}))
+		const missed = evaluated.filter(
+			({ outcome }) =>
+				outcome.passed ||
+				outcome.values.swaps.length === 0 ||
+				!outcome.values.swaps.some((swap) => swap.peer !== undefined),
+		)
+		expect(missed).toEqual([])
+	})
+
+	it('rejects all 320 planted dropped field labels with zero false passes and permits opt-out', () => {
+		expect(labelMutations.length).toBeGreaterThanOrEqual(300)
+		const evaluated = labelMutations.map((entry) => ({
+			id: entry.id,
+			droppedField: entry.droppedField,
+			text: entry.text,
+			outcome: scanAccountNarration(entry.text, entry.definition, entry.result, {
+				...entry.options,
+				subject: entry.subject,
+			}),
+			optedOut: scanAccountNarration(entry.text, entry.definition, entry.result, {
+				...entry.options,
+				subject: entry.subject,
+				labels: false,
+			}),
+		}))
+		const missed = evaluated.filter(
+			({ droppedField, outcome, optedOut }) =>
+				outcome.passed || !outcome.labels.includes(droppedField) || optedOut.labels.length > 0,
+		)
+		expect(missed).toEqual([])
+	})
+
+	it('throws coded InterpretError for TEXT_LIMIT, LEXICON, and GLOSSARY violations', () => {
+		const definition = createLogicalDefinition('limit-check', 'Limit check', [
+			createRule('ok', [createAtom('age', 'from', 18)], createAtom('approved', 'equals', true)),
+		])
+		const result = createLogicalReasoner().reason({ age: 25 }, definition)
+		const overLimit = captureError(() =>
+			scanAccountNarration('a'.repeat(INTERPRET_TEXT_LIMIT + 1), definition, result),
+		)
+		const badLexicon = captureError(() =>
+			scanAccountNarration('Limit check holds', definition, result, {
+				lexicon: { verdicts: { met: '' } },
+			}),
+		)
+		const badGlossary = captureError(() =>
+			scanAccountNarration('Limit check holds', definition, result, {
+				glossary: { labels: { age: '' } },
+			}),
+		)
+		expect(isInterpretError(overLimit) && overLimit.code === 'TEXT_LIMIT').toBe(true)
+		expect(isInterpretError(badLexicon) && badLexicon.code === 'LEXICON').toBe(true)
+		expect(isInterpretError(badGlossary) && badGlossary.code === 'GLOSSARY').toBe(true)
 	})
 })

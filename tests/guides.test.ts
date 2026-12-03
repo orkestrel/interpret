@@ -2,7 +2,7 @@
 // this repo's own `guides/README.md` manifest. The constants that follow are this
 // package's own, as is the executed section that closes the file.
 
-import type { Recipe } from '@src/core'
+import type { Glossary, Recipe } from '@src/core'
 import { GuideCommand } from '@orkestrel/guide/server'
 import { readInventory } from '@orkestrel/test/server'
 import { createVitest } from 'vitest/node'
@@ -130,6 +130,7 @@ await new GuideCommand({
 		isInterpretation,
 		isInterpretError,
 		isProvenance,
+		isReadbackResult,
 		isStageFailure,
 		isStageRecord,
 		isRecipe,
@@ -140,12 +141,14 @@ await new GuideCommand({
 		projectInterpretation,
 		NUMBER_PATTERN,
 		parseRecipe,
+		readbackResultContract,
 		RecordManager,
 		refusalToSource,
 		renderAccount,
 		renderRefusal,
 		renderSubject,
 		resolveExpression,
+		scanAccountNarration,
 		scoreRecipe,
 		setField,
 		tokenize,
@@ -2219,6 +2222,57 @@ await new GuideCommand({
 			context.clear()
 			expect(context.previous()).toEqual([])
 			context.destroy()
+		})
+
+		it('executes the verify-a-narrated-account fence', () => {
+			const glossary: Glossary = {
+				labels: { age: 'Age', cost: 'Cost' },
+				units: { age: 'plain', cost: 'money' },
+				formats: { money: { style: 'currency', currency: 'USD' } },
+			}
+			const narrator = createNarrator({ glossary })
+			const definition = createLogicalDefinition('loan', 'Loan', [
+				createRule(
+					'approve',
+					[createAtom('age', 'from', 18), createAtom('cost', 'to', 1250)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Approval' },
+				),
+			])
+			const subject = { age: 30, cost: 900 }
+			const result = createLogicalReasoner().reason(subject, definition)
+			const text = renderAccount(narrator.narrate(definition, result))
+
+			const clean = narrator.verify(text, definition, result, { subject })
+			expect(clean.passed).toBe(true)
+			expect(clean.polarity).toBe('matched')
+			expect(isReadbackResult(clean)).toBe(true)
+			expect(readbackResultContract.is(clean)).toBe(true)
+
+			const inverted = narrator.verify(
+				text.replace('Loan holds', 'Loan does not hold'),
+				definition,
+				result,
+			)
+			expect(inverted.passed).toBe(false)
+			expect(inverted.polarity).toBe('inverted')
+
+			const swapped = scanAccountNarration(
+				'Loan holds: Age is $900.00 and Cost is 30',
+				definition,
+				result,
+				{ glossary, subject },
+			)
+			expect(swapped.passed).toBe(false)
+			expect(swapped.values.swaps).toHaveLength(2)
+			expect(swapped.values.swaps[0]?.peer).toBe('cost')
+
+			const unlabeled = narrator.verify('Loan holds: 30 and $900.00', definition, result)
+			expect(unlabeled.passed).toBe(false)
+			expect(unlabeled.labels).toEqual(['age', 'cost'])
+			expect(
+				narrator.verify('Loan holds: 30 and $900.00', definition, result, { labels: false }).passed,
+			).toBe(true)
 		})
 
 		it('interprets, looks up, lists, and removes via `InterpretInterface`', () => {

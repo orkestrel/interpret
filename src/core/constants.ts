@@ -9,6 +9,7 @@ import type {
 	NumberUnreadable,
 	NumberRefusalReason,
 	ProvenanceCategory,
+	ReadbackPolarity,
 } from './types.js'
 
 // Frozen default data for the interprets module — the sole home for its
@@ -491,6 +492,14 @@ export const ACCOUNT_ROLES: readonly AccountRole[] = Object.freeze([
 	'reason',
 	'condition',
 	'step',
+])
+
+/** Lists every `ReadbackPolarity` literal, frozen. */
+export const READBACK_POLARITIES: readonly ReadbackPolarity[] = Object.freeze([
+	'matched',
+	'inverted',
+	'missing',
+	'ambiguous',
 ])
 
 /** Lists every `word` a `GlossaryGap` names, frozen. */
