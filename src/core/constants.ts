@@ -538,6 +538,34 @@ export const READBACK_CONTRACTIONS: Readonly<Record<string, string>> = Object.fr
 	"shouldn't": 'should not',
 })
 
+/** Holds the currency symbol and code prefix pattern shared by read-back literal scanning. */
+export const READBACK_CURRENCY_PREFIX: string =
+	'(?:us\\$|c\\$|a\\$|usd|\\$|\\u20ac|\\u00a3|\\u00a5)'
+
+/** Holds the dot-decimal numeric digit pattern for `parseLiteralNumber`. */
+export const READBACK_STANDARD_DIGITS: string = '(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?|\\.\\d+'
+
+/** Holds the comma-decimal numeric digit pattern for `parseLiteralNumber`. */
+export const READBACK_LOCALIZED_DIGITS: string = '(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,\\d+)?'
+
+/**
+ * Holds the pattern matching dot-grouped comma-decimal numbers (such as `1.234,56`) during
+ * localized read-back scanning.
+ *
+ * @remarks
+ * Carries the global flag, so every call site builds a fresh `RegExp` from it.
+ */
+export const READBACK_GROUPED_COMMA_PATTERN: RegExp = new RegExp(
+	`(?<![\\d.,])[+-]?\\s*(?:${READBACK_CURRENCY_PREFIX}\\s*)?[+-]?\\s*\\d{1,3}(?:\\.\\d{3})+,\\d+(?:\\s*%|\\s*\\b(?:percent|pct)\\b)?(?![\\d.,])`,
+	'gi',
+)
+
+/** Holds the pattern matching a leading minus sign and optional currency symbol before a formatted amount. */
+export const READBACK_NEGATIVE_PREFIX_PATTERN: RegExp = new RegExp(
+	`[-−]\\s*(?:${READBACK_CURRENCY_PREFIX}\\s*)?$`,
+	'i',
+)
+
 /** Lists every `word` a `GlossaryGap` names, frozen. */
 export const GAP_WORDS: ReadonlyArray<GlossaryGap['word']> = Object.freeze([
 	'label',

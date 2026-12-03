@@ -5947,5 +5947,25 @@ describe('Narrator', () => {
 				['delta', 'balance'],
 			])
 		})
+
+		it('rejects a sign-flipped quantitative verdict as inverted rather than ambiguous', () => {
+			const narrator = new Narrator({
+				glossary: {
+					labels: { nightly: 'Nightly fee' },
+					units: { nightly: 'money' },
+					values: { stay: 'money' },
+					formats: { money: { style: 'currency', currency: 'USD' } },
+				},
+			})
+			const definition = createQuantitativeDefinition('stay', 'Stay quote', [
+				createFactorGroup('g', 'sum', [createFieldFactor('f', 'nightly', { name: 'Berth' })]),
+			])
+			const subject = { nightly: 70 }
+			const result = REASON.reason(subject, definition)
+			const verified = narrator.verify('Stay quote: -$70.00', definition, result, { subject })
+			expect(verified.passed).toBe(false)
+			expect(verified.polarity).toBe('inverted')
+			expect(verified.values.unexpected).toEqual([-70])
+		})
 	})
 })

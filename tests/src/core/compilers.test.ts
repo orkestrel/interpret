@@ -1204,7 +1204,7 @@ describe('scanAccountNarration', () => {
 	)
 
 	it('rejects all 360 planted polarity inversions and contradictions with exact polarity and zero false passes', () => {
-		expect(polarityMutations.length).toBeGreaterThanOrEqual(300)
+		expect(polarityMutations).toHaveLength(360)
 		const evaluated = polarityMutations.map((entry) => ({
 			id: entry.id,
 			kind: entry.kind,
@@ -1221,11 +1221,11 @@ describe('scanAccountNarration', () => {
 	})
 
 	it('rejects all 320 planted two-field value swaps naming both swapped fields and mutual peers with zero false passes', () => {
-		expect(swapMutations.length).toBeGreaterThanOrEqual(300)
+		expect(swapMutations).toHaveLength(320)
 		const evaluated = swapMutations.map((entry) => ({
 			id: entry.id,
-			firstField: entry.firstField,
-			secondField: entry.secondField,
+			first: entry.first,
+			second: entry.second,
 			text: entry.text,
 			outcome: scanAccountNarration(entry.text, entry.definition, entry.result, {
 				...entry.options,
@@ -1233,23 +1233,19 @@ describe('scanAccountNarration', () => {
 			}),
 		}))
 		const missed = evaluated.filter(
-			({ firstField, secondField, outcome }) =>
+			({ first, second, outcome }) =>
 				outcome.passed ||
-				!outcome.values.swaps.some(
-					(swap) => swap.field === firstField && swap.peer === secondField,
-				) ||
-				!outcome.values.swaps.some(
-					(swap) => swap.field === secondField && swap.peer === firstField,
-				),
+				!outcome.values.swaps.some((swap) => swap.field === first && swap.peer === second) ||
+				!outcome.values.swaps.some((swap) => swap.field === second && swap.peer === first),
 		)
 		expect(missed).toEqual([])
 	})
 
 	it('rejects all 320 planted dropped field labels with zero false passes and permits opt-out', () => {
-		expect(labelMutations.length).toBeGreaterThanOrEqual(300)
+		expect(labelMutations).toHaveLength(320)
 		const evaluated = labelMutations.map((entry) => ({
 			id: entry.id,
-			droppedField: entry.droppedField,
+			dropped: entry.dropped,
 			text: entry.text,
 			outcome: scanAccountNarration(entry.text, entry.definition, entry.result, {
 				...entry.options,
@@ -1262,8 +1258,8 @@ describe('scanAccountNarration', () => {
 			}),
 		}))
 		const missed = evaluated.filter(
-			({ droppedField, outcome, optedOut }) =>
-				outcome.passed || !outcome.labels.includes(droppedField) || optedOut.labels.length > 0,
+			({ dropped, outcome, optedOut }) =>
+				outcome.passed || !outcome.labels.includes(dropped) || optedOut.labels.length > 0,
 		)
 		expect(missed).toEqual([])
 	})

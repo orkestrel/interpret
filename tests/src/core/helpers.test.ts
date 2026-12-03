@@ -122,11 +122,11 @@ import {
 	findGoalRule,
 	findReceivedNumber,
 	findRefusedValue,
+	computeAnchorClaims,
 	hasNegationBefore,
 	matchesFieldNumber,
 	matchesGroundedNumber,
-	readLiteralNumber,
-	resolveAnchorClaims,
+	matchesTolerance,
 	splitReadbackClauses,
 	findSoleExpression,
 	findSubjectKey,
@@ -3230,14 +3230,12 @@ describe('matchesAccountLines', () => {
 })
 
 describe('read-back helpers', () => {
-	it('reads standard and localized comma-decimal literals cleanly', () => {
-		expect(readLiteralNumber('$1,250.00')).toEqual({ value: 1250, percent: false })
-		expect(readLiteralNumber('-12.5%')).toEqual({ value: -12.5, percent: true })
-		expect(readLiteralNumber('1,500', false)).toEqual({ value: 1500, percent: false })
-		expect(readLiteralNumber('1,500', true)).toEqual({ value: 1.5, percent: false })
-		expect(readLiteralNumber('1.234,56', true)).toEqual({ value: 1234.56, percent: false })
-		expect(readLiteralNumber('--5')).toBeUndefined()
-		expect(readLiteralNumber('not-a-number')).toBeUndefined()
+	it('compares finite numbers within tolerance including optional percent scaling', () => {
+		expect(matchesTolerance(10, 10)).toBe(true)
+		expect(matchesTolerance(10, 10 + 1e-10)).toBe(true)
+		expect(matchesTolerance(10, 10.01)).toBe(false)
+		expect(matchesTolerance(5, 0.05, true)).toBe(true)
+		expect(matchesTolerance(5, 0.05, false)).toBe(false)
 	})
 
 	it('collects finite numbers without exponential or infinite walks on shared or cyclic graphs', () => {
@@ -3285,22 +3283,22 @@ describe('read-back helpers', () => {
 		expect(findPhraseSpans('Bootslänge ist 12,5', 'Bootslänge')).toEqual([{ start: 0, end: 10 }])
 	})
 
-	it('resolves anchor-to-number bindings by unique propagation and shortest distance', () => {
+	it('computes anchor-to-number bindings by unique propagation and shortest distance', () => {
 		const firstNumber = { raw: '10', start: 5, end: 7, value: 10, sentence: 0, segment: 0 }
 		const secondNumber = { raw: '20', start: 15, end: 17, value: 20, sentence: 0, segment: 0 }
-		const claims = resolveAnchorClaims([
+		const claims = computeAnchorClaims([
 			{
-				anchorIndex: 0,
+				index: 0,
 				anchor: { start: 0, end: 3 },
 				candidates: [
-					{ numberIndex: 0, number: firstNumber, gap: 2 },
-					{ numberIndex: 1, number: secondNumber, gap: 12 },
+					{ index: 0, number: firstNumber, gap: 2 },
+					{ index: 1, number: secondNumber, gap: 12 },
 				],
 			},
 			{
-				anchorIndex: 1,
+				index: 1,
 				anchor: { start: 10, end: 13 },
-				candidates: [{ numberIndex: 1, number: secondNumber, gap: 2 }],
+				candidates: [{ index: 1, number: secondNumber, gap: 2 }],
 			},
 		])
 		expect(claims.map((claim) => [claim.anchor.start, claim.number.value])).toEqual([

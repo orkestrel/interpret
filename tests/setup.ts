@@ -6251,8 +6251,8 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 	readonly base: string
 	readonly text: string
 	readonly options: NarratorOptions
-	readonly firstField: FieldPath
-	readonly secondField: FieldPath
+	readonly first: FieldPath
+	readonly second: FieldPath
 }> {
 	const logicalReasoner = createLogicalReasoner()
 	const glossary: Glossary = {
@@ -6365,8 +6365,8 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 				base,
 				text: mutated,
 				options: { glossary },
-				firstField: 'age',
-				secondField: 'income',
+				first: 'age',
+				second: 'income',
 			}
 		}
 		if (category === 1) {
@@ -6395,8 +6395,8 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 				base,
 				text: mutated,
 				options: { glossary },
-				firstField: 'rate',
-				secondField: 'discount',
+				first: 'rate',
+				second: 'discount',
 			}
 		}
 		if (category === 2) {
@@ -6425,8 +6425,8 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 				base,
 				text: mutated,
 				options: { glossary },
-				firstField: 'length',
-				secondField: 'beam',
+				first: 'length',
+				second: 'beam',
 			}
 		}
 		if (category === 3) {
@@ -6454,8 +6454,8 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 				base,
 				text: mutated,
 				options: { glossary },
-				firstField: 'tier',
-				secondField: 'pier',
+				first: 'tier',
+				second: 'pier',
 			}
 		}
 		const subject: Subject = { insured: true, power: false }
@@ -6482,8 +6482,8 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 			base,
 			text: mutated,
 			options: { glossary },
-			firstField: 'insured',
-			secondField: 'power',
+			first: 'insured',
+			second: 'power',
 		}
 	})
 }
@@ -6500,7 +6500,7 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 	readonly base: string
 	readonly text: string
 	readonly options: NarratorOptions
-	readonly droppedField: FieldPath
+	readonly dropped: FieldPath
 }> {
 	const logicalReasoner = createLogicalReasoner()
 	const quantitativeReasoner = createQuantitativeReasoner()
@@ -6568,7 +6568,7 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 				base,
 				text: mutated,
 				options: { glossary },
-				droppedField: 'fee',
+				dropped: 'fee',
 			}
 		}
 		if (mode === 1) {
@@ -6589,7 +6589,7 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 				base,
 				text: mutated,
 				options: { glossary },
-				droppedField: dropAge ? 'age' : 'length',
+				dropped: dropAge ? 'age' : 'length',
 			}
 		}
 		if (mode === 2) {
@@ -6606,7 +6606,7 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 				base,
 				text: mutated,
 				options: { glossary },
-				droppedField: 'nightlyFee',
+				dropped: 'nightlyFee',
 			}
 		}
 		const budget = 200 + (index % 50) * 10
@@ -6622,7 +6622,7 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 			base,
 			text: mutated,
 			options: { glossary },
-			droppedField: 'primary',
+			dropped: 'primary',
 		}
 	})
 }

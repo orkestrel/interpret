@@ -106,8 +106,9 @@ import { fillTemplate } from '@orkestrel/template'
 import {
 	DEFAULT_FORMATS,
 	READBACK_CONTRACTIONS,
+	READBACK_GROUPED_COMMA_PATTERN,
+	READBACK_NEGATIVE_PREFIX_PATTERN,
 	READBACK_SUBJECT_DEPTH,
-	READBACK_TOLERANCE,
 	TEXT_BREAK_PATTERN,
 } from './constants.js'
 import { EntityCompiler } from './EntityCompiler.js'
@@ -132,6 +133,7 @@ import {
 	collectSlots,
 	collectUnitGaps,
 	combineReadbackPolarity,
+	computeAnchorClaims,
 	filterUniqueGaps,
 	findConditionRules,
 	findDecidingOperands,
@@ -151,21 +153,21 @@ import {
 	matchesQuotedMember,
 	matchesReceivedValue,
 	matchesSubjectKeys,
+	matchesTolerance,
 	normalizeLine,
-	readLiteralNumber,
 	readNarratorOption,
 	refusalToSource,
 	renderCitedReasons,
 	renderName,
 	renderQuoted,
 	renderRefusal,
-	resolveAnchorClaims,
 	resolveFormatters,
 	resolveGlossary,
 	resolveLexicon,
 	resolveLocale,
 	splitReadbackClauses,
 } from './helpers.js'
+import { parseLiteralNumber } from './parsers.js'
 import { isNumberRefusal, isReadbackScalar } from './validators.js'
 
 /**
@@ -2068,11 +2070,13 @@ export class Narrator implements NarratorInterface {
 			.read(text)
 			.map((entry) => this.#recoverReadNumber(entry, commaDecimal))
 		if (!commaDecimal) return scanned
-		const groupedPattern =
-			/(?<![\d.,])[+-]?\s*(?:(?:us\$|c\$|a\$|usd|\$|\u20ac|\u00a3|\u00a5)\s*)?[+-]?\s*\d{1,3}(?:\.\d{3})+,\d+(?:\s*%|\s*\b(?:percent|pct)\b)?(?![\d.,])/gi
+		const groupedPattern = new RegExp(
+			READBACK_GROUPED_COMMA_PATTERN.source,
+			READBACK_GROUPED_COMMA_PATTERN.flags,
+		)
 		const groupedEntries = [...text.matchAll(groupedPattern)].flatMap<ReadNumber>((found) => {
 			const raw = found[0].trim()
-			const parsed = readLiteralNumber(raw, true)
+			const parsed = parseLiteralNumber(raw, true)
 			if (parsed === undefined) return []
 			const offset = found[0].indexOf(raw)
 			const start = found.index + Math.max(offset, 0)
@@ -2104,7 +2108,7 @@ export class Narrator implements NarratorInterface {
 		const trimmed = entry.raw.slice(leading, entry.raw.length - trailing)
 		const start = entry.start + leading
 		const end = Math.max(start, entry.end - trailing)
-		const parsed = readLiteralNumber(trimmed, commaDecimal)
+		const parsed = parseLiteralNumber(trimmed, commaDecimal)
 		if (parsed === undefined) return entry
 		return {
 			raw: trimmed,
@@ -2163,8 +2167,10 @@ export class Narrator implements NarratorInterface {
 					scanned.value === undefined ? [] : [scanned.value],
 				),
 			)
-			const requiredLabel = group.some((entry) => entry.requiredLabel)
-			const requiredValue = group.some((entry) => entry.requiredValue)
+			const required = {
+				value: group.some((entry) => entry.required.value),
+				label: group.some((entry) => entry.required.label),
+			}
 			return [
 				{
 					field: first.field,
@@ -2174,8 +2180,7 @@ export class Narrator implements NarratorInterface {
 					values,
 					texts,
 					numbers,
-					requiredValue,
-					requiredLabel,
+					required,
 				},
 			]
 		})
@@ -2235,15 +2240,14 @@ export class Narrator implements NarratorInterface {
 					{
 						field: check.field,
 						...(scalar === undefined ? {} : { expected: scalar }),
-						requiredValue: scalar !== undefined,
-						requiredLabel: !suppressedLabel,
+						required: { value: scalar !== undefined, label: !suppressedLabel },
 					},
 				]
 			}
-			return [{ field: check.field, requiredValue: false, requiredLabel: !suppressedLabel }]
+			return [{ field: check.field, required: { value: false, label: !suppressedLabel } }]
 		}
 		if (fault !== undefined && fault.path.length > 0) {
-			return [{ field: fault.path, requiredValue: false, requiredLabel: true }]
+			return [{ field: fault.path, required: { value: false, label: true } }]
 		}
 		if (refusal?.field !== undefined) {
 			const scalar = isReadbackScalar(refusal.actual) ? refusal.actual : undefined
@@ -2251,8 +2255,7 @@ export class Narrator implements NarratorInterface {
 				{
 					field: refusal.field,
 					...(scalar === undefined ? {} : { expected: scalar }),
-					requiredValue: scalar !== undefined,
-					requiredLabel: true,
+					required: { value: scalar !== undefined, label: true },
 				},
 			]
 		}
@@ -2273,8 +2276,7 @@ export class Narrator implements NarratorInterface {
 				{
 					field: found.factor.source.field,
 					...(scalar === undefined ? {} : { expected: scalar }),
-					requiredValue: scalar !== undefined,
-					requiredLabel: true,
+					required: { value: scalar !== undefined, label: true },
 				},
 			]
 		}
@@ -2358,7 +2360,7 @@ export class Narrator implements NarratorInterface {
 		}
 		return Object.entries(result.solutions).flatMap(([target, value]) =>
 			isFiniteNumber(value)
-				? [{ field: target, expected: value, requiredValue: true, requiredLabel: true }]
+				? [{ field: target, expected: value, required: { value: true, label: true } }]
 				: [],
 		)
 	}
@@ -2385,8 +2387,7 @@ export class Narrator implements NarratorInterface {
 				{
 					field: key,
 					...(scalar === undefined ? {} : { expected: scalar }),
-					requiredValue: scalar !== undefined,
-					requiredLabel: true,
+					required: { value: scalar !== undefined, label: true },
 				},
 			]
 		})
@@ -2407,8 +2408,7 @@ export class Narrator implements NarratorInterface {
 								{
 									field: part.field,
 									expected: scalar,
-									requiredValue: true,
-									requiredLabel: false,
+									required: { value: true, label: false },
 								},
 							]
 				}),
@@ -2427,8 +2427,7 @@ export class Narrator implements NarratorInterface {
 								{
 									field: entry.check.field,
 									expected: entry.actual,
-									requiredValue: false,
-									requiredLabel: false,
+									required: { value: false, label: false },
 								},
 							]
 						: [],
@@ -2453,8 +2452,7 @@ export class Narrator implements NarratorInterface {
 										{
 											field: entry.check.field,
 											expected: entry.actual,
-											requiredValue: false,
-											requiredLabel: false,
+											required: { value: false, label: false },
 										},
 									]
 								: [],
@@ -2471,8 +2469,7 @@ export class Narrator implements NarratorInterface {
 							{
 								field: entry.check.field,
 								expected: entry.actual,
-								requiredValue: false,
-								requiredLabel: false,
+								required: { value: false, label: false },
 							},
 						]
 					: [],
@@ -2490,8 +2487,7 @@ export class Narrator implements NarratorInterface {
 						{
 							field: ['qualification', derivation.id],
 							expected: derivation.value,
-							requiredValue: false,
-							requiredLabel: false,
+							required: { value: false, label: false },
 						},
 					]
 				: [],
@@ -2511,8 +2507,7 @@ export class Narrator implements NarratorInterface {
 					{
 						field: authoredFactor.source.field,
 						expected: rawValue,
-						requiredValue: false,
-						requiredLabel: false,
+						required: { value: false, label: false },
 					},
 				]
 			: []
@@ -2530,7 +2525,7 @@ export class Narrator implements NarratorInterface {
 			const nextPath = [...prefix, key]
 			const field: FieldPath = nextPath.length === 1 ? key : nextPath
 			if (isReadbackScalar(value)) {
-				return [{ field, expected: value, requiredValue: false, requiredLabel: false }]
+				return [{ field, expected: value, required: { value: false, label: false } }]
 			}
 			return isRecord(value)
 				? this.#collectSubjectObservations(value, nextPath, depth + 1, seen)
@@ -2667,7 +2662,7 @@ export class Narrator implements NarratorInterface {
 		fields: readonly ReadbackField[],
 		partNames: readonly string[],
 	): readonly FieldPath[] {
-		const required = fields.filter((entry) => entry.requiredLabel)
+		const required = fields.filter((entry) => entry.required.label)
 		if (required.length === 0) return []
 		const knownPhrases = [...new Set([...fields.map((entry) => entry.label), ...partNames])]
 		const allLabelSpans = knownPhrases.map((phrase) => ({
@@ -2703,7 +2698,7 @@ export class Narrator implements NarratorInterface {
 		numbers: readonly ReadNumber[],
 	): readonly FieldPath[] {
 		const missingFields = fields.flatMap((entry) => {
-			if (!entry.requiredValue || entry.expected === undefined) return []
+			if (!entry.required.value || entry.expected === undefined) return []
 			const present = isFiniteNumber(entry.expected)
 				? numbers.some((number) => matchesFieldNumber(number, entry)) ||
 					entry.texts.some((text) => findPhraseSpans(normalized, text).length > 0)
@@ -2719,10 +2714,8 @@ export class Narrator implements NarratorInterface {
 				const value = number.value
 				return (
 					value !== undefined &&
-					(Math.abs(value - totalExpected.value) <= READBACK_TOLERANCE ||
-						totalExpected.numbers.some(
-							(formattedValue) => Math.abs(value - formattedValue) <= READBACK_TOLERANCE,
-						))
+					(matchesTolerance(value, totalExpected.value) ||
+						totalExpected.numbers.some((formattedValue) => matchesTolerance(value, formattedValue)))
 				)
 			}) || findPhraseSpans(normalized, totalExpected.text).length > 0
 		if (totalPresent) return missingFields
@@ -2810,7 +2803,7 @@ export class Narrator implements NarratorInterface {
 			const matchesPartOutcome = [...partOutcomes.entries()].some(
 				([partKey, values]) =>
 					(partKey === lowerLabel || findPhraseSpans(partKey, lowerLabel).length > 0) &&
-					values.some((value) => Math.abs(value - entityValue) <= READBACK_TOLERANCE),
+					values.some((value) => matchesTolerance(value, entityValue)),
 			)
 			if (matchesPartOutcome) return []
 			const synthetic: ReadNumber = {
@@ -2873,12 +2866,12 @@ export class Narrator implements NarratorInterface {
 			(entry) =>
 				entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
 		)
-		const numericLinks = anchors.map((anchor, anchorIndex) => ({
-			anchorIndex,
+		const numericLinks = anchors.map((anchor, index) => ({
+			index,
 			anchor,
 			candidates: this.#findClauseNumericLinks(text, anchor, clauseNumbers),
 		}))
-		const numericClaims = resolveAnchorClaims(numericLinks)
+		const numericClaims = computeAnchorClaims(numericLinks)
 		const numericSwaps = numericClaims.flatMap(({ anchor, number }) => {
 			const { fieldEntry } = anchor
 			const numericValue = number.value
@@ -2886,7 +2879,7 @@ export class Narrator implements NarratorInterface {
 			const partValues = partOutcomes.get(fieldEntry.label.trim().toLowerCase()) ?? []
 			const isColonPart =
 				text.slice(anchor.end, number.start).trim().startsWith(':') &&
-				partValues.some((value) => Math.abs(value - numericValue) <= READBACK_TOLERANCE)
+				partValues.some((value) => matchesTolerance(value, numericValue))
 			if (isColonPart) return []
 			if (isFiniteNumber(fieldEntry.expected)) {
 				if (matchesFieldNumber(number, fieldEntry)) return []
@@ -2916,7 +2909,7 @@ export class Narrator implements NarratorInterface {
 		anchor: TextSpan,
 		clauseNumbers: readonly ReadNumber[],
 	): ReadonlyArray<{
-		readonly numberIndex: number
+		readonly index: number
 		readonly number: ReadNumber
 		readonly gap: number
 	}> {
@@ -2924,7 +2917,7 @@ export class Narrator implements NarratorInterface {
 			text.slice(anchor.end),
 		)
 		return clauseNumbers
-			.map((number, numberIndex) => ({ numberIndex, number }))
+			.map((number, index) => ({ index, number }))
 			.filter(({ number }) => number.end <= anchor.start || number.start >= anchor.end)
 			.filter(({ number }) => !forwardCue || number.start >= anchor.end)
 			.filter(({ number }) => {
@@ -2938,8 +2931,8 @@ export class Narrator implements NarratorInterface {
 					unit.length > 0 ? between.replace(new RegExp(`^\\s*${unit}s?\\b`, 'i'), '') : between
 				return /^(?:\s|=|:|\b(?:for|of)\b)*$/i.test(stripped)
 			})
-			.map(({ numberIndex, number }) => ({
-				numberIndex,
+			.map(({ index, number }) => ({
+				index,
 				number,
 				gap: Math.max(number.start - anchor.end, anchor.start - number.end, 0),
 			}))
@@ -3400,8 +3393,7 @@ export class Narrator implements NarratorInterface {
 			const hasExpected = clauseNumbers.some(({ clause, matches }) =>
 				matches.some(
 					(match) =>
-						Math.abs(match.value - metCount) <= READBACK_TOLERANCE &&
-						!hasNegationBefore(clause.text, match.start),
+						matchesTolerance(match.value, metCount) && !hasNegationBefore(clause.text, match.start),
 				),
 			)
 			const hasNegated = clauseNumbers.some(({ clause, matches }) =>
@@ -3494,10 +3486,8 @@ export class Narrator implements NarratorInterface {
 		const verdictMatches = this.#collectClauseNumberMatches(verdictClauses, numbers)
 		const targetMatches = verdictMatches.filter(
 			(match) =>
-				Math.abs(match.value - total) <= READBACK_TOLERANCE ||
-				formattedNumbers.some(
-					(formattedValue) => Math.abs(match.value - formattedValue) <= READBACK_TOLERANCE,
-				),
+				matchesTolerance(match.value, total) ||
+				formattedNumbers.some((formattedValue) => matchesTolerance(match.value, formattedValue)),
 		)
 		const hasExpected =
 			targetMatches.some((match) => !hasNegationBefore(match.clause.text, match.offset)) ||
@@ -3506,9 +3496,7 @@ export class Narrator implements NarratorInterface {
 					(span) =>
 						!hasNegationBefore(clause.text, span.start) &&
 						(total <= 0 ||
-							!/[-−]\s*(?:(?:us\$|c\$|a\$|usd|\$|\u20ac|\u00a3|\u00a5)\s*)?$/i.test(
-								clause.text.slice(0, span.start),
-							)),
+							!READBACK_NEGATIVE_PREFIX_PATTERN.test(clause.text.slice(0, span.start))),
 				),
 			)
 		const hasNegated = verdictMatches.some((match) =>
@@ -3518,10 +3506,10 @@ export class Narrator implements NarratorInterface {
 			total !== 0 &&
 			verdictMatches.some(
 				(match) =>
-					Math.abs(match.value + total) <= READBACK_TOLERANCE ||
+					matchesTolerance(match.value, -total) ||
 					formattedNumbers.some(
 						(formattedValue) =>
-							formattedValue !== 0 && Math.abs(match.value + formattedValue) <= READBACK_TOLERANCE,
+							formattedValue !== 0 && matchesTolerance(match.value, -formattedValue),
 					),
 			)
 		return combineReadbackPolarity(hasExpected, hasRefusal || hasNegated || hasSignFlip)
@@ -3548,9 +3536,9 @@ export class Narrator implements NarratorInterface {
 			const scopedMatches = this.#collectClauseNumberMatches(scoped, numbers)
 			const matched = scopedMatches.some(
 				(match) =>
-					(Math.abs(match.value - value) <= READBACK_TOLERANCE ||
-						formattedNumbers.some(
-							(formattedValue) => Math.abs(match.value - formattedValue) <= READBACK_TOLERANCE,
+					(matchesTolerance(match.value, value) ||
+						formattedNumbers.some((formattedValue) =>
+							matchesTolerance(match.value, formattedValue),
 						)) &&
 					!hasNegationBefore(match.clause.text, match.offset),
 			)
@@ -3561,11 +3549,10 @@ export class Narrator implements NarratorInterface {
 				value !== 0 &&
 				scopedMatches.some(
 					(match) =>
-						Math.abs(match.value + value) <= READBACK_TOLERANCE ||
+						matchesTolerance(match.value, -value) ||
 						formattedNumbers.some(
 							(formattedValue) =>
-								formattedValue !== 0 &&
-								Math.abs(match.value + formattedValue) <= READBACK_TOLERANCE,
+								formattedValue !== 0 && matchesTolerance(match.value, -formattedValue),
 						),
 				)
 			return { matched, rival: negated || flipped }
@@ -3604,7 +3591,7 @@ export class Narrator implements NarratorInterface {
 		const verdictMatches = this.#collectClauseNumberMatches(verdictClauses, numbers)
 		const hasExpected = verdictMatches.some(
 			(match) =>
-				Math.abs(match.value - expectedCount) <= READBACK_TOLERANCE &&
+				matchesTolerance(match.value, expectedCount) &&
 				!hasNegationBefore(match.clause.text, match.offset),
 		)
 		const hasNegated = verdictMatches.some((match) =>

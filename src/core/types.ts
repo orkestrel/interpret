@@ -1242,8 +1242,10 @@ export interface ReadbackLiteral {
 export interface ReadbackObservation {
 	readonly field: FieldPath
 	readonly expected?: number | string | boolean
-	readonly requiredValue: boolean
-	readonly requiredLabel: boolean
+	readonly required: {
+		readonly value: boolean
+		readonly label: boolean
+	}
 }
 
 /** Represents one aggregated field record checked for swaps, missing values, and lost labels. */
@@ -1255,8 +1257,10 @@ export interface ReadbackField {
 	readonly values: ReadonlyArray<number | string | boolean>
 	readonly texts: readonly string[]
 	readonly numbers: readonly number[]
-	readonly requiredValue: boolean
-	readonly requiredLabel: boolean
+	readonly required: {
+		readonly value: boolean
+		readonly label: boolean
+	}
 }
 
 /** Represents one resolved anchor-to-number binding inside a read-back clause. */
@@ -1266,11 +1270,11 @@ export interface ReadbackAnchorClaim<TAnchor extends TextSpan = TextSpan> {
 }
 
 /** Represents one anchor and its ordered candidate numbers inside a read-back clause. */
-export interface ReadbackAnchorLinks<TAnchor extends TextSpan = TextSpan> {
-	readonly anchorIndex: number
+export interface ReadbackAnchorLink<TAnchor extends TextSpan = TextSpan> {
+	readonly index: number
 	readonly anchor: TAnchor
 	readonly candidates: ReadonlyArray<{
-		readonly numberIndex: number
+		readonly index: number
 		readonly number: ReadNumber
 		readonly gap: number
 	}>

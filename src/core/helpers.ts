@@ -46,10 +46,9 @@ import type {
 	NarratorInterface,
 	NarratorOptions,
 	ReadbackAnchorClaim,
-	ReadbackAnchorLinks,
+	ReadbackAnchorLink,
 	ReadbackClause,
 	ReadbackField,
-	ReadbackLiteral,
 	ReadbackPolarity,
 	Recipe,
 	RefusedPart,
@@ -3533,52 +3532,27 @@ export function projectInterpretation(result: Interpretation): JSONValue | undef
 }
 
 /**
- * Reads a numeric literal token with optional currency, sign, percent, or trailing unit, honoring
- * comma-decimal locales before dot-decimal fallback.
+ * Determines whether two finite numbers agree within {@link READBACK_TOLERANCE}, optionally
+ * checking `left` against `right * 100` for percent-scaled readings.
  *
- * @param raw - The numeric token text to read
- * @param commaDecimal - If `true`, tries comma-decimal grouping first; if `false`, reads dot-decimal only. Default: `false`
- * @returns The parsed numeric literal, or `undefined` when `raw` does not match a finite literal
+ * @param left - The observed finite number
+ * @param right - The expected finite number
+ * @param percent - If `true`, also accepts `left` within tolerance of `right * 100`; if `false`, compares directly. Default: `false`
+ * @returns True if `left` matches `right` within tolerance; false otherwise
  *
  * @example
  * ```ts
- * import { readLiteralNumber } from '@orkestrel/interpret'
+ * import { matchesTolerance } from '@orkestrel/interpret'
  *
- * readLiteralNumber('$1,250.00') // { value: 1250, percent: false }
- * readLiteralNumber('1.234,56', true) // { value: 1234.56, percent: false }
- * readLiteralNumber('1,500', true) // { value: 1.5, percent: false }
+ * matchesTolerance(5, 0.05, true) // true
+ * matchesTolerance(10, 10) // true
  * ```
  */
-export function readLiteralNumber(raw: string, commaDecimal = false): ReadbackLiteral | undefined {
-	const specs: ReadonlyArray<{
-		readonly digits: string
-		readonly group: RegExp
-		readonly decimal?: string
-	}> = commaDecimal
-		? [
-				{ digits: '(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,\\d+)?', group: /\./g, decimal: ',' },
-				{ digits: '(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?|\\.\\d+', group: /,/g },
-			]
-		: [{ digits: '(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?|\\.\\d+', group: /,/g }]
-	for (const spec of specs) {
-		const pattern = new RegExp(
-			`^(?<leadSign>[+-])?\\s*(?:(?:us\\$|c\\$|a\\$|usd|\\$|\\u20ac|\\u00a3|\\u00a5)\\s*)?(?<midSign>[+-])?\\s*(?<digits>${spec.digits})\\s*(?<percentMark>%|\\bpercent\\b|\\bpct\\b)?(?:\\s+[a-z\\u0080-\\uffff./°]+)?$`,
-			'i',
-		)
-		const match = pattern.exec(raw)
-		if (match?.groups === undefined) continue
-		const { leadSign, midSign, digits, percentMark } = match.groups
-		if (leadSign !== undefined && midSign !== undefined) return undefined
-		if (digits === undefined) continue
-		const stripped = digits.replace(spec.group, '')
-		const normalizedDigits =
-			spec.decimal === undefined ? stripped : stripped.replace(spec.decimal, '.')
-		const magnitude = Number(normalizedDigits)
-		if (!isFiniteNumber(magnitude)) continue
-		const sign = leadSign === '-' || midSign === '-' ? -1 : 1
-		return { value: sign * magnitude, percent: percentMark !== undefined }
-	}
-	return undefined
+export function matchesTolerance(left: number, right: number, percent = false): boolean {
+	return (
+		Math.abs(left - right) <= READBACK_TOLERANCE ||
+		(percent && Math.abs(left - right * 100) <= READBACK_TOLERANCE)
+	)
 }
 
 /**
@@ -3586,8 +3560,6 @@ export function readLiteralNumber(raw: string, commaDecimal = false): ReadbackLi
  * visiting each object or array at most once to guard against cyclic or shared graphs.
  *
  * @param value - The value to inspect
- * @param depth - Current recursion depth. Default: `0`
- * @param seen - Visited object references shared across recursive steps
  * @returns Every finite number reached
  *
  * @example
@@ -3597,24 +3569,35 @@ export function readLiteralNumber(raw: string, commaDecimal = false): ReadbackLi
  * collectFiniteNumbers({ a: 10, b: [20, Number.NaN] }) // [10, 20]
  * ```
  */
-export function collectFiniteNumbers(
-	value: unknown,
-	depth = 0,
-	seen: Set<unknown> = new Set(),
-): readonly number[] {
-	if (depth > READBACK_NUMBER_DEPTH) return []
-	if (isFiniteNumber(value)) return [value]
-	if (isArray(value)) {
-		if (seen.has(value)) return []
-		seen.add(value)
-		return value.flatMap((entry) => collectFiniteNumbers(entry, depth + 1, seen))
+export function collectFiniteNumbers(value: unknown): readonly number[] {
+	const stack: Array<{ readonly value: unknown; readonly depth: number }> = [{ value, depth: 0 }]
+	const seen = new Set<unknown>()
+	const numbers: number[] = []
+	while (stack.length > 0) {
+		const current = stack.pop()
+		if (current === undefined || current.depth > READBACK_NUMBER_DEPTH) continue
+		if (isFiniteNumber(current.value)) {
+			numbers.push(current.value)
+			continue
+		}
+		if (isArray(current.value)) {
+			if (seen.has(current.value)) continue
+			seen.add(current.value)
+			for (let index = current.value.length - 1; index >= 0; index -= 1) {
+				stack.push({ value: current.value[index], depth: current.depth + 1 })
+			}
+			continue
+		}
+		if (isRecord(current.value)) {
+			if (seen.has(current.value)) continue
+			seen.add(current.value)
+			const children = Object.values(current.value)
+			for (let index = children.length - 1; index >= 0; index -= 1) {
+				stack.push({ value: children[index], depth: current.depth + 1 })
+			}
+		}
 	}
-	if (isRecord(value)) {
-		if (seen.has(value)) return []
-		seen.add(value)
-		return Object.values(value).flatMap((entry) => collectFiniteNumbers(entry, depth + 1, seen))
-	}
-	return []
+	return numbers
 }
 
 /**
@@ -3635,11 +3618,7 @@ export function collectFiniteNumbers(
 export function matchesGroundedNumber(entry: ReadNumber, grounded: readonly number[]): boolean {
 	const value = entry.value
 	if (value === undefined) return true
-	return grounded.some(
-		(candidate) =>
-			Math.abs(candidate - value) <= READBACK_TOLERANCE ||
-			(entry.percent === true && Math.abs(candidate * 100 - value) <= READBACK_TOLERANCE),
-	)
+	return grounded.some((candidate) => matchesTolerance(value, candidate, entry.percent === true))
 }
 
 /**
@@ -3670,11 +3649,8 @@ export function matchesFieldNumber(
 		isFiniteNumber(candidate),
 	)
 	return (
-		numericValues.some(
-			(candidate) =>
-				Math.abs(candidate - value) <= READBACK_TOLERANCE ||
-				(entry.percent === true && Math.abs(candidate * 100 - value) <= READBACK_TOLERANCE),
-		) || field.numbers.some((candidate) => Math.abs(candidate - value) <= READBACK_TOLERANCE)
+		numericValues.some((candidate) => matchesTolerance(value, candidate, entry.percent === true)) ||
+		field.numbers.some((candidate) => matchesTolerance(value, candidate))
 	)
 }
 
@@ -3741,56 +3717,51 @@ export function findPhraseSpans(text: string, phrase: string): readonly TextSpan
 }
 
 /**
- * Resolves one-to-one anchor-to-number bindings inside a clause using unique-candidate
+ * Computes one-to-one anchor-to-number bindings inside a clause using unique-candidate
  * propagation followed by shortest character gap.
  *
  * @typeParam TAnchor - Anchor metadata extending `TextSpan`
  * @param entries - Anchor candidate lists ordered by gap
- * @param claimedAnchors - Anchor indices already bound. Default: empty set
- * @param claimedNumbers - Number indices already bound. Default: empty set
- * @param resolved - Pairs bound so far. Default: empty array
- * @returns Resolved anchor-to-number bindings
+ * @returns Computed anchor-to-number bindings
  *
  * @example
  * ```ts
- * import { resolveAnchorClaims } from '@orkestrel/interpret'
+ * import { computeAnchorClaims } from '@orkestrel/interpret'
  *
  * const number = { raw: '30', start: 7, end: 9, value: 30, sentence: 0, segment: 0 }
- * resolveAnchorClaims([{ anchorIndex: 0, anchor: { start: 0, end: 3 }, candidates: [{ numberIndex: 0, number, gap: 4 }] }]).length // 1
+ * computeAnchorClaims([{ index: 0, anchor: { start: 0, end: 3 }, candidates: [{ index: 0, number, gap: 4 }] }]).length // 1
  * ```
  */
-export function resolveAnchorClaims<TAnchor extends TextSpan>(
-	entries: ReadonlyArray<ReadbackAnchorLinks<TAnchor>>,
-	claimedAnchors: ReadonlySet<number> = new Set(),
-	claimedNumbers: ReadonlySet<number> = new Set(),
-	resolved: ReadonlyArray<ReadbackAnchorClaim<TAnchor>> = [],
+export function computeAnchorClaims<TAnchor extends TextSpan>(
+	entries: ReadonlyArray<ReadbackAnchorLink<TAnchor>>,
 ): ReadonlyArray<ReadbackAnchorClaim<TAnchor>> {
-	const open = entries
-		.filter((entry) => !claimedAnchors.has(entry.anchorIndex))
-		.map((entry) => ({
-			...entry,
-			candidates: entry.candidates.filter(
-				(candidate) => !claimedNumbers.has(candidate.numberIndex),
-			),
-		}))
-		.filter((entry) => entry.candidates.length > 0)
-	if (open.length === 0) return resolved
-	const forced = open.find((entry) => entry.candidates.length === 1)
-	const chosen =
-		forced ??
-		open.reduce((best, current) => {
-			const bestGap = best.candidates[0]?.gap ?? Number.POSITIVE_INFINITY
-			const currentGap = current.candidates[0]?.gap ?? Number.POSITIVE_INFINITY
-			return currentGap < bestGap ? current : best
-		})
-	const top = chosen.candidates[0]
-	if (top === undefined) return resolved
-	const nextAnchors = new Set([...claimedAnchors, chosen.anchorIndex])
-	const nextNumbers = new Set([...claimedNumbers, top.numberIndex])
-	return resolveAnchorClaims(entries, nextAnchors, nextNumbers, [
-		...resolved,
-		{ anchor: chosen.anchor, number: top.number },
-	])
+	const claimedAnchors = new Set<number>()
+	const claimedNumbers = new Set<number>()
+	const resolved: Array<ReadbackAnchorClaim<TAnchor>> = []
+	for (let step = 0; step < entries.length; step += 1) {
+		const open = entries
+			.filter((entry) => !claimedAnchors.has(entry.index))
+			.map((entry) => ({
+				...entry,
+				candidates: entry.candidates.filter((candidate) => !claimedNumbers.has(candidate.index)),
+			}))
+			.filter((entry) => entry.candidates.length > 0)
+		if (open.length === 0) break
+		const forced = open.find((entry) => entry.candidates.length === 1)
+		const chosen =
+			forced ??
+			open.reduce((best, current) => {
+				const bestGap = best.candidates[0]?.gap ?? Number.POSITIVE_INFINITY
+				const currentGap = current.candidates[0]?.gap ?? Number.POSITIVE_INFINITY
+				return currentGap < bestGap ? current : best
+			})
+		const top = chosen.candidates[0]
+		if (top === undefined) break
+		claimedAnchors.add(chosen.index)
+		claimedNumbers.add(top.index)
+		resolved.push({ anchor: chosen.anchor, number: top.number })
+	}
+	return resolved
 }
 
 /**
