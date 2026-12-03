@@ -3735,10 +3735,11 @@ export function findPhraseSpans(text: string, phrase: string): readonly TextSpan
 export function computeAnchorClaims<TAnchor extends TextSpan>(
 	entries: ReadonlyArray<ReadbackAnchorLink<TAnchor>>,
 ): ReadonlyArray<ReadbackAnchorClaim<TAnchor>> {
-	const claimedAnchors = new Set<number>()
-	const claimedNumbers = new Set<number>()
-	const resolved: Array<ReadbackAnchorClaim<TAnchor>> = []
-	for (let step = 0; step < entries.length; step += 1) {
+	const steps = entries.reduce<
+		ReadonlyArray<readonly [number, number, ReadbackAnchorClaim<TAnchor>]>
+	>((resolved) => {
+		const claimedAnchors = new Set(resolved.map((entry) => entry[0]))
+		const claimedNumbers = new Set(resolved.map((entry) => entry[1]))
 		const open = entries
 			.filter((entry) => !claimedAnchors.has(entry.index))
 			.map((entry) => ({
@@ -3746,7 +3747,7 @@ export function computeAnchorClaims<TAnchor extends TextSpan>(
 				candidates: entry.candidates.filter((candidate) => !claimedNumbers.has(candidate.index)),
 			}))
 			.filter((entry) => entry.candidates.length > 0)
-		if (open.length === 0) break
+		if (open.length === 0) return resolved
 		const forced = open.find((entry) => entry.candidates.length === 1)
 		const chosen =
 			forced ??
@@ -3756,12 +3757,10 @@ export function computeAnchorClaims<TAnchor extends TextSpan>(
 				return currentGap < bestGap ? current : best
 			})
 		const top = chosen.candidates[0]
-		if (top === undefined) break
-		claimedAnchors.add(chosen.index)
-		claimedNumbers.add(top.index)
-		resolved.push({ anchor: chosen.anchor, number: top.number })
-	}
-	return resolved
+		if (top === undefined) return resolved
+		return [...resolved, [chosen.index, top.index, { anchor: chosen.anchor, number: top.number }]]
+	}, [])
+	return steps.map((step) => step[2])
 }
 
 /**
