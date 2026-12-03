@@ -62,6 +62,14 @@ export const CONFIDENCE_COMPUTED = 0.9
 export const CLAUSE_BREAK_PATTERN = /[!?;\n]|[.,](?!\d)|\b(?:and|but|while|though|although)\b/gi
 
 /**
+ * Holds what marks a clause-local negation cue for entity anchoring and read-back verification.
+ *
+ * @remarks
+ * Carries the global flag, so every call site builds a fresh `RegExp` from it.
+ */
+export const NEGATION_PATTERN = /\b(?:not|no|never|neither|nor|cannot)\b|n['’]t\b/gi
+
+/**
  * Holds the digit-only pattern for `extractNumbers`: an optional currency prefix, grouped digits,
  * an optional decimal fraction, and an optional trailing `%`.
  *
@@ -501,6 +509,34 @@ export const READBACK_POLARITIES: readonly ReadbackPolarity[] = Object.freeze([
 	'missing',
 	'ambiguous',
 ])
+
+/** Names the floating-point tolerance for read-back numeric comparisons, 1e-9. */
+export const READBACK_TOLERANCE = 1e-9
+
+/** Names the maximum nesting depth walked when collecting subject fields during read-back, 8. */
+export const READBACK_SUBJECT_DEPTH = 8
+
+/** Names the maximum nesting depth walked when extracting grounded numbers during read-back, 12. */
+export const READBACK_NUMBER_DEPTH = 12
+
+/** Names the maximum word distance before a phrase where a predicate negation applies, 3. */
+export const READBACK_NEGATION_WINDOW = 3
+
+/** Holds the built-in negative contraction expansions applied during read-back verification. */
+export const READBACK_CONTRACTIONS: Readonly<Record<string, string>> = Object.freeze({
+	"doesn't": 'does not',
+	"didn't": 'did not',
+	"isn't": 'is not',
+	"aren't": 'are not',
+	"wasn't": 'was not',
+	"weren't": 'were not',
+	"hasn't": 'has not',
+	"haven't": 'have not',
+	"hadn't": 'had not',
+	"wouldn't": 'would not',
+	"couldn't": 'could not',
+	"shouldn't": 'should not',
+})
 
 /** Lists every `word` a `GlossaryGap` names, frozen. */
 export const GAP_WORDS: ReadonlyArray<GlossaryGap['word']> = Object.freeze([

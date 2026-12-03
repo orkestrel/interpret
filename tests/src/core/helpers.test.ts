@@ -88,8 +88,10 @@ import {
 	collapseWhitespace,
 	collectAccountText,
 	collectFactGaps,
+	collectFamilyFindings,
 	collectFaultFields,
 	collectFieldGaps,
+	collectFiniteNumbers,
 	collectGaps,
 	collectListJoins,
 	collectQuoteMarks,
@@ -101,6 +103,7 @@ import {
 	collectRequiredFields,
 	collectShapeDefaults,
 	collectUnitGaps,
+	combineReadbackPolarity,
 	createNarrator,
 	DEFAULT_LEXICON,
 	scanRecipeShape,
@@ -112,12 +115,19 @@ import {
 	findEntityField,
 	findAnchoredNumber,
 	findLinkedNumbers,
+	findPhraseSpans,
 	findSpanOffset,
 	findFactSentence,
 	findFieldDescription,
 	findGoalRule,
 	findReceivedNumber,
 	findRefusedValue,
+	hasNegationBefore,
+	matchesFieldNumber,
+	matchesGroundedNumber,
+	readLiteralNumber,
+	resolveAnchorClaims,
+	splitReadbackClauses,
 	findSoleExpression,
 	findSubjectKey,
 	findUnclaimedNumbers,
@@ -3216,5 +3226,118 @@ describe('matchesAccountLines', () => {
 		expect(matchesAccountLines([deep])).toBe(true)
 		expect(matchesAccountLines([{ ...leaf, lines: [deep] }])).toBe(false)
 		expect(matchesAccountLines([{ ...leaf, lines: [{ ...leaf, role: 'other' }] }])).toBe(false)
+	})
+})
+
+describe('read-back helpers', () => {
+	it('reads standard and localized comma-decimal literals cleanly', () => {
+		expect(readLiteralNumber('$1,250.00')).toEqual({ value: 1250, percent: false })
+		expect(readLiteralNumber('-12.5%')).toEqual({ value: -12.5, percent: true })
+		expect(readLiteralNumber('1,500', false)).toEqual({ value: 1500, percent: false })
+		expect(readLiteralNumber('1,500', true)).toEqual({ value: 1.5, percent: false })
+		expect(readLiteralNumber('1.234,56', true)).toEqual({ value: 1234.56, percent: false })
+		expect(readLiteralNumber('--5')).toBeUndefined()
+		expect(readLiteralNumber('not-a-number')).toBeUndefined()
+	})
+
+	it('collects finite numbers without exponential or infinite walks on shared or cyclic graphs', () => {
+		const shared = { amount: 42 }
+		expect(collectFiniteNumbers({ first: shared, second: shared, bad: Number.NaN })).toEqual([42])
+		const cyclic: Record<string, unknown> = { value: 7 }
+		cyclic.self = cyclic
+		expect(collectFiniteNumbers(cyclic)).toEqual([7])
+		const dag = Array.from({ length: 10 }).reduce<unknown>((inner) => [inner, inner], [3])
+		expect(collectFiniteNumbers(dag)).toEqual([3])
+	})
+
+	it('matches grounded and field numbers within tolerance including percent scaling', () => {
+		const percentEntry = {
+			raw: '5%',
+			start: 0,
+			end: 2,
+			value: 5,
+			percent: true,
+			sentence: 0,
+			segment: 0,
+		}
+		expect(matchesGroundedNumber(percentEntry, [0.05])).toBe(true)
+		expect(matchesGroundedNumber(percentEntry, [0.1])).toBe(false)
+		expect(matchesGroundedNumber({ raw: 'x', start: 0, end: 1, sentence: 0, segment: 0 }, [])).toBe(
+			true,
+		)
+		expect(matchesFieldNumber(percentEntry, { values: [0.05], numbers: [5] })).toBe(true)
+		expect(matchesFieldNumber(percentEntry, { values: [0.2], numbers: [20] })).toBe(false)
+	})
+
+	it('splits clauses and locates whole-phrase Unicode spans on word boundaries', () => {
+		const clauses = splitReadbackClauses('Age is 30 and Cost is $900.00; Status: open')
+		expect(clauses.map((clause) => clause.text.trim())).toEqual([
+			'Age is 30',
+			'Cost is $900.00',
+			'Status: open',
+		])
+		expect(findPhraseSpans('Detail method details methodology', 'detail')).toEqual([
+			{ start: 0, end: 6 },
+		])
+		expect(findPhraseSpans('Detail method details methodology', 'method')).toEqual([
+			{ start: 7, end: 13 },
+		])
+		expect(findPhraseSpans('Bootslänge ist 12,5', 'Bootslänge')).toEqual([{ start: 0, end: 10 }])
+	})
+
+	it('resolves anchor-to-number bindings by unique propagation and shortest distance', () => {
+		const firstNumber = { raw: '10', start: 5, end: 7, value: 10, sentence: 0, segment: 0 }
+		const secondNumber = { raw: '20', start: 15, end: 17, value: 20, sentence: 0, segment: 0 }
+		const claims = resolveAnchorClaims([
+			{
+				anchorIndex: 0,
+				anchor: { start: 0, end: 3 },
+				candidates: [
+					{ numberIndex: 0, number: firstNumber, gap: 2 },
+					{ numberIndex: 1, number: secondNumber, gap: 12 },
+				],
+			},
+			{
+				anchorIndex: 1,
+				anchor: { start: 10, end: 13 },
+				candidates: [{ numberIndex: 1, number: secondNumber, gap: 2 }],
+			},
+		])
+		expect(claims.map((claim) => [claim.anchor.start, claim.number.value])).toEqual([
+			[10, 20],
+			[0, 10],
+		])
+	})
+
+	it('combines polarity flags and scopes predicate negations without tripping on leading phrases', () => {
+		expect(combineReadbackPolarity(true, false)).toBe('matched')
+		expect(combineReadbackPolarity(true, true)).toBe('ambiguous')
+		expect(combineReadbackPolarity(false, true)).toBe('inverted')
+		expect(combineReadbackPolarity(false, false)).toBe('missing')
+		expect(hasNegationBefore('Loan review does not hold', 21)).toBe(true)
+		expect(hasNegationBefore('Loan review fails to hold', 21)).toBe(true)
+		expect(hasNegationBefore('Stay quote is not $40.00', 18)).toBe(true)
+		expect(hasNegationBefore('With no debt on file the loan holds', 30)).toBe(false)
+		expect(hasNegationBefore('With no debt it holds', 16)).toBe(false)
+		expect(hasNegationBefore('Stay quote gave no answer', 19)).toBe(true)
+	})
+
+	it('collects findings from qualification and program results and returns empty for reason results', () => {
+		const definition = createLogicalDefinition('d', 'D', [])
+		const reasonResult = createLogicalReasoner().reason({}, definition)
+		expect(collectFamilyFindings(reasonResult)).toEqual([])
+		expect(
+			collectFamilyFindings({
+				id: 'q',
+				name: 'Q',
+				success: true,
+				eligibility: 'eligible',
+				scopes: {},
+				findings: [],
+				derivations: [],
+				refusals: [],
+				faults: [],
+			}),
+		).toEqual([])
 	})
 })

@@ -5969,7 +5969,7 @@ export function buildReadbackCleanCorpus(): ReadonlyArray<{
 }
 
 /**
- * Builds 320 planted polarity inversion and contradiction mutations over real reasoned results
+ * Builds 360 planted polarity inversion and contradiction mutations over real reasoned results
  * for zero-false-pass read-back verification.
  */
 export function buildReadbackPolarityMutations(): ReadonlyArray<{
@@ -5978,6 +5978,7 @@ export function buildReadbackPolarityMutations(): ReadonlyArray<{
 	readonly definition: surface.AccountDefinition
 	readonly result: ReasonResult | surface.FamilyResult
 	readonly subject: Subject
+	readonly base: string
 	readonly text: string
 	readonly options: NarratorOptions
 }> {
@@ -6036,8 +6037,8 @@ export function buildReadbackPolarityMutations(): ReadonlyArray<{
 	const invertedKind = 'inverted' as const
 	const ambiguousKind = 'ambiguous' as const
 
-	const cases = Array.from({ length: 320 }, (_, index) => {
-		const variant = index % 8
+	const cases = Array.from({ length: 360 }, (_, index) => {
+		const variant = index % 12
 		const age = 22 + (index % 30)
 		const score = 660 + (index % 15) * 10
 		const fee = 35 + (index % 40) * 5
@@ -6052,11 +6053,27 @@ export function buildReadbackPolarityMutations(): ReadonlyArray<{
 				definition: logicalDefinition,
 				result,
 				subject,
+				base,
 				text: base.replace('Loan review holds', "Loan review doesn't hold"),
 				options: { glossary },
 			}
 		}
 		if (variant === 1) {
+			const subject: Subject = { age, score }
+			const result = logicalReasoner.reason(subject, logicalDefinition)
+			const base = surface.renderAccount(narrator.narrate(logicalDefinition, result))
+			return {
+				id: `polarity-${index}`,
+				kind: invertedKind,
+				definition: logicalDefinition,
+				result,
+				subject,
+				base,
+				text: base.replace('Loan review holds', "Loan review didn't hold"),
+				options: { glossary },
+			}
+		}
+		if (variant === 2) {
 			const subject: Subject = { age: 17, score }
 			const result = logicalReasoner.reason(subject, logicalDefinition)
 			const base = surface.renderAccount(narrator.narrate(logicalDefinition, result))
@@ -6066,21 +6083,8 @@ export function buildReadbackPolarityMutations(): ReadonlyArray<{
 				definition: logicalDefinition,
 				result,
 				subject,
+				base,
 				text: base.replace('Loan review does not hold', 'Loan review holds'),
-				options: { glossary },
-			}
-		}
-		if (variant === 2) {
-			const subject: Subject = { age, score }
-			const result = logicalReasoner.reason(subject, logicalDefinition)
-			const base = surface.renderAccount(narrator.narrate(logicalDefinition, result))
-			return {
-				id: `polarity-${index}`,
-				kind: ambiguousKind,
-				definition: logicalDefinition,
-				result,
-				subject,
-				text: `${base}\nLoan review does not hold`,
 				options: { glossary },
 			}
 		}
@@ -6094,11 +6098,27 @@ export function buildReadbackPolarityMutations(): ReadonlyArray<{
 				definition: logicalDefinition,
 				result,
 				subject,
-				text: base.replace('Age rule applies', 'Age rule does not apply'),
+				base,
+				text: `${base}\nLoan review does not hold`,
 				options: { glossary },
 			}
 		}
 		if (variant === 4) {
+			const subject: Subject = { age, score }
+			const result = logicalReasoner.reason(subject, logicalDefinition)
+			const base = surface.renderAccount(narrator.narrate(logicalDefinition, result))
+			return {
+				id: `polarity-${index}`,
+				kind: ambiguousKind,
+				definition: logicalDefinition,
+				result,
+				subject,
+				base,
+				text: base.replace('Age rule applies', 'Age rule does not apply'),
+				options: { glossary },
+			}
+		}
+		if (variant === 5) {
 			const subject: Subject = { fee }
 			const result = quantitativeReasoner.reason(subject, quantitativeDefinition)
 			const base = surface.renderAccount(narrator.narrate(quantitativeDefinition, result))
@@ -6109,11 +6129,44 @@ export function buildReadbackPolarityMutations(): ReadonlyArray<{
 				definition: quantitativeDefinition,
 				result,
 				subject,
+				base,
 				text: base.replace(`Stay quote: ${formatted}`, `Stay quote is not ${formatted}`),
 				options: { glossary },
 			}
 		}
-		if (variant === 5) {
+		if (variant === 6) {
+			const subject: Subject = { fee }
+			const result = quantitativeReasoner.reason(subject, quantitativeDefinition)
+			const base = surface.renderAccount(narrator.narrate(quantitativeDefinition, result))
+			const formatted = narrator.value('fee', fee)
+			return {
+				id: `polarity-${index}`,
+				kind: invertedKind,
+				definition: quantitativeDefinition,
+				result,
+				subject,
+				base,
+				text: base.replace(`Stay quote: ${formatted}`, `Stay quote wasn't ${formatted}`),
+				options: { glossary },
+			}
+		}
+		if (variant === 7) {
+			const subject: Subject = { fee }
+			const result = quantitativeReasoner.reason(subject, quantitativeDefinition)
+			const base = surface.renderAccount(narrator.narrate(quantitativeDefinition, result))
+			const formatted = narrator.value('fee', fee)
+			return {
+				id: `polarity-${index}`,
+				kind: invertedKind,
+				definition: quantitativeDefinition,
+				result,
+				subject,
+				base,
+				text: base.replace(`Stay quote: ${formatted}`, `Stay quote: -${formatted}`),
+				options: { glossary },
+			}
+		}
+		if (variant === 8) {
 			const subject: Subject = { fee }
 			const result = quantitativeReasoner.reason(subject, quantitativeDefinition)
 			const base = surface.renderAccount(narrator.narrate(quantitativeDefinition, result))
@@ -6123,17 +6176,18 @@ export function buildReadbackPolarityMutations(): ReadonlyArray<{
 				definition: quantitativeDefinition,
 				result,
 				subject,
+				base,
 				text: `${base}\nStay quote gave no answer`,
 				options: { glossary },
 			}
 		}
-		if (variant === 6) {
-			const eligibleCase = index % 16 === 6
+		if (variant === 9) {
+			const eligibleCase = index % 24 === 9
 			const subject: Subject = { age: eligibleCase ? age : 16 }
 			const result = qualifier.qualify(subject, qualificationDefinition)
 			const base = surface.renderAccount(narrator.narrate(qualificationDefinition, result))
 			const mutated = eligibleCase
-				? base.replace('Harbor booking: eligible', 'Harbor booking: not eligible')
+				? base.replace('Harbor booking: eligible', "Harbor booking isn't eligible")
 				: base.replace('Harbor booking: not eligible', 'Harbor booking: eligible')
 			return {
 				id: `polarity-${index}`,
@@ -6141,7 +6195,27 @@ export function buildReadbackPolarityMutations(): ReadonlyArray<{
 				definition: qualificationDefinition,
 				result,
 				subject,
+				base,
 				text: mutated,
+				options: { glossary },
+			}
+		}
+		if (variant === 10) {
+			const eligibleCase = index % 24 === 10
+			const subject: Subject = { age: eligibleCase ? age : 16 }
+			const result = qualifier.qualify(subject, qualificationDefinition)
+			const base = surface.renderAccount(narrator.narrate(qualificationDefinition, result))
+			const appended = eligibleCase
+				? `${base}\nHarbor booking: not eligible`
+				: `${base}\nHarbor booking: eligible`
+			return {
+				id: `polarity-${index}`,
+				kind: ambiguousKind,
+				definition: qualificationDefinition,
+				result,
+				subject,
+				base,
+				text: appended,
 				options: { glossary },
 			}
 		}
@@ -6155,6 +6229,7 @@ export function buildReadbackPolarityMutations(): ReadonlyArray<{
 			definition: symbolicDefinition,
 			result,
 			subject,
+			base,
 			text: base.replace(`Primary share is ${formatted}`, `Primary share is not ${formatted}`),
 			options: { glossary },
 		}
@@ -6164,14 +6239,16 @@ export function buildReadbackPolarityMutations(): ReadonlyArray<{
 }
 
 /**
- * Builds 320 planted same-sentence two-field value swap mutations covering numeric, currency,
- * percent, unit, string, and boolean field pairs for zero-false-pass read-back verification.
+ * Builds 320 planted same-sentence and narrated two-field value swap mutations covering numeric,
+ * currency, percent, unit, string, and boolean field pairs for zero-false-pass read-back
+ * verification.
  */
 export function buildReadbackSwapMutations(): ReadonlyArray<{
 	readonly id: string
 	readonly definition: surface.AccountDefinition
 	readonly result: ReasonResult
 	readonly subject: Subject
+	readonly base: string
 	readonly text: string
 	readonly options: NarratorOptions
 	readonly firstField: FieldPath
@@ -6258,23 +6335,35 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 
 	return Array.from({ length: 320 }, (_, index) => {
 		const category = index % 5
-		const template = templates[index % templates.length] ?? ''
+		const style = Math.floor(index / 5) % 10
+		const template = templates[style % templates.length] ?? ''
+		const mutateRealLine = style >= 8
+		const detail = style === 8 ? 'line' : 'reasons'
 		if (category === 0) {
 			const age = 22 + (index % 35)
 			const income = 45000 + (index % 25) * 2000
 			const subject: Subject = { age, income }
 			const result = logicalReasoner.reason(subject, numericDefinition)
-			const sentence = template
-				.replaceAll('{{firstLabel}}', 'Applicant age')
-				.replaceAll('{{secondLabel}}', 'Annual income')
-				.replaceAll('{{firstValue}}', String(age))
-				.replaceAll('{{secondValue}}', narrator.value('income', income))
+			const firstValue = narrator.value('age', age)
+			const secondValue = narrator.value('income', income)
+			const base = surface.renderAccount(narrator.narrate(numericDefinition, result), { detail })
+			const mutated = mutateRealLine
+				? base
+						.replace(`Applicant age is ${firstValue}`, `Applicant age is __SWAP__`)
+						.replace(`Annual income is ${secondValue}`, `Annual income is ${firstValue}`)
+						.replace('Applicant age is __SWAP__', `Applicant age is ${secondValue}`)
+				: `Loan check holds: ${template
+						.replaceAll('{{firstLabel}}', 'Applicant age')
+						.replaceAll('{{secondLabel}}', 'Annual income')
+						.replaceAll('{{firstValue}}', firstValue)
+						.replaceAll('{{secondValue}}', secondValue)}`
 			return {
 				id: `swap-${index}`,
 				definition: numericDefinition,
 				result,
 				subject,
-				text: `Loan check holds: ${sentence}`,
+				base,
+				text: mutated,
 				options: { glossary },
 				firstField: 'age',
 				secondField: 'income',
@@ -6285,17 +6374,26 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 			const discount = 0.01 + (index % 4) * 0.01
 			const subject: Subject = { rate, discount }
 			const result = logicalReasoner.reason(subject, percentDefinition)
-			const sentence = template
-				.replaceAll('{{firstLabel}}', 'Interest rate')
-				.replaceAll('{{secondLabel}}', 'Discount rate')
-				.replaceAll('{{firstValue}}', narrator.value('rate', rate))
-				.replaceAll('{{secondValue}}', narrator.value('discount', discount))
+			const firstValue = narrator.value('rate', rate)
+			const secondValue = narrator.value('discount', discount)
+			const base = surface.renderAccount(narrator.narrate(percentDefinition, result), { detail })
+			const mutated = mutateRealLine
+				? base
+						.replace(`Interest rate is ${firstValue}`, 'Interest rate is __SWAP__')
+						.replace(`Discount rate is ${secondValue}`, `Discount rate is ${firstValue}`)
+						.replace('Interest rate is __SWAP__', `Interest rate is ${secondValue}`)
+				: `Rate check holds: ${template
+						.replaceAll('{{firstLabel}}', 'Interest rate')
+						.replaceAll('{{secondLabel}}', 'Discount rate')
+						.replaceAll('{{firstValue}}', firstValue)
+						.replaceAll('{{secondValue}}', secondValue)}`
 			return {
 				id: `swap-${index}`,
 				definition: percentDefinition,
 				result,
 				subject,
-				text: `Rate check holds: ${sentence}`,
+				base,
+				text: mutated,
 				options: { glossary },
 				firstField: 'rate',
 				secondField: 'discount',
@@ -6306,17 +6404,26 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 			const beam = 2 + (index % 5)
 			const subject: Subject = { length, beam }
 			const result = logicalReasoner.reason(subject, unitDefinition)
-			const sentence = template
-				.replaceAll('{{firstLabel}}', 'Boat length')
-				.replaceAll('{{secondLabel}}', 'Boat width')
-				.replaceAll('{{firstValue}}', narrator.value('length', length))
-				.replaceAll('{{secondValue}}', narrator.value('beam', beam))
+			const firstValue = narrator.value('length', length)
+			const secondValue = narrator.value('beam', beam)
+			const base = surface.renderAccount(narrator.narrate(unitDefinition, result), { detail })
+			const mutated = mutateRealLine
+				? base
+						.replace(`Boat length is ${firstValue}`, 'Boat length is __SWAP__')
+						.replace(`Boat width is ${secondValue}`, `Boat width is ${firstValue}`)
+						.replace('Boat length is __SWAP__', `Boat length is ${secondValue}`)
+				: `Hull check holds: ${template
+						.replaceAll('{{firstLabel}}', 'Boat length')
+						.replaceAll('{{secondLabel}}', 'Boat width')
+						.replaceAll('{{firstValue}}', firstValue)
+						.replaceAll('{{secondValue}}', secondValue)}`
 			return {
 				id: `swap-${index}`,
 				definition: unitDefinition,
 				result,
 				subject,
-				text: `Hull check holds: ${sentence}`,
+				base,
+				text: mutated,
 				options: { glossary },
 				firstField: 'length',
 				secondField: 'beam',
@@ -6325,6 +6432,7 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 		if (category === 3) {
 			const subject: Subject = { tier: 'sailor', pier: 'north' }
 			const result = logicalReasoner.reason(subject, stringDefinition)
+			const base = surface.renderAccount(narrator.narrate(stringDefinition, result), { detail })
 			const scalarTemplates = [
 				'Membership tier is north and Assigned pier is sailor',
 				'Membership tier: north, Assigned pier: sailor',
@@ -6332,12 +6440,19 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 				'Membership tier is north while Assigned pier is sailor',
 			]
 			const sentence = scalarTemplates[index % scalarTemplates.length] ?? scalarTemplates[0]
+			const mutated = mutateRealLine
+				? base
+						.replace('Membership tier is sailor', 'Membership tier is __SWAP__')
+						.replace('Assigned pier is north', 'Assigned pier is sailor')
+						.replace('Membership tier is __SWAP__', 'Membership tier is north')
+				: `Berth check holds: ${sentence ?? ''}`
 			return {
 				id: `swap-${index}`,
 				definition: stringDefinition,
 				result,
 				subject,
-				text: `Berth check holds: ${sentence ?? ''}`,
+				base,
+				text: mutated,
 				options: { glossary },
 				firstField: 'tier',
 				secondField: 'pier',
@@ -6345,6 +6460,7 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 		}
 		const subject: Subject = { insured: true, power: false }
 		const result = logicalReasoner.reason(subject, booleanDefinition)
+		const base = surface.renderAccount(narrator.narrate(booleanDefinition, result), { detail })
 		const booleanTemplates = [
 			'Insurance on file is false and Shore power is true',
 			'Insurance on file: false, Shore power: true',
@@ -6352,12 +6468,19 @@ export function buildReadbackSwapMutations(): ReadonlyArray<{
 			'Insurance on file is false while Shore power is true',
 		]
 		const sentence = booleanTemplates[index % booleanTemplates.length] ?? booleanTemplates[0]
+		const mutated = mutateRealLine
+			? base
+					.replace('Insurance on file is true', 'Insurance on file is __SWAP__')
+					.replace('Shore power is false', 'Shore power is true')
+					.replace('Insurance on file is __SWAP__', 'Insurance on file is false')
+			: `Utility check holds: ${sentence ?? ''}`
 		return {
 			id: `swap-${index}`,
 			definition: booleanDefinition,
 			result,
 			subject,
-			text: `Utility check holds: ${sentence ?? ''}`,
+			base,
+			text: mutated,
 			options: { glossary },
 			firstField: 'insured',
 			secondField: 'power',
@@ -6374,6 +6497,7 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 	readonly definition: surface.AccountDefinition
 	readonly result: ReasonResult
 	readonly subject: Subject
+	readonly base: string
 	readonly text: string
 	readonly options: NarratorOptions
 	readonly droppedField: FieldPath
@@ -6441,6 +6565,7 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 				definition: shadowedDefinition,
 				result,
 				subject,
+				base,
 				text: mutated,
 				options: { glossary },
 				droppedField: 'fee',
@@ -6461,6 +6586,7 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 				definition: logicalDefinition,
 				result,
 				subject,
+				base,
 				text: mutated,
 				options: { glossary },
 				droppedField: dropAge ? 'age' : 'length',
@@ -6477,6 +6603,7 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 				definition: quantitativeDefinition,
 				result,
 				subject,
+				base,
 				text: mutated,
 				options: { glossary },
 				droppedField: 'nightlyFee',
@@ -6492,6 +6619,7 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 			definition: symbolicDefinition,
 			result,
 			subject,
+			base,
 			text: mutated,
 			options: { glossary },
 			droppedField: 'primary',

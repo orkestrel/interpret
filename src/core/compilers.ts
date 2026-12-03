@@ -151,15 +151,15 @@ export function scanNumbers(text: string): readonly ReadNumber[] {
  * polarity, missing values, swapped field values, unexpected numbers, and lost field labels.
  *
  * @remarks
- * Constructs a `Narrator` from `options.lexicon`, `options.glossary`, and `options.locale`, then
- * verifies `text` with `options.subject` and `options.labels`.
+ * Constructs a `Narrator` from `options.lexicon`, `options.glossary`, `options.formatters`, and
+ * `options.locale`, then verifies `text` with `options.subject` and `options.labels`.
  *
  * @param text - The natural-language text to verify
  * @param definition - The definition the result answers
  * @param result - The reasoned or family result the text explains
- * @param options - Optional wording, subject, and label verification settings
+ * @param options - Optional wording, formatter, subject, and label verification settings
  * @returns The verification result
- * @throws {@link InterpretError} Thrown when `options.lexicon` or `options.locale` is invalid (`LEXICON`), `options.glossary` is invalid (`GLOSSARY`), or `text` exceeds {@link INTERPRET_TEXT_LIMIT} UTF-16 units (`TEXT_LIMIT`)
+ * @throws {@link InterpretError} Thrown when `options.lexicon` or `options.locale` is invalid (`LEXICON`), `options.glossary` or `options.formatters` is invalid (`GLOSSARY`), or `text` exceeds {@link INTERPRET_TEXT_LIMIT} UTF-16 units (`TEXT_LIMIT`)
  *
  * @example
  * ```ts
@@ -185,6 +185,7 @@ export function scanAccountNarration(
 	const narrator = new Narrator({
 		...(options?.lexicon === undefined ? {} : { lexicon: options.lexicon }),
 		...(options?.glossary === undefined ? {} : { glossary: options.glossary }),
+		...(options?.formatters === undefined ? {} : { formatters: options.formatters }),
 		...(options?.locale === undefined ? {} : { locale: options.locale }),
 	})
 	return narrator.verify(text, definition, result, {

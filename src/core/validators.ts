@@ -711,10 +711,29 @@ export function isAccount(value: unknown): value is Account {
 }
 
 /**
- * Determines whether a value is an open {@link ReadbackResult} record.
+ * Determines whether a value is a finite number, boolean, or non-blank string scalar for read-back.
  *
  * @param value - The value to test
- * @returns True if every published read-back member conforms; false otherwise
+ * @returns True if `value` is a finite number, boolean, or non-blank string; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isReadbackScalar } from '@orkestrel/interpret'
+ *
+ * isReadbackScalar(42) // true
+ * isReadbackScalar('  ') // false
+ * isReadbackScalar(Number.NaN) // false
+ * ```
+ */
+export function isReadbackScalar(value: unknown): value is number | string | boolean {
+	return isFiniteNumber(value) || isBoolean(value) || (isString(value) && value.trim() !== '')
+}
+
+/**
+ * Determines whether a value is an exact {@link ReadbackResult} record.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a well-formed read-back result; false otherwise
  *
  * @example
  * ```ts
@@ -730,13 +749,13 @@ export function isAccount(value: unknown): value is Account {
  * ```
  */
 export function isReadbackResult(value: unknown): value is ReadbackResult {
-	return objectOf({
+	return recordOf({
 		passed: isBoolean,
 		polarity: literalOf(READBACK_POLARITIES),
-		values: objectOf({
+		values: recordOf({
 			missing: arrayOf(isFieldPath),
 			swaps: arrayOf(
-				objectOf(
+				recordOf(
 					{
 						field: isFieldPath,
 						expected: unionOf(isFiniteNumber, isString, isBoolean),

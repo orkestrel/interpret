@@ -252,7 +252,7 @@ describe('readbackResultContract', () => {
 			labels: [],
 		}
 		expect(readbackResultContract.is({ ...base, extra: true })).toBe(false)
-		expect(isReadbackResult({ ...base, extra: true })).toBe(true)
+		expect(isReadbackResult({ ...base, extra: true })).toBe(false)
 	})
 
 	it('admits live scanAccountNarration outputs across JSON round trip', () => {

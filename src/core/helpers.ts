@@ -12,6 +12,7 @@ import type {
 	LogicalDefinition,
 	LogicalOperator,
 	ReasonRefusal,
+	ReasonResult,
 	Rule,
 	RuleResult,
 	Subject,
@@ -32,6 +33,8 @@ import type {
 	Entity,
 	EntityRule,
 	ExpressionResult,
+	FamilyFinding,
+	FamilyResult,
 	FrameName,
 	Glossary,
 	GlossaryGap,
@@ -42,6 +45,12 @@ import type {
 	NarratorFormatter,
 	NarratorInterface,
 	NarratorOptions,
+	ReadbackAnchorClaim,
+	ReadbackAnchorLinks,
+	ReadbackClause,
+	ReadbackField,
+	ReadbackLiteral,
+	ReadbackPolarity,
 	Recipe,
 	RefusedPart,
 	ReadNumber,
@@ -111,8 +120,12 @@ import {
 	CONFIDENCE_PROPOSED,
 	DEFAULT_LEXICON,
 	FRAME_SLOTS,
+	NEGATION_PATTERN,
 	WORD_SLOTS,
 	NUMBER_PATTERN,
+	READBACK_NEGATION_WINDOW,
+	READBACK_NUMBER_DEPTH,
+	READBACK_TOLERANCE,
 	TEXT_BREAK_PATTERN,
 } from './constants.js'
 import { InterpretError } from './errors.js'
@@ -3517,4 +3530,357 @@ export function assertInterpretation(value: unknown): asserts value is Interpret
  */
 export function projectInterpretation(result: Interpretation): JSONValue | undefined {
 	return projectValue(result, new Set(), { left: Number.POSITIVE_INFINITY })
+}
+
+/**
+ * Reads a numeric literal token with optional currency, sign, percent, or trailing unit, honoring
+ * comma-decimal locales before dot-decimal fallback.
+ *
+ * @param raw - The numeric token text to read
+ * @param commaDecimal - If `true`, tries comma-decimal grouping first; if `false`, reads dot-decimal only. Default: `false`
+ * @returns The parsed numeric literal, or `undefined` when `raw` does not match a finite literal
+ *
+ * @example
+ * ```ts
+ * import { readLiteralNumber } from '@orkestrel/interpret'
+ *
+ * readLiteralNumber('$1,250.00') // { value: 1250, percent: false }
+ * readLiteralNumber('1.234,56', true) // { value: 1234.56, percent: false }
+ * readLiteralNumber('1,500', true) // { value: 1.5, percent: false }
+ * ```
+ */
+export function readLiteralNumber(raw: string, commaDecimal = false): ReadbackLiteral | undefined {
+	const specs: ReadonlyArray<{
+		readonly digits: string
+		readonly group: RegExp
+		readonly decimal?: string
+	}> = commaDecimal
+		? [
+				{ digits: '(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,\\d+)?', group: /\./g, decimal: ',' },
+				{ digits: '(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?|\\.\\d+', group: /,/g },
+			]
+		: [{ digits: '(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?|\\.\\d+', group: /,/g }]
+	for (const spec of specs) {
+		const pattern = new RegExp(
+			`^(?<leadSign>[+-])?\\s*(?:(?:us\\$|c\\$|a\\$|usd|\\$|\\u20ac|\\u00a3|\\u00a5)\\s*)?(?<midSign>[+-])?\\s*(?<digits>${spec.digits})\\s*(?<percentMark>%|\\bpercent\\b|\\bpct\\b)?(?:\\s+[a-z\\u0080-\\uffff./°]+)?$`,
+			'i',
+		)
+		const match = pattern.exec(raw)
+		if (match?.groups === undefined) continue
+		const { leadSign, midSign, digits, percentMark } = match.groups
+		if (leadSign !== undefined && midSign !== undefined) return undefined
+		if (digits === undefined) continue
+		const stripped = digits.replace(spec.group, '')
+		const normalizedDigits =
+			spec.decimal === undefined ? stripped : stripped.replace(spec.decimal, '.')
+		const magnitude = Number(normalizedDigits)
+		if (!isFiniteNumber(magnitude)) continue
+		const sign = leadSign === '-' || midSign === '-' ? -1 : 1
+		return { value: sign * magnitude, percent: percentMark !== undefined }
+	}
+	return undefined
+}
+
+/**
+ * Collects every finite number reachable inside a value up to {@link READBACK_NUMBER_DEPTH},
+ * visiting each object or array at most once to guard against cyclic or shared graphs.
+ *
+ * @param value - The value to inspect
+ * @param depth - Current recursion depth. Default: `0`
+ * @param seen - Visited object references shared across recursive steps
+ * @returns Every finite number reached
+ *
+ * @example
+ * ```ts
+ * import { collectFiniteNumbers } from '@orkestrel/interpret'
+ *
+ * collectFiniteNumbers({ a: 10, b: [20, Number.NaN] }) // [10, 20]
+ * ```
+ */
+export function collectFiniteNumbers(
+	value: unknown,
+	depth = 0,
+	seen: Set<unknown> = new Set(),
+): readonly number[] {
+	if (depth > READBACK_NUMBER_DEPTH) return []
+	if (isFiniteNumber(value)) return [value]
+	if (isArray(value)) {
+		if (seen.has(value)) return []
+		seen.add(value)
+		return value.flatMap((entry) => collectFiniteNumbers(entry, depth + 1, seen))
+	}
+	if (isRecord(value)) {
+		if (seen.has(value)) return []
+		seen.add(value)
+		return Object.values(value).flatMap((entry) => collectFiniteNumbers(entry, depth + 1, seen))
+	}
+	return []
+}
+
+/**
+ * Determines whether a read number matches any grounded finite number within
+ * {@link READBACK_TOLERANCE}, accounting for percent scaling.
+ *
+ * @param entry - The read number to test
+ * @param grounded - The finite numbers grounded in the definition, result, account, or subject
+ * @returns True if `entry` has no finite value or matches a grounded number; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { matchesGroundedNumber } from '@orkestrel/interpret'
+ *
+ * matchesGroundedNumber({ raw: '5%', start: 0, end: 2, value: 5, percent: true, sentence: 0, segment: 0 }, [0.05]) // true
+ * ```
+ */
+export function matchesGroundedNumber(entry: ReadNumber, grounded: readonly number[]): boolean {
+	const value = entry.value
+	if (value === undefined) return true
+	return grounded.some(
+		(candidate) =>
+			Math.abs(candidate - value) <= READBACK_TOLERANCE ||
+			(entry.percent === true && Math.abs(candidate * 100 - value) <= READBACK_TOLERANCE),
+	)
+}
+
+/**
+ * Determines whether a read number matches any valid numeric or formatted value of a read-back
+ * field within {@link READBACK_TOLERANCE}.
+ *
+ * @param entry - The read number to test
+ * @param field - The field's valid values and formatted numbers
+ * @returns True if `entry` matches the field's numeric values; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { matchesFieldNumber } from '@orkestrel/interpret'
+ *
+ * matchesFieldNumber(
+ * 	{ raw: '10%', start: 0, end: 3, value: 10, percent: true, sentence: 0, segment: 0 },
+ * 	{ values: [0.1], numbers: [10] },
+ * ) // true
+ * ```
+ */
+export function matchesFieldNumber(
+	entry: ReadNumber,
+	field: Pick<ReadbackField, 'values' | 'numbers'>,
+): boolean {
+	const value = entry.value
+	if (value === undefined) return false
+	const numericValues = field.values.filter((candidate): candidate is number =>
+		isFiniteNumber(candidate),
+	)
+	return (
+		numericValues.some(
+			(candidate) =>
+				Math.abs(candidate - value) <= READBACK_TOLERANCE ||
+				(entry.percent === true && Math.abs(candidate * 100 - value) <= READBACK_TOLERANCE),
+		) || field.numbers.some((candidate) => Math.abs(candidate - value) <= READBACK_TOLERANCE)
+	)
+}
+
+/**
+ * Splits normalized read-back text into non-empty clauses using {@link CLAUSE_BREAK_PATTERN}.
+ *
+ * @param text - Normalized text to split
+ * @returns Non-empty clauses with their original start and end offsets
+ *
+ * @example
+ * ```ts
+ * import { splitReadbackClauses } from '@orkestrel/interpret'
+ *
+ * splitReadbackClauses('Age is 30 and Cost is $900.00').map((clause) => clause.text.trim())
+ * // ['Age is 30', 'Cost is $900.00']
+ * ```
+ */
+export function splitReadbackClauses(text: string): readonly ReadbackClause[] {
+	const breaks = [
+		...text.matchAll(new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)),
+	]
+	const starts = [0, ...breaks.map((found) => found.index + found[0].length)]
+	const ends = [...breaks.map((found) => found.index), text.length]
+	return starts.flatMap((start, index) => {
+		const end = ends[index] ?? text.length
+		const slice = text.slice(start, end)
+		return slice.trim().length === 0 ? [] : [{ text: slice, start, end }]
+	})
+}
+
+/**
+ * Finds all Unicode whole-phrase spans of `phrase` inside `text`.
+ *
+ * @param text - The text to search
+ * @param phrase - The phrase to locate on Unicode letter/digit boundaries
+ * @returns Every matching span in `text`
+ *
+ * @example
+ * ```ts
+ * import { findPhraseSpans } from '@orkestrel/interpret'
+ *
+ * findPhraseSpans('Detail method details', 'detail') // [{ start: 0, end: 6 }]
+ * ```
+ */
+export function findPhraseSpans(text: string, phrase: string): readonly TextSpan[] {
+	const trimmed = phrase.trim()
+	if (trimmed.length === 0 || text.length === 0) return []
+	const words = [...trimmed.matchAll(/[\p{L}\p{N}]+/gu)].map((match) => match[0])
+	if (words.length > 0 && words.every((word) => /^[\x20-\x7e]+$/.test(word))) {
+		const lowerText = text.toLowerCase()
+		if (words.some((word) => !lowerText.includes(word.toLowerCase()))) return []
+	}
+	const pattern =
+		words.length > 0
+			? new RegExp(
+					`(?<![\\p{L}\\p{N}])${words.map((word) => escapeRegExp(word)).join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
+					'giu',
+				)
+			: new RegExp(escapeRegExp(trimmed), 'gi')
+	return [...text.matchAll(pattern)].map((match) => ({
+		start: match.index,
+		end: match.index + match[0].length,
+	}))
+}
+
+/**
+ * Resolves one-to-one anchor-to-number bindings inside a clause using unique-candidate
+ * propagation followed by shortest character gap.
+ *
+ * @typeParam TAnchor - Anchor metadata extending `TextSpan`
+ * @param entries - Anchor candidate lists ordered by gap
+ * @param claimedAnchors - Anchor indices already bound. Default: empty set
+ * @param claimedNumbers - Number indices already bound. Default: empty set
+ * @param resolved - Pairs bound so far. Default: empty array
+ * @returns Resolved anchor-to-number bindings
+ *
+ * @example
+ * ```ts
+ * import { resolveAnchorClaims } from '@orkestrel/interpret'
+ *
+ * const number = { raw: '30', start: 7, end: 9, value: 30, sentence: 0, segment: 0 }
+ * resolveAnchorClaims([{ anchorIndex: 0, anchor: { start: 0, end: 3 }, candidates: [{ numberIndex: 0, number, gap: 4 }] }]).length // 1
+ * ```
+ */
+export function resolveAnchorClaims<TAnchor extends TextSpan>(
+	entries: ReadonlyArray<ReadbackAnchorLinks<TAnchor>>,
+	claimedAnchors: ReadonlySet<number> = new Set(),
+	claimedNumbers: ReadonlySet<number> = new Set(),
+	resolved: ReadonlyArray<ReadbackAnchorClaim<TAnchor>> = [],
+): ReadonlyArray<ReadbackAnchorClaim<TAnchor>> {
+	const open = entries
+		.filter((entry) => !claimedAnchors.has(entry.anchorIndex))
+		.map((entry) => ({
+			...entry,
+			candidates: entry.candidates.filter(
+				(candidate) => !claimedNumbers.has(candidate.numberIndex),
+			),
+		}))
+		.filter((entry) => entry.candidates.length > 0)
+	if (open.length === 0) return resolved
+	const forced = open.find((entry) => entry.candidates.length === 1)
+	const chosen =
+		forced ??
+		open.reduce((best, current) => {
+			const bestGap = best.candidates[0]?.gap ?? Number.POSITIVE_INFINITY
+			const currentGap = current.candidates[0]?.gap ?? Number.POSITIVE_INFINITY
+			return currentGap < bestGap ? current : best
+		})
+	const top = chosen.candidates[0]
+	if (top === undefined) return resolved
+	const nextAnchors = new Set([...claimedAnchors, chosen.anchorIndex])
+	const nextNumbers = new Set([...claimedNumbers, top.numberIndex])
+	return resolveAnchorClaims(entries, nextAnchors, nextNumbers, [
+		...resolved,
+		{ anchor: chosen.anchor, number: top.number },
+	])
+}
+
+/**
+ * Combines expected and rival polarity evidence into a {@link ReadbackPolarity} verdict.
+ *
+ * @param hasExpected - If `true`, the text states the expected verdict; if `false`, it does not
+ * @param hasRival - If `true`, the text states a contradicting verdict; if `false`, it does not
+ * @returns `'ambiguous'`, `'matched'`, `'inverted'`, or `'missing'`
+ *
+ * @example
+ * ```ts
+ * import { combineReadbackPolarity } from '@orkestrel/interpret'
+ *
+ * combineReadbackPolarity(true, false) // 'matched'
+ * combineReadbackPolarity(true, true) // 'ambiguous'
+ * combineReadbackPolarity(false, true) // 'inverted'
+ * combineReadbackPolarity(false, false) // 'missing'
+ * ```
+ */
+export function combineReadbackPolarity(hasExpected: boolean, hasRival: boolean): ReadbackPolarity {
+	if (hasExpected && hasRival) return 'ambiguous'
+	if (hasExpected) return 'matched'
+	if (hasRival) return 'inverted'
+	return 'missing'
+}
+
+/**
+ * Determines whether a predicate-scoped negation immediately precedes `position` inside a clause
+ * within {@link READBACK_NEGATION_WINDOW} words, ignoring leading prepositional phrases.
+ *
+ * @param clauseText - The clause text
+ * @param position - The character offset of the phrase being tested
+ * @returns True if a predicate negation applies at `position`; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { hasNegationBefore } from '@orkestrel/interpret'
+ *
+ * hasNegationBefore('Loan review does not hold', 21) // true
+ * hasNegationBefore('With no debt on file the loan holds', 30) // false
+ * ```
+ */
+export function hasNegationBefore(clauseText: string, position: number): boolean {
+	const prefix = clauseText.slice(0, position)
+	const words = [...prefix.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)?/gu)].map((match) =>
+		match[0].toLowerCase(),
+	)
+	const windowWords = words.slice(-READBACK_NEGATION_WINDOW)
+	if (windowWords.length === 0) return false
+	const windowText = windowWords.join(' ')
+	if (/\bfails?\s+to\b/i.test(windowText)) return true
+	const cuePattern = new RegExp(NEGATION_PATTERN.source, NEGATION_PATTERN.flags)
+	const cues = [...windowText.matchAll(cuePattern)].map((match) => match[0].toLowerCase())
+	if (cues.length === 0) return false
+	if (cues.some((cue) => cue !== 'no')) return true
+	const lastWord = windowWords[windowWords.length - 1]
+	if (lastWord === 'no') return true
+	return /\b(?:is|are|was|were)\s+no\b/i.test(windowText)
+}
+
+/**
+ * Collects every family finding carried by a qualification or program result.
+ *
+ * @param result - The reasoned or family result to inspect
+ * @returns All findings on `result`, or an empty list for non-family results
+ *
+ * @example
+ * ```ts
+ * import { collectFamilyFindings } from '@orkestrel/interpret'
+ *
+ * collectFamilyFindings({
+ * 	id: 'q',
+ * 	name: 'Q',
+ * 	success: true,
+ * 	eligibility: 'eligible',
+ * 	scopes: {},
+ * 	findings: [],
+ * 	derivations: [],
+ * 	refusals: [],
+ * 	faults: [],
+ * }) // []
+ * ```
+ */
+export function collectFamilyFindings(
+	result: ReasonResult | FamilyResult,
+): readonly FamilyFinding[] {
+	if ('reasoning' in result) return []
+	if ('findings' in result) return result.findings
+	if ('qualification' in result) {
+		return [...result.qualification.findings, ...result.determinations]
+	}
+	return []
 }

@@ -9,11 +9,13 @@ import { captureError } from '@orkestrel/test'
 import {
 	assignEntities,
 	compileEntities,
+	createNarrator,
 	INTERPRET_TEXT_LIMIT,
 	isInterpretError,
 	isReadbackResult,
 	NUMBER_REFUSAL_LIMIT,
 	readbackResultContract,
+	renderAccount,
 	scanAccountNarration,
 	scanNumbers,
 } from '@src/core'
@@ -27,6 +29,7 @@ import {
 	NEIGHBOR_FORMS,
 	PRECEDING_NEIGHBORS,
 	OPEN_SHAPE,
+	renderInterpretUnit,
 	REVIEWER_LOAN_READINGS,
 	UNDECLARED_NEIGHBORS,
 	WHOLE_NUMBER_FORMS,
@@ -1200,7 +1203,7 @@ describe('scanAccountNarration', () => {
 		},
 	)
 
-	it('rejects all 320 planted polarity inversions and contradictions with zero false passes', () => {
+	it('rejects all 360 planted polarity inversions and contradictions with exact polarity and zero false passes', () => {
 		expect(polarityMutations.length).toBeGreaterThanOrEqual(300)
 		const evaluated = polarityMutations.map((entry) => ({
 			id: entry.id,
@@ -1212,16 +1215,17 @@ describe('scanAccountNarration', () => {
 			}),
 		}))
 		const missed = evaluated.filter(
-			({ outcome }) =>
-				outcome.passed || (outcome.polarity !== 'inverted' && outcome.polarity !== 'ambiguous'),
+			({ kind, outcome }) => outcome.passed || outcome.polarity !== kind,
 		)
 		expect(missed).toEqual([])
 	})
 
-	it('rejects all 320 planted same-sentence two-field value swaps with zero false passes', () => {
+	it('rejects all 320 planted two-field value swaps naming both swapped fields and mutual peers with zero false passes', () => {
 		expect(swapMutations.length).toBeGreaterThanOrEqual(300)
 		const evaluated = swapMutations.map((entry) => ({
 			id: entry.id,
+			firstField: entry.firstField,
+			secondField: entry.secondField,
 			text: entry.text,
 			outcome: scanAccountNarration(entry.text, entry.definition, entry.result, {
 				...entry.options,
@@ -1229,10 +1233,14 @@ describe('scanAccountNarration', () => {
 			}),
 		}))
 		const missed = evaluated.filter(
-			({ outcome }) =>
+			({ firstField, secondField, outcome }) =>
 				outcome.passed ||
-				outcome.values.swaps.length === 0 ||
-				!outcome.values.swaps.some((swap) => swap.peer !== undefined),
+				!outcome.values.swaps.some(
+					(swap) => swap.field === firstField && swap.peer === secondField,
+				) ||
+				!outcome.values.swaps.some(
+					(swap) => swap.field === secondField && swap.peer === firstField,
+				),
 		)
 		expect(missed).toEqual([])
 	})
@@ -1258,6 +1266,30 @@ describe('scanAccountNarration', () => {
 				outcome.passed || !outcome.labels.includes(droppedField) || optedOut.labels.length > 0,
 		)
 		expect(missed).toEqual([])
+	})
+
+	it('threads custom formatters through ReadbackOptions when verifying custom-formatted narrations', () => {
+		const definition = createLogicalDefinition('format-check', 'Format check', [
+			createRule(
+				'ok',
+				[createAtom('code', 'equals', 'alpha')],
+				createAtom('ready', 'equals', true),
+			),
+		])
+		const subject = { code: 'alpha' }
+		const result = createLogicalReasoner().reason(subject, definition)
+		const formatters = { code: renderInterpretUnit }
+		const glossary = { labels: { code: 'Access code' } }
+		const narrator = createNarrator({ glossary, formatters })
+		const text = renderAccount(narrator.narrate(definition, result))
+		const verified = scanAccountNarration(text, definition, result, {
+			glossary,
+			formatters,
+			subject,
+		})
+		expect(verified.passed).toBe(true)
+		expect(verified.values.missing).toEqual([])
+		expect(verified.labels).toEqual([])
 	})
 
 	it('throws coded InterpretError for TEXT_LIMIT, LEXICON, and GLOSSARY violations', () => {

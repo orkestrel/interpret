@@ -5807,5 +5807,145 @@ describe('Narrator', () => {
 			expect(verified.values.missing).toEqual(['age'])
 			expect(verified.labels).toEqual(['age'])
 		})
+
+		it('passes clean accounts whose field labels or values contain verdict keywords', () => {
+			const narrator = new Narrator({
+				glossary: {
+					labels: { cost: 'Approved cost', status: 'Review status' },
+					units: { cost: 'money' },
+					formats: { money: { style: 'currency', currency: 'USD' } },
+				},
+			})
+			const definition = createLogicalDefinition('review', 'Review', [
+				createRule(
+					'gate',
+					[createAtom('cost', 'to', 100), createAtom('status', 'equals', 'pending')],
+					createAtom('ok', 'equals', true),
+					{ name: 'Cost gate' },
+				),
+			])
+			const subject = { cost: 200, status: 'approved' }
+			const result = REASON.reason(subject, definition)
+			for (const detail of ['line', 'reasons', 'full'] as const) {
+				const text = renderAccount(narrator.narrate(definition, result), { detail })
+				const verified = narrator.verify(text, definition, result, { subject })
+				expect(verified.passed).toBe(true)
+				expect(verified.polarity).toBe('matched')
+			}
+		})
+
+		it('ignores unrelated leading prepositional negations when reading verdict polarity', () => {
+			const narrator = new Narrator({ glossary: { labels: { age: 'Age' } } })
+			const definition = createLogicalDefinition('loan', 'Loan review', [
+				createRule('ok', [createAtom('age', 'from', 18)], createAtom('approved', 'equals', true)),
+			])
+			const subject = { age: 30 }
+			const result = REASON.reason(subject, definition)
+			const verified = narrator.verify(
+				'With no debt on file the Loan review holds: Age is 30',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(verified.passed).toBe(true)
+			expect(verified.polarity).toBe('matched')
+		})
+
+		it('parses de-DE grouped thousands and three-decimal comma fractions without misreading 1,500 as 1500', () => {
+			const german = new Narrator({
+				locale: 'de-DE',
+				glossary: {
+					labels: { budget: 'Gesamtbudget', ratio: 'Anteil' },
+					units: { budget: 'count', ratio: 'plain' },
+				},
+			})
+			const definition = createLogicalDefinition('check', 'Prüfung', [
+				createRule(
+					'bounds',
+					[createAtom('budget', 'from', 1000), createAtom('ratio', 'from', 1)],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const subject = { budget: 1234.56, ratio: 1.5 }
+			const result = REASON.reason(subject, definition)
+			const verified = german.verify(
+				'Prüfung holds: Gesamtbudget ist 1.234,56 und Anteil ist 1,500',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(verified.passed).toBe(true)
+			expect(verified.values.swaps).toEqual([])
+			expect(verified.values.unexpected).toEqual([])
+		})
+
+		it('allows identical field values without false swaps and enforces label word boundaries', () => {
+			const narrator = new Narrator({
+				glossary: { labels: { detail: 'detail', method: 'method' } },
+			})
+			const definition = createLogicalDefinition('check', 'Check', [
+				createRule(
+					'ok',
+					[createAtom('detail', 'from', 10), createAtom('method', 'from', 10)],
+					createAtom('approved', 'equals', true),
+				),
+			])
+			const subject = { detail: 30, method: 30 }
+			const result = REASON.reason(subject, definition)
+			const sameValues = narrator.verify(
+				'Check holds: detail is 30 and method is 30',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(sameValues.passed).toBe(true)
+			expect(sameValues.values.swaps).toEqual([])
+
+			const boundaryDrop = narrator.verify(
+				'Check holds: details is 30 and methodology is 30',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(boundaryDrop.passed).toBe(false)
+			expect(boundaryDrop.labels).toEqual(['detail', 'method'])
+		})
+
+		it('detects zero and negative swaps and handles cyclic subjects without looping', () => {
+			const narrator = new Narrator({
+				glossary: { labels: { balance: 'Opening balance', delta: 'Net delta' } },
+			})
+			const definition = createLogicalDefinition('ledger', 'Ledger check', [
+				createRule(
+					'ok',
+					[createAtom('balance', 'equals', 0), createAtom('delta', 'equals', -50)],
+					createAtom('balanced', 'equals', true),
+				),
+			])
+			const subject: Record<string, unknown> = { balance: 0, delta: -50 }
+			subject.self = subject
+			const result = REASON.reason({ balance: 0, delta: -50 }, definition)
+			const clean = narrator.verify(
+				renderAccount(narrator.narrate(definition, result)),
+				definition,
+				result,
+				{
+					subject,
+				},
+			)
+			expect(clean.passed).toBe(true)
+
+			const swapped = narrator.verify(
+				'Ledger check holds: Opening balance is -50 and Net delta is 0',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(swapped.passed).toBe(false)
+			expect(swapped.values.swaps.map((entry) => [entry.field, entry.peer])).toEqual([
+				['balance', 'delta'],
+				['delta', 'balance'],
+			])
+		})
 	})
 })

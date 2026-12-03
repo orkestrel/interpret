@@ -1199,20 +1199,81 @@ export interface ReadbackSwap {
 }
 
 /**
+ * Configures `NarratorInterface.verify`.
+ *
+ * @remarks
+ * `subject` supplies additional known field values for swap detection and number grounding.
+ * `labels` controls label verification: if `true`, every decisive field's glossary label must
+ * appear; if `false`, skips label checks. Default: `true`.
+ */
+export interface NarratorVerifyOptions {
+	readonly subject?: Subject
+	readonly labels?: boolean
+}
+
+/**
  * Configures `scanAccountNarration`.
  *
  * @remarks
- * `lexicon`, `glossary`, and `locale` configure the narrator wording used during verification.
- * `subject` supplies additional known field values for swap detection and number grounding.
- * `labels` controls label verification: if `true`, every decisive field's glossary label must
- * appear; if `false`, lost labels are not flagged. Default: `true`.
+ * `lexicon`, `glossary`, `formatters`, and `locale` configure the narrator wording used during
+ * verification. `subject` supplies additional known field values for swap detection and number
+ * grounding. `labels` controls label verification: if `true`, every decisive field's glossary label
+ * must appear; if `false`, skips label checks. Default: `true`.
  */
-export interface ReadbackOptions {
+export interface ReadbackOptions extends NarratorVerifyOptions {
 	readonly lexicon?: LexiconInput
 	readonly glossary?: Glossary
+	readonly formatters?: NarratorOptions['formatters']
 	readonly locale?: string
-	readonly subject?: Subject
-	readonly labels?: boolean
+}
+
+/** Represents one clause slice and its span inside normalized read-back text. */
+export interface ReadbackClause extends TextSpan {
+	readonly text: string
+}
+
+/** Represents one parsed numeric literal and whether it carried a percent sign. */
+export interface ReadbackLiteral {
+	readonly value: number
+	readonly percent: boolean
+}
+
+/** Represents one field observation collected from an account, result, or subject for read-back. */
+export interface ReadbackObservation {
+	readonly field: FieldPath
+	readonly expected?: number | string | boolean
+	readonly requiredValue: boolean
+	readonly requiredLabel: boolean
+}
+
+/** Represents one aggregated field record checked for swaps, missing values, and lost labels. */
+export interface ReadbackField {
+	readonly field: FieldPath
+	readonly key: string
+	readonly label: string
+	readonly expected?: number | string | boolean
+	readonly values: ReadonlyArray<number | string | boolean>
+	readonly texts: readonly string[]
+	readonly numbers: readonly number[]
+	readonly requiredValue: boolean
+	readonly requiredLabel: boolean
+}
+
+/** Represents one resolved anchor-to-number binding inside a read-back clause. */
+export interface ReadbackAnchorClaim<TAnchor extends TextSpan = TextSpan> {
+	readonly anchor: TAnchor
+	readonly number: ReadNumber
+}
+
+/** Represents one anchor and its ordered candidate numbers inside a read-back clause. */
+export interface ReadbackAnchorLinks<TAnchor extends TextSpan = TextSpan> {
+	readonly anchorIndex: number
+	readonly anchor: TAnchor
+	readonly candidates: ReadonlyArray<{
+		readonly numberIndex: number
+		readonly number: ReadNumber
+		readonly gap: number
+	}>
 }
 
 /**
@@ -1938,7 +1999,7 @@ export interface NarratorInterface {
 	 * @remarks
 	 * `options.subject` supplies supplementary known field values for swap detection and number
 	 * grounding. `options.labels` controls label verification: if `true`, every decisive field's
-	 * glossary label must appear; if `false`, lost labels are not flagged. Default: `true`.
+	 * glossary label must appear; if `false`, skips label checks. Default: `true`.
 	 *
 	 * @param text - The natural-language text to check
 	 * @param definition - The definition the result answers
@@ -1951,7 +2012,7 @@ export interface NarratorInterface {
 		text: string,
 		definition: AccountDefinition,
 		result: ReasonResult | FamilyResult,
-		options?: { readonly subject?: Subject; readonly labels?: boolean },
+		options?: NarratorVerifyOptions,
 	): ReadbackResult
 }
 

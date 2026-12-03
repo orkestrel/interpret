@@ -44,6 +44,7 @@ import {
 	isFrameName,
 	isGlossary,
 	isReadbackResult,
+	isReadbackScalar,
 	isIntent,
 	isInterpretation,
 	isLexiconInput,
@@ -1117,8 +1118,24 @@ describe('isInterpretation', () => {
 	})
 })
 
+describe('isReadbackScalar', () => {
+	it('accepts finite numbers, booleans, and non-blank strings and rejects other values', () => {
+		expect(isReadbackScalar(0)).toBe(true)
+		expect(isReadbackScalar(-42.5)).toBe(true)
+		expect(isReadbackScalar(true)).toBe(true)
+		expect(isReadbackScalar(false)).toBe(true)
+		expect(isReadbackScalar('north')).toBe(true)
+		expect(isReadbackScalar('   ')).toBe(false)
+		expect(isReadbackScalar('')).toBe(false)
+		expect(isReadbackScalar(Number.NaN)).toBe(false)
+		expect(isReadbackScalar(Number.POSITIVE_INFINITY)).toBe(false)
+		expect(isReadbackScalar(null)).toBe(false)
+		expect(isReadbackScalar({})).toBe(false)
+	})
+})
+
 describe('isReadbackResult', () => {
-	it('accepts open read-back results, optional peer fields, and class instances', () => {
+	it('accepts exact read-back results with optional peer fields and rejects extra members or class instances', () => {
 		const valid = {
 			passed: false,
 			polarity: 'inverted',
@@ -1133,7 +1150,22 @@ describe('isReadbackResult', () => {
 			labels: ['age'],
 		}
 		expect(isReadbackResult(valid)).toBe(true)
-		expect(isReadbackResult({ ...valid, foreign: true })).toBe(true)
+		expect(isReadbackResult({ ...valid, foreign: true })).toBe(false)
+		expect(
+			isReadbackResult({
+				...valid,
+				values: { ...valid.values, extra: true },
+			}),
+		).toBe(false)
+		expect(
+			isReadbackResult({
+				...valid,
+				values: {
+					...valid.values,
+					swaps: [{ field: 'age', expected: 30, actual: 900, extra: 1 }],
+				},
+			}),
+		).toBe(false)
 		expect(
 			isReadbackResult(
 				Object.assign(
@@ -1145,7 +1177,7 @@ describe('isReadbackResult', () => {
 					valid,
 				),
 			),
-		).toBe(true)
+		).toBe(false)
 	})
 
 	it('rejects invalid polarity, non-finite numbers, missing nested members, and untrusted values', () => {

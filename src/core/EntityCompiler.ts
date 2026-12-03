@@ -18,6 +18,7 @@ import {
 	CONFIDENCE_ALIAS,
 	CONFIDENCE_COLLECT,
 	CONFIDENCE_EXACT,
+	NEGATION_PATTERN,
 	NUMBER_REFUSAL_LIMIT,
 } from './constants.js'
 import { findLinkedNumbers, findSpanOffset, matchesArrayField, tokenize } from './helpers.js'
@@ -180,9 +181,9 @@ export class EntityCompiler {
 			breaks: [
 				...text.matchAll(new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)),
 			].map((found) => ({ start: found.index, end: found.index + found[0].length })),
-			negations: [...text.matchAll(/\b(?:not|no|never|neither|nor|cannot)\b|n['’]t\b/gi)].map(
-				(found) => ({ start: found.index, end: found.index + found[0].length }),
-			),
+			negations: [
+				...text.matchAll(new RegExp(NEGATION_PATTERN.source, NEGATION_PATTERN.flags)),
+			].map((found) => ({ start: found.index, end: found.index + found[0].length })),
 		}
 		const claims = matches.flatMap((match) => {
 			const probe = this.#probe(lookup, { start: match.position, end: match.end })

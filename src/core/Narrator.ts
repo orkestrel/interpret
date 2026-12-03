@@ -40,7 +40,6 @@ import type {
 	AccountSource,
 	AccountText,
 	EntityRule,
-	FamilyFinding,
 	FamilyNarratorInterface,
 	FamilyProgram,
 	FamilyProgramResult,
@@ -57,8 +56,12 @@ import type {
 	NarratorFormatter,
 	NarratorInterface,
 	NarratorOptions,
+	NarratorVerifyOptions,
 	NumberRefusal,
 	ReadNumber,
+	ReadbackClause,
+	ReadbackField,
+	ReadbackObservation,
 	ReadbackPolarity,
 	ReadbackResult,
 	ReadbackSwap,
@@ -100,7 +103,13 @@ import {
 	roundTo,
 } from '@orkestrel/reason'
 import { fillTemplate } from '@orkestrel/template'
-import { CLAUSE_BREAK_PATTERN, DEFAULT_FORMATS, TEXT_BREAK_PATTERN } from './constants.js'
+import {
+	DEFAULT_FORMATS,
+	READBACK_CONTRACTIONS,
+	READBACK_SUBJECT_DEPTH,
+	READBACK_TOLERANCE,
+	TEXT_BREAK_PATTERN,
+} from './constants.js'
 import { EntityCompiler } from './EntityCompiler.js'
 import { FamilyNarrator } from './FamilyNarrator.js'
 import { NumberReader } from './NumberReader.js'
@@ -109,8 +118,10 @@ import {
 	buildAccountLine,
 	collapseWhitespace,
 	collectFactGaps,
+	collectFamilyFindings,
 	collectFaultFields,
 	collectFieldGaps,
+	collectFiniteNumbers,
 	collectGaps,
 	collectListJoins,
 	collectNameGaps,
@@ -120,34 +131,42 @@ import {
 	collectRefusedParts,
 	collectSlots,
 	collectUnitGaps,
+	combineReadbackPolarity,
 	filterUniqueGaps,
 	findConditionRules,
 	findDecidingOperands,
 	findFactSentence,
 	findGoalRule,
+	findPhraseSpans,
 	findReceivedNumber,
 	findSoleExpression,
 	findSubjectKey,
 	findWord,
+	hasNegationBefore,
 	matchesChangedFactor,
 	matchesChecks,
+	matchesFieldNumber,
+	matchesGroundedNumber,
 	matchesNumericCheck,
 	matchesQuotedMember,
 	matchesReceivedValue,
 	matchesSubjectKeys,
 	normalizeLine,
+	readLiteralNumber,
 	readNarratorOption,
 	refusalToSource,
 	renderCitedReasons,
 	renderName,
 	renderQuoted,
 	renderRefusal,
+	resolveAnchorClaims,
 	resolveFormatters,
 	resolveGlossary,
 	resolveLexicon,
 	resolveLocale,
+	splitReadbackClauses,
 } from './helpers.js'
-import { isNumberRefusal } from './validators.js'
+import { isNumberRefusal, isReadbackScalar } from './validators.js'
 
 /**
  * Implements a stateless rendering engine that writes a reasons run as a worded account, over
@@ -191,22 +210,7 @@ export class Narrator implements NarratorInterface {
 	readonly #aggregator: AggregatorInterface = createAggregator()
 	readonly #numberReader = new NumberReader()
 	readonly #entityCompiler = new EntityCompiler()
-	readonly #normalizer = new Normalizer({
-		contractions: {
-			"doesn't": 'does not',
-			"didn't": 'did not',
-			"isn't": 'is not',
-			"aren't": 'are not',
-			"wasn't": 'was not',
-			"weren't": 'were not',
-			"hasn't": 'has not',
-			"haven't": 'have not',
-			"hadn't": 'had not',
-			"wouldn't": 'would not',
-			"couldn't": 'could not',
-			"shouldn't": 'should not',
-		},
-	})
+	readonly #normalizer = new Normalizer({ contractions: READBACK_CONTRACTIONS })
 	readonly #family: FamilyNarratorInterface
 
 	constructor(options?: NarratorOptions) {
@@ -325,7 +329,7 @@ export class Narrator implements NarratorInterface {
 		text: string,
 		definition: AccountDefinition,
 		result: ReasonResult | FamilyResult,
-		options?: { readonly subject?: Subject; readonly labels?: boolean },
+		options?: NarratorVerifyOptions,
 	): ReadbackResult {
 		const normalized = this.#normalizeReadback(text)
 		const account = this.narrate(definition, result)
@@ -350,11 +354,11 @@ export class Narrator implements NarratorInterface {
 			account.name,
 			...this.#collectChildPartNames(definition, result, account.name),
 		]
-		const polarity = this.#readPolarity(normalized, definition, result, account, numbers)
+		const polarity = this.#readPolarity(normalized, definition, result, account, fields, numbers)
 		const swaps = this.#collectSwappedValues(normalized, fields, numbers, partOutcomes, partNames)
 		const missing = this.#collectMissingValues(normalized, definition, result, fields, numbers)
 		const unexpected = numbers.flatMap((entry) =>
-			entry.value !== undefined && !this.#matchesGrounded(entry, grounded) ? [entry.value] : [],
+			entry.value !== undefined && !matchesGroundedNumber(entry, grounded) ? [entry.value] : [],
 		)
 		const labels =
 			options?.labels === false ? [] : this.#collectLostLabels(normalized, fields, partNames)
@@ -2035,7 +2039,6 @@ export class Narrator implements NarratorInterface {
 
 	// === Deterministic read-back verification
 
-	// Validates the text length cap and expands contractions while keeping line breaks as clause boundaries.
 	#normalizeReadback(text: string): string {
 		const prepared = text.replaceAll('\u2019', "'")
 		const whole = this.#normalizer.normalize(prepared)
@@ -2055,27 +2058,53 @@ export class Narrator implements NarratorInterface {
 			.join('\n')
 	}
 
-	// Detects whether the active locale uses a comma as its decimal separator.
 	#usesCommaDecimal(): boolean {
 		return this.#plain.format(1.5).includes(',')
 	}
 
-	// Scans numbers with NumberReader and recovers finite literals from unit-suffixed, parenthesized, signed, or range spans.
 	#scanReadbackNumbers(text: string): readonly ReadNumber[] {
 		const commaDecimal = this.#usesCommaDecimal()
-		return this.#numberReader
+		const scanned = this.#numberReader
 			.read(text)
 			.map((entry) => this.#recoverReadNumber(entry, commaDecimal))
+		if (!commaDecimal) return scanned
+		const groupedPattern =
+			/(?<![\d.,])[+-]?\s*(?:(?:us\$|c\$|a\$|usd|\$|\u20ac|\u00a3|\u00a5)\s*)?[+-]?\s*\d{1,3}(?:\.\d{3})+,\d+(?:\s*%|\s*\b(?:percent|pct)\b)?(?![\d.,])/gi
+		const groupedEntries = [...text.matchAll(groupedPattern)].flatMap<ReadNumber>((found) => {
+			const raw = found[0].trim()
+			const parsed = readLiteralNumber(raw, true)
+			if (parsed === undefined) return []
+			const offset = found[0].indexOf(raw)
+			const start = found.index + Math.max(offset, 0)
+			return [
+				{
+					raw,
+					start,
+					end: start + raw.length,
+					value: parsed.value,
+					sentence: 0,
+					segment: 0,
+					...(parsed.percent ? { percent: true } : {}),
+				},
+			]
+		})
+		if (groupedEntries.length === 0) return scanned
+		const unmerged = scanned.filter(
+			(entry) =>
+				!groupedEntries.some((grouped) => grouped.start <= entry.start && grouped.end >= entry.end),
+		)
+		return [...unmerged, ...groupedEntries].toSorted((left, right) => left.start - right.start)
 	}
 
 	#recoverReadNumber(entry: ReadNumber, commaDecimal: boolean): ReadNumber {
-		if (entry.value !== undefined && isFiniteNumber(entry.value)) return entry
+		const reparseLocalized = commaDecimal && entry.raw.includes(',')
+		if (!reparseLocalized && entry.value !== undefined && isFiniteNumber(entry.value)) return entry
 		const leading = /^\(+/.exec(entry.raw)?.[0].length ?? 0
 		const trailing = /\)+$/.exec(entry.raw)?.[0].length ?? 0
 		const trimmed = entry.raw.slice(leading, entry.raw.length - trailing)
 		const start = entry.start + leading
 		const end = Math.max(start, entry.end - trailing)
-		const parsed = this.#parseLiteralNumber(trimmed, commaDecimal)
+		const parsed = readLiteralNumber(trimmed, commaDecimal)
 		if (parsed === undefined) return entry
 		return {
 			raw: trimmed,
@@ -2090,60 +2119,13 @@ export class Narrator implements NarratorInterface {
 		}
 	}
 
-	#parseLiteralNumber(
-		raw: string,
-		commaDecimal: boolean,
-	): { readonly value: number; readonly percent: boolean } | undefined {
-		const standard =
-			/^(?<leadSign>[+-])?\s*(?:(?:us\$|c\$|a\$|usd|\$|\u20ac|\u00a3|\u00a5)\s*)?(?<midSign>[+-])?\s*(?<digits>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)\s*(?<percentMark>%|\bpercent\b|\bpct\b)?(?:\s+[a-z\u0080-\uffff./°]+)?$/i.exec(
-				raw,
-			)
-		if (standard?.groups !== undefined) {
-			const { leadSign, midSign, digits, percentMark } = standard.groups
-			if (leadSign !== undefined && midSign !== undefined) return undefined
-			if (digits === undefined) return undefined
-			const magnitude = Number(digits.replace(/,/g, ''))
-			if (!isFiniteNumber(magnitude)) return undefined
-			const sign = leadSign === '-' || midSign === '-' ? -1 : 1
-			return { value: sign * magnitude, percent: percentMark !== undefined }
-		}
-		if (!commaDecimal) return undefined
-		const localized =
-			/^(?<leadSign>[+-])?\s*(?:(?:us\$|c\$|a\$|usd|\$|\u20ac|\u00a3|\u00a5)\s*)?(?<midSign>[+-])?\s*(?<digits>(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?)\s*(?<percentMark>%|\bpercent\b|\bpct\b)?(?:\s+[a-z\u0080-\uffff./°]+)?$/i.exec(
-				raw,
-			)
-		if (localized?.groups === undefined) return undefined
-		const { leadSign, midSign, digits, percentMark } = localized.groups
-		if (leadSign !== undefined && midSign !== undefined) return undefined
-		if (digits === undefined) return undefined
-		const magnitude = Number(digits.replace(/\./g, '').replace(',', '.'))
-		if (!isFiniteNumber(magnitude)) return undefined
-		const sign = leadSign === '-' || midSign === '-' ? -1 : 1
-		return { value: sign * magnitude, percent: percentMark !== undefined }
-	}
-
-	#isScalarValue(value: unknown): value is number | string | boolean {
-		return isFiniteNumber(value) || isBoolean(value) || (isString(value) && value.trim() !== '')
-	}
-
-	// Collects decisive fields and supplementary subject/non-decisive fields for swap, label, and missing-value checks.
 	#collectReadbackFields(
 		definition: AccountDefinition,
 		result: ReasonResult | FamilyResult,
 		account: Account,
 		subject: Subject | undefined,
 		singleLine: boolean,
-	): ReadonlyArray<{
-		readonly field: FieldPath
-		readonly key: string
-		readonly label: string
-		readonly expected?: number | string | boolean
-		readonly validValues: ReadonlyArray<number | string | boolean>
-		readonly renderedStrings: readonly string[]
-		readonly renderedNumbers: readonly number[]
-		readonly requiredValue: boolean
-		readonly requiredLabel: boolean
-	}> {
+	): readonly ReadbackField[] {
 		const authoredMessages = this.#collectAuthoredFindingIds(result)
 		const decisiveObservations = [
 			...this.#walkDecisiveLines(
@@ -2160,7 +2142,7 @@ export class Narrator implements NarratorInterface {
 		]
 		const supplementaryObservations = [
 			...this.#collectNonDecisiveResultObservations(definition, result),
-			...(subject === undefined ? [] : this.#collectSubjectObservations(subject, [], 0)),
+			...(subject === undefined ? [] : this.#collectSubjectObservations(subject, [], 0, new Set())),
 		]
 		const combined = [...decisiveObservations, ...supplementaryObservations]
 		const orderedKeys = [...new Set(combined.map((entry) => formatField(entry.field)))]
@@ -2168,15 +2150,15 @@ export class Narrator implements NarratorInterface {
 			const group = combined.filter((entry) => formatField(entry.field) === key)
 			const first = group[0]
 			if (first === undefined) return []
-			const validValues = group.flatMap<number | string | boolean>((entry) =>
+			const rawValues = group.flatMap<number | string | boolean>((entry) =>
 				entry.expected === undefined ? [] : [entry.expected],
 			)
-			const uniqueValues = validValues.filter(
-				(value, index) => validValues.findIndex((other) => Object.is(other, value)) === index,
+			const values = rawValues.filter(
+				(value, index) => rawValues.findIndex((other) => Object.is(other, value)) === index,
 			)
-			const expected = uniqueValues[0]
-			const renderedStrings = uniqueValues.map((value) => this.value(first.field, value))
-			const renderedNumbers = renderedStrings.flatMap((text) =>
+			const expected = values[0]
+			const texts = values.map((value) => this.value(first.field, value))
+			const numbers = texts.flatMap((text) =>
 				this.#scanReadbackNumbers(text).flatMap((scanned) =>
 					scanned.value === undefined ? [] : [scanned.value],
 				),
@@ -2189,9 +2171,9 @@ export class Narrator implements NarratorInterface {
 					key,
 					label: this.label(first.field),
 					...(expected === undefined ? {} : { expected }),
-					validValues: uniqueValues,
-					renderedStrings,
-					renderedNumbers,
+					values,
+					texts,
+					numbers,
 					requiredValue,
 					requiredLabel,
 				},
@@ -2200,15 +2182,8 @@ export class Narrator implements NarratorInterface {
 	}
 
 	#collectAuthoredFindingIds(result: ReasonResult | FamilyResult): ReadonlySet<string> {
-		if ('reasoning' in result) return new Set()
-		const findings: readonly FamilyFinding[] =
-			'findings' in result
-				? result.findings
-				: 'qualification' in result
-					? [...result.qualification.findings, ...result.determinations]
-					: []
 		return new Set(
-			findings
+			collectFamilyFindings(result)
 				.filter(
 					(finding) =>
 						finding.state === 'met' && finding.message !== undefined && finding.message.length > 0,
@@ -2224,12 +2199,7 @@ export class Narrator implements NarratorInterface {
 		authoredMessages: ReadonlySet<string>,
 		singleLine: boolean,
 		insideAuthoredFinding: boolean | undefined,
-	): ReadonlyArray<{
-		readonly field: FieldPath
-		readonly expected?: number | string | boolean
-		readonly requiredValue: boolean
-		readonly requiredLabel: boolean
-	}> {
+	): readonly ReadbackObservation[] {
 		return lines
 			.filter((line) => line.decisive)
 			.flatMap((line) => {
@@ -2256,16 +2226,11 @@ export class Narrator implements NarratorInterface {
 		result: ReasonResult | FamilyResult,
 		line: AccountLine,
 		suppressedLabel: boolean,
-	): ReadonlyArray<{
-		readonly field: FieldPath
-		readonly expected?: number | string | boolean
-		readonly requiredValue: boolean
-		readonly requiredLabel: boolean
-	}> {
+	): readonly ReadbackObservation[] {
 		const { rule, check, result: checkResult, fault, refusal, group, factor } = line.source
 		if (rule === undefined && check !== undefined) {
 			if (checkResult !== undefined && checkResult.state !== 'unread') {
-				const scalar = this.#isScalarValue(checkResult.actual) ? checkResult.actual : undefined
+				const scalar = isReadbackScalar(checkResult.actual) ? checkResult.actual : undefined
 				return [
 					{
 						field: check.field,
@@ -2281,7 +2246,7 @@ export class Narrator implements NarratorInterface {
 			return [{ field: fault.path, requiredValue: false, requiredLabel: true }]
 		}
 		if (refusal?.field !== undefined) {
-			const scalar = this.#isScalarValue(refusal.actual) ? refusal.actual : undefined
+			const scalar = isReadbackScalar(refusal.actual) ? refusal.actual : undefined
 			return [
 				{
 					field: refusal.field,
@@ -2303,7 +2268,7 @@ export class Narrator implements NarratorInterface {
 			if (found === undefined || found.factor.source.origin === 'static') return []
 			const rawValue =
 				found.factor.source.origin === 'field' ? found.outcome?.raw : found.outcome?.actual
-			const scalar = this.#isScalarValue(rawValue) ? rawValue : undefined
+			const scalar = isReadbackScalar(rawValue) ? rawValue : undefined
 			return [
 				{
 					field: found.factor.source.field,
@@ -2381,12 +2346,7 @@ export class Narrator implements NarratorInterface {
 	#collectSymbolicSolutionObservations(
 		definition: AccountDefinition,
 		result: ReasonResult | FamilyResult,
-	): ReadonlyArray<{
-		readonly field: FieldPath
-		readonly expected?: number | string | boolean
-		readonly requiredValue: boolean
-		readonly requiredLabel: boolean
-	}> {
+	): readonly ReadbackObservation[] {
 		if (
 			!('reasoning' in definition) ||
 			!('reasoning' in result) ||
@@ -2406,12 +2366,7 @@ export class Narrator implements NarratorInterface {
 	#collectDeductiveKeyObservations(
 		definition: AccountDefinition,
 		result: ReasonResult | FamilyResult,
-	): ReadonlyArray<{
-		readonly field: FieldPath
-		readonly expected?: number | string | boolean
-		readonly requiredValue: boolean
-		readonly requiredLabel: boolean
-	}> {
+	): readonly ReadbackObservation[] {
 		if (
 			!('reasoning' in definition) ||
 			!('reasoning' in result) ||
@@ -2425,7 +2380,7 @@ export class Narrator implements NarratorInterface {
 		return result.derived.flatMap((fact) => {
 			const key = findSubjectKey(fact, false)
 			if (key === undefined) return []
-			const scalar = this.#isScalarValue(fact.terms[1]) ? fact.terms[1] : undefined
+			const scalar = isReadbackScalar(fact.terms[1]) ? fact.terms[1] : undefined
 			return [
 				{
 					field: key,
@@ -2437,25 +2392,15 @@ export class Narrator implements NarratorInterface {
 		})
 	}
 
-	#collectFamilySlotObservations(result: ReasonResult | FamilyResult): ReadonlyArray<{
-		readonly field: FieldPath
-		readonly expected?: number | string | boolean
-		readonly requiredValue: boolean
-		readonly requiredLabel: boolean
-	}> {
-		if ('reasoning' in result) return []
-		const findings: readonly FamilyFinding[] =
-			'findings' in result
-				? result.findings
-				: 'qualification' in result
-					? [...result.qualification.findings, ...result.determinations]
-					: []
-		return findings
+	#collectFamilySlotObservations(
+		result: ReasonResult | FamilyResult,
+	): readonly ReadbackObservation[] {
+		return collectFamilyFindings(result)
 			.filter((finding) => finding.state === 'met' && finding.message !== undefined)
 			.flatMap((finding) =>
 				(finding.message ?? []).flatMap((part) => {
 					if (!isObject(part) || !('field' in part)) return []
-					const scalar = this.#isScalarValue(part.actual) ? part.actual : undefined
+					const scalar = isReadbackScalar(part.actual) ? part.actual : undefined
 					return scalar === undefined
 						? []
 						: [
@@ -2473,16 +2418,11 @@ export class Narrator implements NarratorInterface {
 	#collectNonDecisiveResultObservations(
 		definition: AccountDefinition,
 		result: ReasonResult | FamilyResult,
-	): ReadonlyArray<{
-		readonly field: FieldPath
-		readonly expected?: number | string | boolean
-		readonly requiredValue: boolean
-		readonly requiredLabel: boolean
-	}> {
+	): readonly ReadbackObservation[] {
 		if ('reasoning' in result && result.reasoning === 'logical') {
 			return result.rules.flatMap((rule) =>
 				rule.checks.flatMap((entry) =>
-					entry.state !== 'unread' && this.#isScalarValue(entry.actual)
+					entry.state !== 'unread' && isReadbackScalar(entry.actual)
 						? [
 								{
 									field: entry.check.field,
@@ -2508,7 +2448,7 @@ export class Narrator implements NarratorInterface {
 							factorResult,
 						)
 						const checkObservations = (factorResult.checks ?? []).flatMap((entry) =>
-							entry.state !== 'unread' && this.#isScalarValue(entry.actual)
+							entry.state !== 'unread' && isReadbackScalar(entry.actual)
 								? [
 										{
 											field: entry.check.field,
@@ -2524,15 +2464,9 @@ export class Narrator implements NarratorInterface {
 				}),
 		)
 		if ('reasoning' in result) return quantitativeObservations
-		const findings: readonly FamilyFinding[] =
-			'findings' in result
-				? result.findings
-				: 'qualification' in result
-					? [...result.qualification.findings, ...result.determinations]
-					: []
-		const findingObservations = findings.flatMap((finding) =>
+		const findingObservations = collectFamilyFindings(result).flatMap((finding) =>
 			finding.checks.flatMap((entry) =>
-				entry.state !== 'unread' && this.#isScalarValue(entry.actual)
+				entry.state !== 'unread' && isReadbackScalar(entry.actual)
 					? [
 							{
 								field: entry.check.field,
@@ -2568,16 +2502,11 @@ export class Narrator implements NarratorInterface {
 	#readFactorSourceObservation(
 		authoredFactor: Factor | undefined,
 		factorResult: FactorResult | FamilyWorksheetFactor,
-	): ReadonlyArray<{
-		readonly field: FieldPath
-		readonly expected: number | string | boolean
-		readonly requiredValue: boolean
-		readonly requiredLabel: boolean
-	}> {
+	): readonly ReadbackObservation[] {
 		if (authoredFactor === undefined || authoredFactor.source.origin === 'static') return []
 		const rawValue =
 			authoredFactor.source.origin === 'field' ? factorResult.raw : factorResult.actual
-		return this.#isScalarValue(rawValue)
+		return isReadbackScalar(rawValue)
 			? [
 					{
 						field: authoredFactor.source.field,
@@ -2593,20 +2522,19 @@ export class Narrator implements NarratorInterface {
 		record: unknown,
 		prefix: readonly string[],
 		depth: number,
-	): ReadonlyArray<{
-		readonly field: FieldPath
-		readonly expected?: number | string | boolean
-		readonly requiredValue: boolean
-		readonly requiredLabel: boolean
-	}> {
-		if (depth > 8 || !isRecord(record)) return []
+		seen: Set<unknown>,
+	): readonly ReadbackObservation[] {
+		if (depth > READBACK_SUBJECT_DEPTH || !isRecord(record) || seen.has(record)) return []
+		seen.add(record)
 		return Object.entries(record).flatMap(([key, value]) => {
 			const nextPath = [...prefix, key]
 			const field: FieldPath = nextPath.length === 1 ? key : nextPath
-			if (this.#isScalarValue(value)) {
+			if (isReadbackScalar(value)) {
 				return [{ field, expected: value, requiredValue: false, requiredLabel: false }]
 			}
-			return isRecord(value) ? this.#collectSubjectObservations(value, nextPath, depth + 1) : []
+			return isRecord(value)
+				? this.#collectSubjectObservations(value, nextPath, depth + 1, seen)
+				: []
 		})
 	}
 
@@ -2697,25 +2625,21 @@ export class Narrator implements NarratorInterface {
 		return []
 	}
 
-	// Collects every finite number grounded in the definition, result, account narration, and optional subject.
 	#collectGroundedNumbers(
 		definition: AccountDefinition,
 		result: ReasonResult | FamilyResult,
 		account: Account,
-		fields: ReadonlyArray<{
-			readonly validValues: ReadonlyArray<number | string | boolean>
-			readonly renderedNumbers: readonly number[]
-		}>,
+		fields: readonly ReadbackField[],
 		subject: Subject | undefined,
 	): readonly number[] {
 		const fromStructure = [
-			...this.#extractFiniteNumbers(definition, 0),
-			...this.#extractFiniteNumbers(result, 0),
-			...(subject === undefined ? [] : this.#extractFiniteNumbers(subject, 0)),
+			...collectFiniteNumbers(definition),
+			...collectFiniteNumbers(result),
+			...(subject === undefined ? [] : collectFiniteNumbers(subject)),
 		]
 		const fromFields = fields.flatMap((field) => [
-			...field.validValues.filter((value): value is number => isFiniteNumber(value)),
-			...field.renderedNumbers,
+			...field.values.filter((value): value is number => isFiniteNumber(value)),
+			...field.numbers,
 		])
 		const fromAccountText = this.#collectAccountRenderedNumbers(account.lines)
 		const all = [...fromStructure, ...fromFields, ...fromAccountText]
@@ -2738,93 +2662,9 @@ export class Narrator implements NarratorInterface {
 		])
 	}
 
-	#extractFiniteNumbers(value: unknown, depth: number): readonly number[] {
-		if (depth > 12) return []
-		if (isFiniteNumber(value)) return [value]
-		if (isArray(value)) {
-			return value.flatMap((entry) => this.#extractFiniteNumbers(entry, depth + 1))
-		}
-		if (isRecord(value)) {
-			return Object.values(value).flatMap((entry) => this.#extractFiniteNumbers(entry, depth + 1))
-		}
-		return []
-	}
-
-	#matchesGrounded(entry: ReadNumber, grounded: readonly number[]): boolean {
-		const value = entry.value
-		if (value === undefined) return true
-		return grounded.some(
-			(candidate) =>
-				Math.abs(candidate - value) <= 1e-9 ||
-				(entry.percent === true && Math.abs(candidate * 100 - value) <= 1e-9),
-		)
-	}
-
-	#matchesFieldNumber(
-		entry: ReadNumber,
-		field: {
-			readonly validValues: ReadonlyArray<number | string | boolean>
-			readonly renderedNumbers: readonly number[]
-		},
-	): boolean {
-		const value = entry.value
-		if (value === undefined) return false
-		const numericValid = field.validValues.filter((candidate): candidate is number =>
-			isFiniteNumber(candidate),
-		)
-		return (
-			numericValid.some(
-				(candidate) =>
-					Math.abs(candidate - value) <= 1e-9 ||
-					(entry.percent === true && Math.abs(candidate * 100 - value) <= 1e-9),
-			) || field.renderedNumbers.some((candidate) => Math.abs(candidate - value) <= 1e-9)
-		)
-	}
-
-	#splitClauses(
-		text: string,
-	): ReadonlyArray<{ readonly text: string; readonly start: number; readonly end: number }> {
-		const breaks = [
-			...text.matchAll(new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)),
-		]
-		const starts = [0, ...breaks.map((found) => found.index + found[0].length)]
-		const ends = [...breaks.map((found) => found.index), text.length]
-		return starts.flatMap((start, index) => {
-			const end = ends[index] ?? text.length
-			const slice = text.slice(start, end)
-			return slice.trim().length === 0 ? [] : [{ text: slice, start, end }]
-		})
-	}
-
-	// Finds all Unicode whole-phrase spans of a label or verdict phrase in text.
-	#findPhraseSpans(text: string, phrase: string): readonly TextSpan[] {
-		const trimmed = phrase.trim()
-		if (trimmed.length === 0 || text.length === 0) return []
-		const words = [...trimmed.matchAll(/[\p{L}\p{N}]+/gu)].map((match) => match[0])
-		if (words.length > 0 && words.every((word) => /^[\x20-\x7e]+$/.test(word))) {
-			const lowerText = text.toLowerCase()
-			if (words.some((word) => !lowerText.includes(word.toLowerCase()))) return []
-		}
-		const pattern =
-			words.length > 0
-				? new RegExp(
-						`(?<![\\p{L}\\p{N}])${words.map((word) => escapeRegExp(word)).join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
-						'giu',
-					)
-				: new RegExp(escapeRegExp(trimmed), 'gi')
-		return [...text.matchAll(pattern)].map((match) => ({
-			start: match.index,
-			end: match.index + match[0].length,
-		}))
-	}
-
 	#collectLostLabels(
 		normalized: string,
-		fields: ReadonlyArray<{
-			readonly field: FieldPath
-			readonly label: string
-			readonly requiredLabel: boolean
-		}>,
+		fields: readonly ReadbackField[],
 		partNames: readonly string[],
 	): readonly FieldPath[] {
 		const required = fields.filter((entry) => entry.requiredLabel)
@@ -2832,7 +2672,7 @@ export class Narrator implements NarratorInterface {
 		const knownPhrases = [...new Set([...fields.map((entry) => entry.label), ...partNames])]
 		const allLabelSpans = knownPhrases.map((phrase) => ({
 			lower: phrase.trim().toLowerCase(),
-			spans: this.#findPhraseSpans(normalized, phrase),
+			spans: findPhraseSpans(normalized, phrase),
 		}))
 		const spansByLower = new Map(allLabelSpans.map((entry) => [entry.lower, entry.spans]))
 		return required.flatMap((entry) => {
@@ -2859,27 +2699,17 @@ export class Narrator implements NarratorInterface {
 		normalized: string,
 		definition: AccountDefinition,
 		result: ReasonResult | FamilyResult,
-		fields: ReadonlyArray<{
-			readonly field: FieldPath
-			readonly key: string
-			readonly expected?: number | string | boolean
-			readonly validValues: ReadonlyArray<number | string | boolean>
-			readonly renderedStrings: readonly string[]
-			readonly renderedNumbers: readonly number[]
-			readonly requiredValue: boolean
-		}>,
+		fields: readonly ReadbackField[],
 		numbers: readonly ReadNumber[],
 	): readonly FieldPath[] {
 		const missingFields = fields.flatMap((entry) => {
 			if (!entry.requiredValue || entry.expected === undefined) return []
 			const present = isFiniteNumber(entry.expected)
-				? numbers.some((number) => this.#matchesFieldNumber(number, entry)) ||
-					entry.renderedStrings.some((text) => this.#findPhraseSpans(normalized, text).length > 0)
-				: entry.renderedStrings.some(
-						(text) => this.#findPhraseSpans(normalized, text).length > 0,
-					) ||
+				? numbers.some((number) => matchesFieldNumber(number, entry)) ||
+					entry.texts.some((text) => findPhraseSpans(normalized, text).length > 0)
+				: entry.texts.some((text) => findPhraseSpans(normalized, text).length > 0) ||
 					(isBoolean(entry.expected) &&
-						this.#findPhraseSpans(normalized, String(entry.expected)).length > 0)
+						findPhraseSpans(normalized, String(entry.expected)).length > 0)
 			return present ? [] : [entry.field]
 		})
 		const totalExpected = this.#findVerdictTotal(definition, result)
@@ -2889,12 +2719,12 @@ export class Narrator implements NarratorInterface {
 				const value = number.value
 				return (
 					value !== undefined &&
-					(Math.abs(value - totalExpected.value) <= 1e-9 ||
-						totalExpected.renderedNumbers.some(
-							(renderedValue) => Math.abs(value - renderedValue) <= 1e-9,
+					(Math.abs(value - totalExpected.value) <= READBACK_TOLERANCE ||
+						totalExpected.numbers.some(
+							(formattedValue) => Math.abs(value - formattedValue) <= READBACK_TOLERANCE,
 						))
 				)
-			}) || this.#findPhraseSpans(normalized, totalExpected.rendered).length > 0
+			}) || findPhraseSpans(normalized, totalExpected.text).length > 0
 		if (totalPresent) return missingFields
 		const already = missingFields.some((field) => formatField(field) === definition.id)
 		return already ? missingFields : [definition.id, ...missingFields]
@@ -2904,11 +2734,7 @@ export class Narrator implements NarratorInterface {
 		definition: AccountDefinition,
 		result: ReasonResult | FamilyResult,
 	):
-		| {
-				readonly value: number
-				readonly rendered: string
-				readonly renderedNumbers: readonly number[]
-		  }
+		| { readonly value: number; readonly text: string; readonly numbers: readonly number[] }
 		| undefined {
 		const value =
 			'reasoning' in result && result.reasoning === 'quantitative' && result.success
@@ -2922,25 +2748,16 @@ export class Narrator implements NarratorInterface {
 					: undefined
 		if (value === undefined) return undefined
 		const unit = findWord(this.#glossary.values, definition.id)
-		const rendered = this.#writeNumber(unit, value)
-		const renderedNumbers = this.#scanReadbackNumbers(rendered).flatMap((entry) =>
+		const text = this.#writeNumber(unit, value)
+		const numbers = this.#scanReadbackNumbers(text).flatMap((entry) =>
 			entry.value === undefined ? [] : [entry.value],
 		)
-		return { value, rendered, renderedNumbers }
+		return { value, text, numbers }
 	}
 
-	// Runs EntityCompiler and clause-local anchor binding to detect swapped or wrong values across numeric, string, and boolean fields.
 	#collectSwappedValues(
 		normalized: string,
-		fields: ReadonlyArray<{
-			readonly field: FieldPath
-			readonly key: string
-			readonly label: string
-			readonly expected?: number | string | boolean
-			readonly validValues: ReadonlyArray<number | string | boolean>
-			readonly renderedStrings: readonly string[]
-			readonly renderedNumbers: readonly number[]
-		}>,
+		fields: readonly ReadbackField[],
 		numbers: readonly ReadNumber[],
 		partOutcomes: ReadonlyMap<string, readonly number[]>,
 		partNames: readonly string[],
@@ -2953,7 +2770,7 @@ export class Narrator implements NarratorInterface {
 			numbers,
 			partOutcomes,
 		)
-		const clauseSwaps = this.#splitClauses(normalized).flatMap((clause) =>
+		const clauseSwaps = splitReadbackClauses(normalized).flatMap((clause) =>
 			this.#collectClauseSwaps(normalized, clause, scalarFields, numbers, partOutcomes, partNames),
 		)
 		const all = [...clauseSwaps, ...compilerSwaps]
@@ -2969,15 +2786,7 @@ export class Narrator implements NarratorInterface {
 
 	#collectCompilerSwaps(
 		normalized: string,
-		fields: ReadonlyArray<{
-			readonly field: FieldPath
-			readonly key: string
-			readonly label: string
-			readonly expected?: number | string | boolean
-			readonly validValues: ReadonlyArray<number | string | boolean>
-			readonly renderedStrings: readonly string[]
-			readonly renderedNumbers: readonly number[]
-		}>,
+		fields: readonly ReadbackField[],
 		numbers: readonly ReadNumber[],
 		partOutcomes: ReadonlyMap<string, readonly number[]>,
 	): readonly ReadbackSwap[] {
@@ -3000,8 +2809,8 @@ export class Narrator implements NarratorInterface {
 			const lowerLabel = fieldEntry.label.trim().toLowerCase()
 			const matchesPartOutcome = [...partOutcomes.entries()].some(
 				([partKey, values]) =>
-					(partKey === lowerLabel || this.#findPhraseSpans(partKey, lowerLabel).length > 0) &&
-					values.some((value) => Math.abs(value - entityValue) <= 1e-9),
+					(partKey === lowerLabel || findPhraseSpans(partKey, lowerLabel).length > 0) &&
+					values.some((value) => Math.abs(value - entityValue) <= READBACK_TOLERANCE),
 			)
 			if (matchesPartOutcome) return []
 			const synthetic: ReadNumber = {
@@ -3012,29 +2821,23 @@ export class Narrator implements NarratorInterface {
 				sentence: 0,
 				segment: 0,
 			}
-			if (this.#matchesFieldNumber(synthetic, fieldEntry)) return []
-			return [this.#buildNumericSwap(fieldEntry, synthetic, fields)]
+			if (matchesFieldNumber(synthetic, fieldEntry)) return []
+			return [
+				this.#buildNumericSwap(fieldEntry, fieldEntry.expected, synthetic, entityValue, fields),
+			]
 		})
 	}
 
 	#collectClauseSwaps(
 		text: string,
-		clause: { readonly text: string; readonly start: number; readonly end: number },
-		fields: ReadonlyArray<{
-			readonly field: FieldPath
-			readonly key: string
-			readonly label: string
-			readonly expected?: number | string | boolean
-			readonly validValues: ReadonlyArray<number | string | boolean>
-			readonly renderedStrings: readonly string[]
-			readonly renderedNumbers: readonly number[]
-		}>,
+		clause: ReadbackClause,
+		fields: readonly ReadbackField[],
 		numbers: readonly ReadNumber[],
 		partOutcomes: ReadonlyMap<string, readonly number[]>,
 		partNames: readonly string[],
 	): readonly ReadbackSwap[] {
 		const rawAnchors = fields.flatMap((fieldEntry, fieldIndex) =>
-			this.#findPhraseSpans(clause.text, fieldEntry.label).map((span) => ({
+			findPhraseSpans(clause.text, fieldEntry.label).map((span) => ({
 				fieldIndex,
 				fieldEntry,
 				start: clause.start + span.start,
@@ -3042,7 +2845,7 @@ export class Narrator implements NarratorInterface {
 			})),
 		)
 		const partSpans = partNames.flatMap((name) =>
-			this.#findPhraseSpans(clause.text, name).map((span) => ({
+			findPhraseSpans(clause.text, name).map((span) => ({
 				lower: name.trim().toLowerCase(),
 				start: clause.start + span.start,
 				end: clause.start + span.end,
@@ -3075,7 +2878,7 @@ export class Narrator implements NarratorInterface {
 			anchor,
 			candidates: this.#findClauseNumericLinks(text, anchor, clauseNumbers),
 		}))
-		const numericClaims = this.#resolveClauseClaims(numericLinks, new Set(), new Set(), [])
+		const numericClaims = resolveAnchorClaims(numericLinks)
 		const numericSwaps = numericClaims.flatMap(({ anchor, number }) => {
 			const { fieldEntry } = anchor
 			const numericValue = number.value
@@ -3083,11 +2886,13 @@ export class Narrator implements NarratorInterface {
 			const partValues = partOutcomes.get(fieldEntry.label.trim().toLowerCase()) ?? []
 			const isColonPart =
 				text.slice(anchor.end, number.start).trim().startsWith(':') &&
-				partValues.some((value) => Math.abs(value - numericValue) <= 1e-9)
+				partValues.some((value) => Math.abs(value - numericValue) <= READBACK_TOLERANCE)
 			if (isColonPart) return []
 			if (isFiniteNumber(fieldEntry.expected)) {
-				if (this.#matchesFieldNumber(number, fieldEntry)) return []
-				return [this.#buildNumericSwap(fieldEntry, number, fields)]
+				if (matchesFieldNumber(number, fieldEntry)) return []
+				return [
+					this.#buildNumericSwap(fieldEntry, fieldEntry.expected, number, numericValue, fields),
+				]
 			}
 			const peer = this.#findNumericPeer(number, fieldEntry.key, fields)
 			return [
@@ -3108,7 +2913,7 @@ export class Narrator implements NarratorInterface {
 
 	#findClauseNumericLinks(
 		text: string,
-		anchor: { readonly start: number; readonly end: number },
+		anchor: TextSpan,
 		clauseNumbers: readonly ReadNumber[],
 	): ReadonlyArray<{
 		readonly numberIndex: number
@@ -3141,73 +2946,18 @@ export class Narrator implements NarratorInterface {
 			.toSorted((left, right) => left.gap - right.gap)
 	}
 
-	// Resolves anchor-to-number bindings inside one clause by unique-candidate unit propagation, then nearest distance.
-	#resolveClauseClaims<TAnchor extends { readonly start: number; readonly end: number }>(
-		entries: ReadonlyArray<{
-			readonly anchorIndex: number
-			readonly anchor: TAnchor
-			readonly candidates: ReadonlyArray<{
-				readonly numberIndex: number
-				readonly number: ReadNumber
-				readonly gap: number
-			}>
-		}>,
-		claimedAnchors: ReadonlySet<number>,
-		claimedNumbers: ReadonlySet<number>,
-		resolved: ReadonlyArray<{ readonly anchor: TAnchor; readonly number: ReadNumber }>,
-	): ReadonlyArray<{ readonly anchor: TAnchor; readonly number: ReadNumber }> {
-		const open = entries
-			.filter((entry) => !claimedAnchors.has(entry.anchorIndex))
-			.map((entry) => ({
-				...entry,
-				candidates: entry.candidates.filter(
-					(candidate) => !claimedNumbers.has(candidate.numberIndex),
-				),
-			}))
-			.filter((entry) => entry.candidates.length > 0)
-		if (open.length === 0) return resolved
-		const forced = open.find((entry) => entry.candidates.length === 1)
-		const chosen =
-			forced ??
-			open.reduce((best, current) => {
-				const bestGap = best.candidates[0]?.gap ?? Number.POSITIVE_INFINITY
-				const currentGap = current.candidates[0]?.gap ?? Number.POSITIVE_INFINITY
-				return currentGap < bestGap ? current : best
-			})
-		const top = chosen.candidates[0]
-		if (top === undefined) return resolved
-		const nextAnchors = new Set([...claimedAnchors, chosen.anchorIndex])
-		const nextNumbers = new Set([...claimedNumbers, top.numberIndex])
-		return this.#resolveClauseClaims(entries, nextAnchors, nextNumbers, [
-			...resolved,
-			{ anchor: chosen.anchor, number: top.number },
-		])
-	}
-
 	#buildNumericSwap(
-		fieldEntry: {
-			readonly field: FieldPath
-			readonly key: string
-			readonly expected?: number | string | boolean
-			readonly renderedStrings: readonly string[]
-		},
+		fieldEntry: ReadbackField,
+		expected: number,
 		number: ReadNumber,
-		fields: ReadonlyArray<{
-			readonly field: FieldPath
-			readonly key: string
-			readonly expected?: number | string | boolean
-			readonly validValues: ReadonlyArray<number | string | boolean>
-			readonly renderedNumbers: readonly number[]
-		}>,
+		rawValue: number,
+		fields: readonly ReadbackField[],
 	): ReadbackSwap {
-		const expected = fieldEntry.expected ?? 0
-		const rawValue = number.value ?? 0
 		const percentScaled =
 			number.percent === true &&
-			isFiniteNumber(expected) &&
 			Math.abs(expected) <= 1 &&
 			Math.abs(expected) > 0 &&
-			fieldEntry.renderedStrings.some((rendered) => rendered.includes('%'))
+			fieldEntry.texts.some((formatted) => formatted.includes('%'))
 		const actual = percentScaled ? roundTo(rawValue / 100, 12) : rawValue
 		const peer = this.#findNumericPeer(number, fieldEntry.key, fields)
 		return {
@@ -3221,38 +2971,16 @@ export class Narrator implements NarratorInterface {
 	#findNumericPeer(
 		number: ReadNumber,
 		ownKey: string,
-		fields: ReadonlyArray<{
-			readonly field: FieldPath
-			readonly key: string
-			readonly validValues: ReadonlyArray<number | string | boolean>
-			readonly renderedNumbers: readonly number[]
-		}>,
+		fields: readonly ReadbackField[],
 	): FieldPath | undefined {
-		return fields.find((other) => other.key !== ownKey && this.#matchesFieldNumber(number, other))
-			?.field
+		return fields.find((other) => other.key !== ownKey && matchesFieldNumber(number, other))?.field
 	}
 
 	#findNonNumericAnchorSwap(
 		text: string,
-		clause: { readonly start: number; readonly end: number },
-		anchor: {
-			readonly fieldEntry: {
-				readonly field: FieldPath
-				readonly key: string
-				readonly expected?: number | string | boolean
-				readonly validValues: ReadonlyArray<number | string | boolean>
-				readonly renderedStrings: readonly string[]
-			}
-			readonly start: number
-			readonly end: number
-		},
-		fields: ReadonlyArray<{
-			readonly field: FieldPath
-			readonly key: string
-			readonly expected?: number | string | boolean
-			readonly validValues: ReadonlyArray<number | string | boolean>
-			readonly renderedStrings: readonly string[]
-		}>,
+		clause: TextSpan,
+		anchor: TextSpan & { readonly fieldEntry: ReadbackField },
+		fields: readonly ReadbackField[],
 	): readonly ReadbackSwap[] {
 		const { fieldEntry } = anchor
 		if (fieldEntry.expected === undefined || isFiniteNumber(fieldEntry.expected)) return []
@@ -3269,7 +2997,7 @@ export class Narrator implements NarratorInterface {
 			const observed = startsTrue
 			if (observed === fieldEntry.expected) return []
 			const peer = fields.find(
-				(other) => other.key !== fieldEntry.key && other.validValues.includes(observed),
+				(other) => other.key !== fieldEntry.key && other.values.includes(observed),
 			)?.field
 			return [
 				{
@@ -3280,17 +3008,15 @@ export class Narrator implements NarratorInterface {
 				},
 			]
 		}
-		if (
-			fieldEntry.renderedStrings.some((rendered) => this.#startsWithPhrase(afterLink, rendered))
-		) {
+		if (fieldEntry.texts.some((formatted) => this.#startsWithPhrase(afterLink, formatted))) {
 			return []
 		}
 		const rival = fields.find(
 			(other) =>
 				other.key !== fieldEntry.key &&
 				isString(other.expected) &&
-				!fieldEntry.validValues.includes(other.expected) &&
-				other.renderedStrings.some((rendered) => this.#startsWithPhrase(afterLink, rendered)),
+				!fieldEntry.values.includes(other.expected) &&
+				other.texts.some((formatted) => this.#startsWithPhrase(afterLink, formatted)),
 		)
 		if (rival === undefined || rival.expected === undefined) return []
 		return [
@@ -3306,30 +3032,29 @@ export class Narrator implements NarratorInterface {
 	#startsWithPhrase(text: string, phrase: string): boolean {
 		const trimmed = phrase.trim()
 		if (trimmed.length === 0) return false
-		const spans = this.#findPhraseSpans(text, trimmed)
-		return spans.some((span) => span.start === 0)
+		return findPhraseSpans(text, trimmed).some((span) => span.start === 0)
 	}
 
-	// Evaluates verdict polarity across all reasoning and family modes while respecting custom lexicon wording.
 	#readPolarity(
 		normalized: string,
 		definition: AccountDefinition,
 		result: ReasonResult | FamilyResult,
 		account: Account,
+		fields: readonly ReadbackField[],
 		numbers: readonly ReadNumber[],
 	): ReadbackPolarity {
 		if (normalized.length === 0) return 'missing'
-		const clauses = this.#splitClauses(normalized)
+		const clauses = splitReadbackClauses(normalized)
 		const definitionName = account.name
 		const namedClauses = clauses.filter(
-			(clause) => this.#findPhraseSpans(clause.text, definitionName).length > 0,
+			(clause) => findPhraseSpans(clause.text, definitionName).length > 0,
 		)
 		const verdictClauses = namedClauses.length > 0 ? namedClauses : clauses
 		const childNames = this.#collectChildPartNames(definition, result, definitionName)
 		const topLevelClauses = clauses.filter(
 			(clause) =>
-				this.#findPhraseSpans(clause.text, definitionName).length > 0 ||
-				!childNames.some((child) => this.#findPhraseSpans(clause.text, child).length > 0),
+				findPhraseSpans(clause.text, definitionName).length > 0 ||
+				!childNames.some((child) => findPhraseSpans(clause.text, child).length > 0),
 		)
 		const refusedStem = this.line('result.refused', { name: '' }).trim()
 		const refusedText = this.line('result.refused', { name: definitionName })
@@ -3339,6 +3064,7 @@ export class Narrator implements NarratorInterface {
 				definition,
 				verdictClauses,
 				topLevelClauses,
+				fields,
 				numbers,
 				refusedStem,
 			)
@@ -3351,6 +3077,7 @@ export class Narrator implements NarratorInterface {
 					account,
 					verdictClauses,
 					topLevelClauses,
+					fields,
 					normalized,
 					refusedStem,
 				)
@@ -3386,6 +3113,7 @@ export class Narrator implements NarratorInterface {
 					account,
 					verdictClauses,
 					topLevelClauses,
+					fields,
 					normalized,
 					refusedStem,
 				)
@@ -3407,6 +3135,7 @@ export class Narrator implements NarratorInterface {
 					verdictClauses,
 					topLevelClauses,
 					clauses,
+					fields,
 					normalized,
 					refusedStem,
 				)
@@ -3455,14 +3184,7 @@ export class Narrator implements NarratorInterface {
 		return raw.filter((entry) => entry.trim().length > 0 && entry.trim().toLowerCase() !== own)
 	}
 
-	#combinePolarity(hasExpected: boolean, hasRival: boolean): ReadbackPolarity {
-		if (hasExpected && hasRival) return 'ambiguous'
-		if (hasExpected) return 'matched'
-		if (hasRival) return 'inverted'
-		return 'missing'
-	}
-
-	#hasRefusalCue(clauses: ReadonlyArray<{ readonly text: string }>, refusedStem: string): boolean {
+	#hasRefusalCue(clauses: readonly ReadbackClause[], refusedStem: string): boolean {
 		const cues = [
 			refusedStem,
 			this.#lexicon.verdicts.unread,
@@ -3472,29 +3194,49 @@ export class Narrator implements NarratorInterface {
 			'unable to decide',
 		].filter((cue) => cue.length > 0)
 		return clauses.some((clause) =>
-			cues.some((cue) => this.#findPhraseSpans(clause.text, cue).length > 0),
+			cues.some((cue) => findPhraseSpans(clause.text, cue).length > 0),
 		)
 	}
 
-	#hasNegationBefore(clauseText: string, position: number): boolean {
-		const prefix = clauseText.slice(0, position)
-		return /\b(?:not|no|never|neither|nor|cannot|fails?\s+to|did\s+not|does\s+not|is\s+not|was\s+not|were\s+not|are\s+not)\b|n['’]t\b/i.test(
-			prefix,
-		)
+	#collectMaskedVerdictSpans(
+		clauseText: string,
+		fields: readonly ReadbackField[],
+	): readonly TextSpan[] {
+		return fields.flatMap((field) => {
+			const labelSpans = findPhraseSpans(clauseText, field.label)
+			const valueSpans = labelSpans.flatMap((span) => {
+				const tail = clauseText.slice(span.end)
+				const linkMatch =
+					/^(?:\s*(?::|=)|\s+\b(?:is|was|are|were|equals|is\s+not|was\s+not)\b)\s*/i.exec(tail)
+				if (linkMatch === null) return []
+				const valueStart = span.end + linkMatch[0].length
+				const afterLink = clauseText.slice(valueStart)
+				return field.texts.flatMap((formatted) =>
+					findPhraseSpans(afterLink, formatted)
+						.filter((hit) => hit.start === 0)
+						.map((hit) => ({ start: valueStart + hit.start, end: valueStart + hit.end })),
+				)
+			})
+			return [...labelSpans, ...valueSpans]
+		})
 	}
 
-	// Matches labeled phrase candidates in one clause using longest-span masking and clause-local negation flipping.
 	#classifyClausePhrases<TBucket extends string>(
 		clauseText: string,
 		candidates: ReadonlyArray<{ readonly phrase: string; readonly bucket: TBucket }>,
 		flipBucket?: (bucket: TBucket) => TBucket | undefined,
+		maskedSpans: readonly TextSpan[] = [],
 	): readonly TBucket[] {
 		const hits = candidates.flatMap((candidate) =>
-			this.#findPhraseSpans(clauseText, candidate.phrase).map((span) => ({
-				bucket: candidate.bucket,
-				start: span.start,
-				end: span.end,
-			})),
+			findPhraseSpans(clauseText, candidate.phrase)
+				.filter(
+					(span) => !maskedSpans.some((mask) => mask.start <= span.start && mask.end >= span.end),
+				)
+				.map((span) => ({
+					bucket: candidate.bucket,
+					start: span.start,
+					end: span.end,
+				})),
 		)
 		const kept = hits.filter(
 			(hit) =>
@@ -3506,7 +3248,7 @@ export class Narrator implements NarratorInterface {
 				),
 		)
 		return kept.map((hit) => {
-			if (flipBucket === undefined || !this.#hasNegationBefore(clauseText, hit.start)) {
+			if (flipBucket === undefined || !hasNegationBefore(clauseText, hit.start)) {
 				return hit.bucket
 			}
 			return flipBucket(hit.bucket) ?? hit.bucket
@@ -3526,7 +3268,7 @@ export class Narrator implements NarratorInterface {
 			if (new Set(states).size !== 1) return false
 			const opposite = entry.state === 'met' ? this.#lexicon.rules.unmet : this.#lexicon.rules.met
 			const oppositeLine = this.line('rule.settled', { name: entry.name, verdict: opposite })
-			return this.#findPhraseSpans(normalized, oppositeLine).length > 0
+			return findPhraseSpans(normalized, oppositeLine).length > 0
 		})
 	}
 
@@ -3558,25 +3300,35 @@ export class Narrator implements NarratorInterface {
 			])
 	}
 
+	#collectClauseNumberMatches(
+		clauses: readonly ReadbackClause[],
+		numbers: readonly ReadNumber[],
+	): ReadonlyArray<{
+		readonly clause: ReadbackClause
+		readonly value: number
+		readonly offset: number
+	}> {
+		return clauses.flatMap((clause) =>
+			numbers.flatMap((entry) =>
+				entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end
+					? [{ clause, value: entry.value, offset: entry.start - clause.start }]
+					: [],
+			),
+		)
+	}
+
 	#readRefusedPolarity(
 		definition: AccountDefinition,
-		verdictClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
-		topLevelClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
+		verdictClauses: readonly ReadbackClause[],
+		topLevelClauses: readonly ReadbackClause[],
+		fields: readonly ReadbackField[],
 		numbers: readonly ReadNumber[],
 		refusedStem: string,
 	): ReadbackPolarity {
 		const hasExpected =
 			this.#hasRefusalCue(topLevelClauses, refusedStem) ||
 			topLevelClauses.some(
-				(clause) => this.#findPhraseSpans(clause.text, this.#lexicon.missing).length > 0,
+				(clause) => findPhraseSpans(clause.text, this.#lexicon.missing).length > 0,
 			)
 		const positiveWords = [
 			this.#lexicon.verdicts.met,
@@ -3588,11 +3340,15 @@ export class Narrator implements NarratorInterface {
 			'approved',
 			'denied',
 		].filter((word) => word.length > 0)
-		const hasPositiveWord = verdictClauses.some(
-			(clause) =>
-				!this.#hasRefusalCue([clause], refusedStem) &&
-				positiveWords.some((word) => this.#findPhraseSpans(clause.text, word).length > 0),
-		)
+		const hasPositiveWord = verdictClauses.some((clause) => {
+			if (this.#hasRefusalCue([clause], refusedStem)) return false
+			const maskedSpans = this.#collectMaskedVerdictSpans(clause.text, fields)
+			return positiveWords.some((word) =>
+				findPhraseSpans(clause.text, word).some(
+					(span) => !maskedSpans.some((mask) => mask.start <= span.start && mask.end >= span.end),
+				),
+			)
+		})
 		const hasNumericClaim =
 			(('reasoning' in definition &&
 				(definition.reasoning === 'quantitative' || definition.reasoning === 'symbolic')) ||
@@ -3600,7 +3356,7 @@ export class Narrator implements NarratorInterface {
 			verdictClauses.some(
 				(clause) =>
 					!this.#hasRefusalCue([clause], refusedStem) &&
-					!this.#hasNegationBefore(clause.text, clause.text.length) &&
+					!hasNegationBefore(clause.text, clause.text.length) &&
 					numbers.some(
 						(entry) =>
 							entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
@@ -3612,27 +3368,20 @@ export class Narrator implements NarratorInterface {
 			verdictClauses.some(
 				(clause) =>
 					!this.#hasRefusalCue([clause], refusedStem) &&
-					this.#findPhraseSpans(clause.text, this.line('result.derived', { count: '' }).trim())
-						.length > 0,
+					findPhraseSpans(clause.text, this.line('result.derived', { count: '' }).trim()).length >
+						0,
 			)
 		const hasRival = hasPositiveWord || hasNumericClaim || hasDerivedClaim
-		return this.#combinePolarity(hasExpected, hasRival)
+		return combineReadbackPolarity(hasExpected, hasRival)
 	}
 
 	#readLogicalPolarity(
 		definition: LogicalDefinition,
 		result: LogicalResult,
 		account: Account,
-		verdictClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
-		topLevelClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
+		verdictClauses: readonly ReadbackClause[],
+		topLevelClauses: readonly ReadbackClause[],
+		fields: readonly ReadbackField[],
 		normalized: string,
 		refusedStem: string,
 	): ReadbackPolarity {
@@ -3642,24 +3391,24 @@ export class Narrator implements NarratorInterface {
 		if (goalResult === undefined) {
 			const metCount = result.rules.filter((entry) => entry.state === 'met').length
 			const hasRefusal = this.#hasRefusalCue(topLevelClauses, refusedStem)
-			const clauseNumbers = verdictClauses.flatMap((clause) => ({
+			const clauseNumbers = verdictClauses.map((clause) => ({
 				clause,
-				readings: this.#scanReadbackNumbers(clause.text).flatMap((entry) =>
+				matches: this.#scanReadbackNumbers(clause.text).flatMap((entry) =>
 					entry.value === undefined ? [] : [{ value: entry.value, start: entry.start }],
 				),
 			}))
-			const hasExpected = clauseNumbers.some(({ clause, readings }) =>
-				readings.some(
-					(reading) =>
-						Math.abs(reading.value - metCount) <= 1e-9 &&
-						!this.#hasNegationBefore(clause.text, reading.start),
+			const hasExpected = clauseNumbers.some(({ clause, matches }) =>
+				matches.some(
+					(match) =>
+						Math.abs(match.value - metCount) <= READBACK_TOLERANCE &&
+						!hasNegationBefore(clause.text, match.start),
 				),
 			)
-			const hasNegated = clauseNumbers.some(({ clause, readings }) =>
-				readings.some((reading) => this.#hasNegationBefore(clause.text, reading.start)),
+			const hasNegated = clauseNumbers.some(({ clause, matches }) =>
+				matches.some((match) => hasNegationBefore(clause.text, match.start)),
 			)
-			const hasFlippedCount = clauseNumbers.some(({ readings }) => {
-				const first = readings[0]?.value
+			const hasFlippedCount = clauseNumbers.some(({ matches }) => {
+				const first = matches[0]?.value
 				if (first === undefined) return false
 				return (metCount > 0 && first === 0) || (metCount === 0 && first > 0)
 			})
@@ -3668,9 +3417,9 @@ export class Narrator implements NarratorInterface {
 				hasNegated ||
 				hasFlippedCount ||
 				this.#hasSubruleContradiction(account, normalized)
-			return this.#combinePolarity(hasExpected, hasRival)
+			return combineReadbackPolarity(hasExpected, hasRival)
 		}
-		const rawCandidates: ReadonlyArray<{
+		const rawLexiconCandidates: ReadonlyArray<{
 			readonly phrase: string
 			readonly bucket: 'met' | 'unmet' | 'unread'
 		}> = [
@@ -3679,16 +3428,25 @@ export class Narrator implements NarratorInterface {
 			{ phrase: this.#lexicon.verdicts.unread, bucket: 'unread' },
 			{ phrase: refusedStem, bucket: 'unread' },
 			{ phrase: 'holds', bucket: 'met' },
-			{ phrase: 'passed', bucket: 'met' },
-			{ phrase: 'passes', bucket: 'met' },
-			{ phrase: 'approved', bucket: 'met' },
-			{ phrase: 'qualified', bucket: 'met' },
-			{ phrase: 'eligible', bucket: 'met' },
 			{ phrase: 'does not hold', bucket: 'unmet' },
 			{ phrase: 'did not hold', bucket: 'unmet' },
 			{ phrase: 'never holds', bucket: 'unmet' },
 			{ phrase: 'fails to hold', bucket: 'unmet' },
 			{ phrase: 'not hold', bucket: 'unmet' },
+			{ phrase: 'cannot be decided', bucket: 'unread' },
+			{ phrase: 'gave no answer', bucket: 'unread' },
+		]
+		const lexiconCandidates = rawLexiconCandidates.filter((entry) => entry.phrase.trim().length > 0)
+		const fallbackCandidates: ReadonlyArray<{
+			readonly phrase: string
+			readonly bucket: 'met' | 'unmet' | 'unread'
+		}> = [
+			...lexiconCandidates,
+			{ phrase: 'passed', bucket: 'met' },
+			{ phrase: 'passes', bucket: 'met' },
+			{ phrase: 'approved', bucket: 'met' },
+			{ phrase: 'qualified', bucket: 'met' },
+			{ phrase: 'eligible', bucket: 'met' },
 			{ phrase: 'fails', bucket: 'unmet' },
 			{ phrase: 'failed', bucket: 'unmet' },
 			{ phrase: 'rejected', bucket: 'unmet' },
@@ -3697,95 +3455,82 @@ export class Narrator implements NarratorInterface {
 			{ phrase: 'not eligible', bucket: 'unmet' },
 			{ phrase: 'unmet', bucket: 'unmet' },
 			{ phrase: 'not met', bucket: 'unmet' },
-			{ phrase: 'cannot be decided', bucket: 'unread' },
-			{ phrase: 'gave no answer', bucket: 'unread' },
 			{ phrase: 'undecided', bucket: 'unread' },
 		]
-		const verdictCandidates = rawCandidates.filter((entry) => entry.phrase.trim().length > 0)
-		const buckets = topLevelClauses.flatMap((clause) =>
-			this.#classifyClausePhrases(clause.text, verdictCandidates, (bucket) =>
-				bucket === 'met' ? 'unmet' : bucket === 'unmet' ? 'met' : undefined,
-			),
-		)
+		const verdictClauseStarts = new Set(verdictClauses.map((clause) => clause.start))
+		const buckets = topLevelClauses.flatMap((clause) => {
+			const candidates = verdictClauseStarts.has(clause.start)
+				? fallbackCandidates
+				: lexiconCandidates
+			const maskedSpans = this.#collectMaskedVerdictSpans(clause.text, fields)
+			return this.#classifyClausePhrases(
+				clause.text,
+				candidates,
+				(bucket) => (bucket === 'met' ? 'unmet' : bucket === 'unmet' ? 'met' : undefined),
+				maskedSpans,
+			)
+		})
 		const hasExpected = buckets.includes(goalResult.state)
 		const hasRival =
 			buckets.some((bucket) => bucket !== goalResult.state) ||
 			this.#hasSubruleContradiction(account, normalized)
-		return this.#combinePolarity(hasExpected, hasRival)
+		return combineReadbackPolarity(hasExpected, hasRival)
 	}
 
 	#readNumericVerdictPolarity(
 		definition: AccountDefinition,
 		total: number,
-		verdictClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
-		topLevelClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
+		verdictClauses: readonly ReadbackClause[],
+		topLevelClauses: readonly ReadbackClause[],
 		numbers: readonly ReadNumber[],
 		refusedStem: string,
 	): ReadbackPolarity {
 		const unit = findWord(this.#glossary.values, definition.id)
-		const rendered = this.#writeNumber(unit, total)
-		const renderedNumbers = this.#scanReadbackNumbers(rendered).flatMap((entry) =>
+		const formatted = this.#writeNumber(unit, total)
+		const formattedNumbers = this.#scanReadbackNumbers(formatted).flatMap((entry) =>
 			entry.value === undefined ? [] : [entry.value],
 		)
 		const hasRefusal = this.#hasRefusalCue(topLevelClauses, refusedStem)
-		const verdictNumbers = verdictClauses.flatMap((clause) =>
-			numbers
-				.filter(
-					(entry) =>
-						entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
-				)
-				.map((entry) => ({
-					clause,
-					value: entry.value ?? 0,
-					offset: entry.start - clause.start,
-				})),
-		)
-		const matchesTarget = verdictNumbers.filter(
-			(reading) =>
-				Math.abs(reading.value - total) <= 1e-9 ||
-				renderedNumbers.some((renderedValue) => Math.abs(reading.value - renderedValue) <= 1e-9),
+		const verdictMatches = this.#collectClauseNumberMatches(verdictClauses, numbers)
+		const targetMatches = verdictMatches.filter(
+			(match) =>
+				Math.abs(match.value - total) <= READBACK_TOLERANCE ||
+				formattedNumbers.some(
+					(formattedValue) => Math.abs(match.value - formattedValue) <= READBACK_TOLERANCE,
+				),
 		)
 		const hasExpected =
-			matchesTarget.some(
-				(reading) => !this.#hasNegationBefore(reading.clause.text, reading.offset),
-			) ||
+			targetMatches.some((match) => !hasNegationBefore(match.clause.text, match.offset)) ||
 			verdictClauses.some((clause) =>
-				this.#findPhraseSpans(clause.text, rendered).some(
-					(span) => !this.#hasNegationBefore(clause.text, span.start),
+				findPhraseSpans(clause.text, formatted).some(
+					(span) =>
+						!hasNegationBefore(clause.text, span.start) &&
+						(total <= 0 ||
+							!/[-−]\s*(?:(?:us\$|c\$|a\$|usd|\$|\u20ac|\u00a3|\u00a5)\s*)?$/i.test(
+								clause.text.slice(0, span.start),
+							)),
 				),
 			)
-		const hasNegated = verdictNumbers.some((reading) =>
-			this.#hasNegationBefore(reading.clause.text, reading.offset),
+		const hasNegated = verdictMatches.some((match) =>
+			hasNegationBefore(match.clause.text, match.offset),
 		)
 		const hasSignFlip =
 			total !== 0 &&
-			verdictNumbers.some(
-				(reading) =>
-					Math.abs(reading.value + total) <= 1e-9 ||
-					renderedNumbers.some(
-						(renderedValue) =>
-							renderedValue !== 0 && Math.abs(reading.value + renderedValue) <= 1e-9,
+			verdictMatches.some(
+				(match) =>
+					Math.abs(match.value + total) <= READBACK_TOLERANCE ||
+					formattedNumbers.some(
+						(formattedValue) =>
+							formattedValue !== 0 && Math.abs(match.value + formattedValue) <= READBACK_TOLERANCE,
 					),
 			)
-		return this.#combinePolarity(hasExpected, hasRefusal || hasNegated || hasSignFlip)
+		return combineReadbackPolarity(hasExpected, hasRefusal || hasNegated || hasSignFlip)
 	}
 
 	#readSymbolicPolarity(
 		result: SymbolicResult,
-		clauses: ReadonlyArray<{ readonly text: string; readonly start: number; readonly end: number }>,
-		topLevelClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
+		clauses: readonly ReadbackClause[],
+		topLevelClauses: readonly ReadbackClause[],
 		numbers: readonly ReadNumber[],
 		refusedStem: string,
 	): ReadbackPolarity {
@@ -3793,44 +3538,34 @@ export class Narrator implements NarratorInterface {
 		const outcomes = Object.entries(result.solutions).map(([target, value]) => {
 			const label = this.label(target)
 			const matchedClauses = clauses.filter(
-				(clause) => this.#findPhraseSpans(clause.text, label).length > 0,
+				(clause) => findPhraseSpans(clause.text, label).length > 0,
 			)
 			const scoped = matchedClauses.length > 0 ? matchedClauses : clauses
-			const rendered = this.value(target, value)
-			const renderedNumbers = this.#scanReadbackNumbers(rendered).flatMap((entry) =>
+			const formatted = this.value(target, value)
+			const formattedNumbers = this.#scanReadbackNumbers(formatted).flatMap((entry) =>
 				entry.value === undefined ? [] : [entry.value],
 			)
-			const scopedNumbers = scoped.flatMap((clause) =>
-				numbers
-					.filter(
-						(entry) =>
-							entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
-					)
-					.map((entry) => ({
-						clause,
-						value: entry.value ?? 0,
-						offset: entry.start - clause.start,
-					})),
-			)
-			const matched = scopedNumbers.some(
-				(reading) =>
-					(Math.abs(reading.value - value) <= 1e-9 ||
-						renderedNumbers.some(
-							(renderedValue) => Math.abs(reading.value - renderedValue) <= 1e-9,
+			const scopedMatches = this.#collectClauseNumberMatches(scoped, numbers)
+			const matched = scopedMatches.some(
+				(match) =>
+					(Math.abs(match.value - value) <= READBACK_TOLERANCE ||
+						formattedNumbers.some(
+							(formattedValue) => Math.abs(match.value - formattedValue) <= READBACK_TOLERANCE,
 						)) &&
-					!this.#hasNegationBefore(reading.clause.text, reading.offset),
+					!hasNegationBefore(match.clause.text, match.offset),
 			)
-			const negated = scopedNumbers.some((reading) =>
-				this.#hasNegationBefore(reading.clause.text, reading.offset),
+			const negated = scopedMatches.some((match) =>
+				hasNegationBefore(match.clause.text, match.offset),
 			)
 			const flipped =
 				value !== 0 &&
-				scopedNumbers.some(
-					(reading) =>
-						Math.abs(reading.value + value) <= 1e-9 ||
-						renderedNumbers.some(
-							(renderedValue) =>
-								renderedValue !== 0 && Math.abs(reading.value + renderedValue) <= 1e-9,
+				scopedMatches.some(
+					(match) =>
+						Math.abs(match.value + value) <= READBACK_TOLERANCE ||
+						formattedNumbers.some(
+							(formattedValue) =>
+								formattedValue !== 0 &&
+								Math.abs(match.value + formattedValue) <= READBACK_TOLERANCE,
 						),
 				)
 			return { matched, rival: negated || flipped }
@@ -3838,22 +3573,14 @@ export class Narrator implements NarratorInterface {
 		const hasExpected = outcomes.length > 0 && outcomes.every((entry) => entry.matched)
 		const hasPartial = outcomes.some((entry) => entry.matched)
 		const hasRival = hasRefusal || outcomes.some((entry) => entry.rival)
-		return this.#combinePolarity(hasExpected || (hasPartial && hasRival), hasRival)
+		return combineReadbackPolarity(hasExpected || (hasPartial && hasRival), hasRival)
 	}
 
 	#readDeductivePolarity(
 		result: DeductiveResult,
 		account: Account,
-		verdictClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
-		topLevelClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
+		verdictClauses: readonly ReadbackClause[],
+		topLevelClauses: readonly ReadbackClause[],
 		numbers: readonly ReadNumber[],
 		refusedStem: string,
 	): ReadbackPolarity {
@@ -3862,58 +3589,40 @@ export class Narrator implements NarratorInterface {
 		if (proved) {
 			const expectedText = account.lines[0]?.text ?? ''
 			const hasExpected = verdictClauses.some((clause) =>
-				this.#findPhraseSpans(clause.text, expectedText).some(
-					(span) => !this.#hasNegationBefore(clause.text, span.start),
+				findPhraseSpans(clause.text, expectedText).some(
+					(span) => !hasNegationBefore(clause.text, span.start),
 				),
 			)
 			const hasNegated = verdictClauses.some(
 				(clause) =>
-					this.#hasNegationBefore(clause.text, clause.text.length) &&
-					!this.#hasNegationBefore(expectedText, expectedText.length),
+					hasNegationBefore(clause.text, clause.text.length) &&
+					!hasNegationBefore(expectedText, expectedText.length),
 			)
-			return this.#combinePolarity(hasExpected, hasRefusal || hasNegated)
+			return combineReadbackPolarity(hasExpected, hasRefusal || hasNegated)
 		}
 		const expectedCount = result.derived.length
-		const verdictNumbers = verdictClauses.flatMap((clause) =>
-			numbers
-				.filter(
-					(entry) =>
-						entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
-				)
-				.map((entry) => ({
-					clause,
-					value: entry.value ?? 0,
-					offset: entry.start - clause.start,
-				})),
+		const verdictMatches = this.#collectClauseNumberMatches(verdictClauses, numbers)
+		const hasExpected = verdictMatches.some(
+			(match) =>
+				Math.abs(match.value - expectedCount) <= READBACK_TOLERANCE &&
+				!hasNegationBefore(match.clause.text, match.offset),
 		)
-		const hasExpected = verdictNumbers.some(
-			(reading) =>
-				Math.abs(reading.value - expectedCount) <= 1e-9 &&
-				!this.#hasNegationBefore(reading.clause.text, reading.offset),
+		const hasNegated = verdictMatches.some((match) =>
+			hasNegationBefore(match.clause.text, match.offset),
 		)
-		const hasNegated = verdictNumbers.some((reading) =>
-			this.#hasNegationBefore(reading.clause.text, reading.offset),
+		const hasFlippedCount = verdictMatches.some(
+			(match) =>
+				(expectedCount > 0 && match.value === 0) || (expectedCount === 0 && match.value > 0),
 		)
-		const hasFlippedCount = verdictNumbers.some(
-			(reading) =>
-				(expectedCount > 0 && reading.value === 0) || (expectedCount === 0 && reading.value > 0),
-		)
-		return this.#combinePolarity(hasExpected, hasRefusal || hasNegated || hasFlippedCount)
+		return combineReadbackPolarity(hasExpected, hasRefusal || hasNegated || hasFlippedCount)
 	}
 
 	#readQualificationPolarity(
 		result: FamilyQualificationResult,
 		account: Account,
-		verdictClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
-		topLevelClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
+		verdictClauses: readonly ReadbackClause[],
+		topLevelClauses: readonly ReadbackClause[],
+		fields: readonly ReadbackField[],
 		normalized: string,
 		refusedStem: string,
 	): ReadbackPolarity {
@@ -3939,8 +3648,12 @@ export class Narrator implements NarratorInterface {
 			{ phrase: 'referred', bucket: 'referral' },
 		].filter((entry) => entry.phrase.trim().length > 0)
 		const buckets = verdictClauses.flatMap((clause) =>
-			this.#classifyClausePhrases(clause.text, candidates, (bucket) =>
-				bucket === 'eligible' ? 'ineligible' : bucket === 'ineligible' ? 'eligible' : undefined,
+			this.#classifyClausePhrases(
+				clause.text,
+				candidates,
+				(bucket) =>
+					bucket === 'eligible' ? 'ineligible' : bucket === 'ineligible' ? 'eligible' : undefined,
+				this.#collectMaskedVerdictSpans(clause.text, fields),
 			),
 		)
 		const hasExpected = buckets.includes(expectedKey)
@@ -3948,23 +3661,16 @@ export class Narrator implements NarratorInterface {
 			buckets.some((bucket) => bucket !== expectedKey) ||
 			this.#hasRefusalCue(topLevelClauses, refusedStem) ||
 			this.#hasSubruleContradiction(account, normalized)
-		return this.#combinePolarity(hasExpected, hasRival)
+		return combineReadbackPolarity(hasExpected, hasRival)
 	}
 
 	#readProgramPolarity(
 		result: FamilyProgramResult,
 		account: Account,
-		verdictClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
-		topLevelClauses: ReadonlyArray<{
-			readonly text: string
-			readonly start: number
-			readonly end: number
-		}>,
-		clauses: ReadonlyArray<{ readonly text: string; readonly start: number; readonly end: number }>,
+		verdictClauses: readonly ReadbackClause[],
+		topLevelClauses: readonly ReadbackClause[],
+		clauses: readonly ReadbackClause[],
+		fields: readonly ReadbackField[],
 		normalized: string,
 		refusedStem: string,
 	): ReadbackPolarity {
@@ -3989,26 +3695,31 @@ export class Narrator implements NarratorInterface {
 			{ phrase: 'eligible', bucket: 'eligible' },
 		].filter((entry) => entry.phrase.trim().length > 0)
 		const statusBuckets = verdictClauses.flatMap((clause) =>
-			this.#classifyClausePhrases(clause.text, statusCandidates, (bucket) =>
-				bucket === 'eligible' ? 'ineligible' : bucket === 'ineligible' ? 'eligible' : undefined,
+			this.#classifyClausePhrases(
+				clause.text,
+				statusCandidates,
+				(bucket) =>
+					bucket === 'eligible' ? 'ineligible' : bucket === 'ineligible' ? 'eligible' : undefined,
+				this.#collectMaskedVerdictSpans(clause.text, fields),
 			),
 		)
 		const dispositionRival =
 			result.disposition === undefined
 				? false
-				: this.#hasDispositionContradiction(result.disposition, clauses)
+				: this.#hasDispositionContradiction(result.disposition, clauses, fields)
 		const hasExpected = statusBuckets.includes(expectedStatus)
 		const hasRival =
 			statusBuckets.some((bucket) => bucket !== expectedStatus) ||
 			dispositionRival ||
 			this.#hasRefusalCue(topLevelClauses, refusedStem) ||
 			this.#hasSubruleContradiction(account, normalized)
-		return this.#combinePolarity(hasExpected, hasRival)
+		return combineReadbackPolarity(hasExpected, hasRival)
 	}
 
 	#hasDispositionContradiction(
 		expectedDisposition: string,
-		clauses: ReadonlyArray<{ readonly text: string }>,
+		clauses: readonly ReadbackClause[],
+		fields: readonly ReadbackField[],
 	): boolean {
 		const candidates: ReadonlyArray<{ readonly phrase: string; readonly bucket: string }> = [
 			{ phrase: this.#lexicon.dispositions.approved, bucket: 'approved' },
@@ -4019,8 +3730,12 @@ export class Narrator implements NarratorInterface {
 			{ phrase: 'denied', bucket: 'denied' },
 		].filter((entry) => entry.phrase.trim().length > 0)
 		const buckets = clauses.flatMap((clause) =>
-			this.#classifyClausePhrases(clause.text, candidates, (bucket) =>
-				bucket === 'approved' ? 'denied' : bucket === 'denied' ? 'approved' : undefined,
+			this.#classifyClausePhrases(
+				clause.text,
+				candidates,
+				(bucket) =>
+					bucket === 'approved' ? 'denied' : bucket === 'denied' ? 'approved' : undefined,
+				this.#collectMaskedVerdictSpans(clause.text, fields),
 			),
 		)
 		return buckets.some((bucket) => bucket !== expectedDisposition)

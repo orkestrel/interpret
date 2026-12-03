@@ -2227,7 +2227,7 @@ await new GuideCommand({
 		it('executes the verify-a-narrated-account fence', () => {
 			const glossary: Glossary = {
 				labels: { age: 'Age', cost: 'Cost' },
-				units: { age: 'plain', cost: 'money' },
+				units: { cost: 'money' },
 				formats: { money: { style: 'currency', currency: 'USD' } },
 			}
 			const narrator = createNarrator({ glossary })
