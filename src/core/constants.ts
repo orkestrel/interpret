@@ -449,14 +449,14 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
 			to: Object.freeze({ holds: 'is at most', fails: 'exceeds' }),
 		}),
 		rules: Object.freeze({
-			met: 'Satisfied',
-			unmet: 'Unsatisfied',
-			unread: 'Undecided',
+			met: 'satisfied',
+			unmet: 'unsatisfied',
+			unread: 'undecided',
 		}),
 		verdicts: Object.freeze({
-			met: 'Approved',
-			unmet: 'Rejected',
-			unread: 'Undecided',
+			met: 'approved',
+			unmet: 'rejected',
+			unread: 'undecided',
 		}),
 	}),
 })
@@ -545,13 +545,13 @@ export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FramePool>> = 
 			'{{label}} is recorded as {{actual}}, which {{comparison}} the {{count}} listed',
 			'{{label}} stands at {{actual}}, which {{comparison}} the {{count}} listed',
 		]),
-		'rule.settled': Object.freeze(['{{verdict}}: {{name}}', '{{name}} — {{verdict}}']),
+		'rule.settled': Object.freeze(['{{name}} is {{verdict}}', '{{name}} — {{verdict}}']),
 		'rule.because': Object.freeze([
-			'{{verdict}} under {{name}}, because {{reasons}}',
-			'{{name}} — {{verdict}}, because {{reasons}}',
+			'Outcome under {{name}} is {{verdict}}, because {{reasons}}',
+			'{{name}} is {{verdict}}, because {{reasons}}',
 		]),
 		'reason.rule': Object.freeze([
-			'{{verdict}} under {{name}} ({{reasons}})',
+			'{{name}} is {{verdict}} ({{reasons}})',
 			'{{name}} — {{verdict}} ({{reasons}})',
 		]),
 		'result.outcome': Object.freeze([

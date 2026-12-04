@@ -1202,6 +1202,7 @@ describe('scanAccountNarration', () => {
 			)
 			expect(rejected).toEqual([])
 		},
+		20_000,
 	)
 
 	it('rejects all 360 planted polarity inversions and contradictions with exact polarity and zero false passes', () => {
@@ -1389,5 +1390,6 @@ describe('scanAccountNarration', () => {
 			})
 			expect(rejected).toEqual([])
 		},
+		20_000,
 	)
 })

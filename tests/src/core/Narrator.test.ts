@@ -6611,12 +6611,46 @@ describe('Narrator', () => {
 					'  Credit score = 720, meets 640',
 				].join('\n'),
 				clause: [
-					'Approved: Credit review',
-					'  Satisfied: Age rule',
+					'Credit review is approved',
+					'  Age rule is satisfied',
 					'    Applicant age is recorded as 25, which is at least 21',
 					'  Credit score stands at 720, which is at least 640',
 				].join('\n'),
 			})
+
+			const clauseNarrator = new Narrator({ glossary, register: 'clause' })
+			const clauseSummary = renderAccount(clauseNarrator.narrate(definition, result), {
+				detail: 'line',
+			})
+			expect(clauseSummary).toBe(
+				'Outcome under Credit review is approved, because Age rule is satisfied (Applicant age is recorded as 25, which is at least 21); and Credit score stands at 720, which is at least 640',
+			)
+			expect(clauseNarrator.verify(clauseSummary, definition, result, { subject }).passed).toBe(
+				true,
+			)
+			expect(renderAccount(clauseNarrator.describe(definition))).toBe(
+				[
+					'Credit review',
+					'Age rule',
+					'  applies when Applicant age is at least 21',
+					'Credit grant',
+					'  applies when Age rule is satisfied and Credit score is at least 640',
+				].join('\n'),
+			)
+
+			const subjectReads: string[] = []
+			const verifyOptions: Record<string, unknown> = {}
+			Object.defineProperty(verifyOptions, 'subject', {
+				enumerable: true,
+				get: () => {
+					subjectReads.push('subject')
+					return subject
+				},
+			})
+			expect(clauseNarrator.verify(clauseSummary, definition, result, verifyOptions).passed).toBe(
+				true,
+			)
+			expect(subjectReads).toEqual(['subject'])
 		})
 	})
 })

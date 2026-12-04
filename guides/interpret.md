@@ -1329,8 +1329,8 @@ const result = createLogicalReasoner().reason(subject, definition)
 
 const clause = createNarrator({ glossary, register: 'clause' })
 const clauseText = renderAccount(clause.narrate(definition, result))
-// Approved: Credit review
-//   Satisfied: Age rule
+// Credit review is approved
+//   Age rule is satisfied
 //     Applicant age is recorded as 25, which is at least 21
 //   Credit score stands at 720, which is at least 640
 clause.verify(clauseText, definition, result, { subject }).passed // true

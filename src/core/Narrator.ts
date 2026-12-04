@@ -370,24 +370,14 @@ export class Narrator implements NarratorInterface {
 		result: ReasonResult | FamilyResult,
 		options?: NarratorVerifyOptions,
 	): ReadbackResult {
+		const subject = options?.subject
+		const checkLabels = options?.labels !== false
 		const normalized = this.#normalizeReadback(text)
 		const account = this.narrate(definition, result)
 		const singleLine = !normalized.includes('\n')
-		const fields = this.#collectReadbackFields(
-			definition,
-			result,
-			account,
-			options?.subject,
-			singleLine,
-		)
+		const fields = this.#collectReadbackFields(definition, result, account, subject, singleLine)
 		const numbers = this.#scanReadbackNumbers(normalized)
-		const grounded = this.#collectGroundedNumbers(
-			definition,
-			result,
-			account,
-			fields,
-			options?.subject,
-		)
+		const grounded = this.#collectGroundedNumbers(definition, result, account, fields, subject)
 		const partOutcomes = this.#collectPartOutcomes(definition, result)
 		const partNames = [
 			account.name,
@@ -399,8 +389,7 @@ export class Narrator implements NarratorInterface {
 		const unexpected = numbers.flatMap((entry) =>
 			entry.value !== undefined && !matchesGroundedNumber(entry, grounded) ? [entry.value] : [],
 		)
-		const labels =
-			options?.labels === false ? [] : this.#collectLostLabels(normalized, fields, partNames)
+		const labels = checkLabels ? this.#collectLostLabels(normalized, fields, partNames) : []
 		const passed =
 			polarity === 'matched' && missing.length === 0 && swaps.length === 0 && labels.length === 0
 		return {

@@ -2295,8 +2295,8 @@ await new GuideCommand({
 			const clauseText = renderAccount(clause.narrate(definition, result))
 			expect(clauseText).toBe(
 				[
-					'Approved: Credit review',
-					'  Satisfied: Age rule',
+					'Credit review is approved',
+					'  Age rule is satisfied',
 					'    Applicant age is recorded as 25, which is at least 21',
 					'  Credit score stands at 720, which is at least 640',
 				].join('\n'),
