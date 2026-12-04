@@ -1312,6 +1312,47 @@ describe('scanAccountNarration', () => {
 		expect(isInterpretError(badGlossary) && badGlossary.code === 'GLOSSARY').toBe(true)
 	})
 
+	it('reads each scanAccountNarration option property at most once', () => {
+		const definition = createLogicalDefinition('single-read', 'Single read', [
+			createRule('ok', [createAtom('age', 'from', 18)], createAtom('approved', 'equals', true)),
+		])
+		const subject = { age: 25 }
+		const result = createLogicalReasoner().reason(subject, definition)
+		const text = renderAccount(createNarrator({ register: 'plain' }).narrate(definition, result))
+		const reads: string[] = []
+		const options: Record<string, unknown> = {}
+		for (const [key, value] of Object.entries({
+			lexicon: {},
+			glossary: { labels: { age: 'age' } },
+			formatters: {},
+			locale: 'en-US',
+			register: 'plain',
+			variants: { 'fact.compared': ['{{label}} is {{actual}}, which {{comparison}} {{expected}}'] },
+			subject,
+			labels: true,
+		})) {
+			Object.defineProperty(options, key, {
+				enumerable: true,
+				get: () => {
+					reads.push(key)
+					return value
+				},
+			})
+		}
+		const verified = scanAccountNarration(text, definition, result, options)
+		expect(verified.passed).toBe(true)
+		expect(reads).toEqual([
+			'lexicon',
+			'glossary',
+			'formatters',
+			'locale',
+			'register',
+			'variants',
+			'subject',
+			'labels',
+		])
+	})
+
 	it.each(NARRATOR_REGISTERS)(
 		'passes all 1,040 clean corpus accounts generated under the %s register with zero false rejections',
 		(register) => {

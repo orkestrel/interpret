@@ -9,6 +9,10 @@ import type {
 } from '@orkestrel/reason'
 import type {
 	AccountLine,
+	FamilyProgram,
+	FamilyProgramResult,
+	FamilyQualification,
+	FamilyQualificationResult,
 	Glossary,
 	GlossaryGap,
 	NarratorFormatter,
@@ -565,7 +569,7 @@ describe('Narrator', () => {
 					throw new Error('refused')
 				},
 			})
-			const keys = ['lexicon', 'glossary', 'formatters', 'locale'] as const
+			const keys = ['lexicon', 'glossary', 'formatters', 'locale', 'register', 'variants'] as const
 			const throwing = keys.map((key): readonly [string, NarratorOptions, string] => {
 				const options: NarratorOptions = {}
 				Object.defineProperty(options, key, {
@@ -585,7 +589,11 @@ describe('Narrator', () => {
 			for (const [key, options, finding] of cases) {
 				const error = captureError(() => new Narrator(options))
 				if (!isInterpretError(error)) throw new Error('Expected an InterpretError')
-				expect(error.code).toBe(key === 'lexicon' || key === 'locale' ? 'LEXICON' : 'GLOSSARY')
+				expect(error.code).toBe(
+					key === 'lexicon' || key === 'locale' || key === 'register' || key === 'variants'
+						? 'LEXICON'
+						: 'GLOSSARY',
+				)
 				expect(error.context).toEqual({ findings: [finding] })
 			}
 		})
@@ -6039,7 +6047,325 @@ describe('Narrator', () => {
 				{ subject },
 			)
 			expect(unverified.passed).toBe(false)
-			expect(unverified.values.swaps.length).toBeGreaterThanOrEqual(2)
+			expect(
+				unverified.values.swaps.map((entry) => [entry.field, entry.actual, entry.peer]),
+			).toEqual([
+				['age', 720, 'score'],
+				['score', 25, 'age'],
+			])
+
+			const thresholdFirst = narrator.verify(
+				'Credit policy holds: Age exceeds 18 at 25 and credit score is 720',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(thresholdFirst.passed).toBe(true)
+			expect(thresholdFirst.values.swaps).toEqual([])
+
+			const peerBeforeOwn = narrator.verify(
+				'Credit policy holds: Age reaches 720 near 25 and credit score stands at 720',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(peerBeforeOwn.passed).toBe(false)
+			expect(
+				peerBeforeOwn.values.swaps.map((entry) => [entry.field, entry.actual, entry.peer]),
+			).toEqual([['age', 720, 'score']])
+
+			const threeNumberClean = narrator.verify(
+				'Credit policy holds: Age exceeds 18 at 25 below 640 and credit score is 720',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(threeNumberClean.passed).toBe(true)
+			expect(threeNumberClean.values.swaps).toEqual([])
+
+			const interveningAnchor = narrator.verify(
+				'Credit policy holds: Age / credit score reach 18 / 640',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(interveningAnchor.passed).toBe(false)
+			expect(interveningAnchor.values.swaps.map((entry) => entry.field)).toEqual(['score'])
+		})
+
+		it('detects free-verb swaps across negative numbers, currency, percent, and de-DE locale', () => {
+			const financialNarrator = new Narrator({
+				glossary: {
+					labels: { balance: 'Opening balance', delta: 'Net delta', fee: 'Fee', rate: 'Rate' },
+					units: { fee: 'money', rate: 'percent' },
+					formats: { money: { style: 'currency', currency: 'USD' } },
+				},
+			})
+			const financialDef = createLogicalDefinition('ledger', 'Ledger check', [
+				createRule(
+					'ok',
+					[
+						createAtom('balance', 'equals', -25),
+						createAtom('delta', 'equals', 40),
+						createAtom('fee', 'to', 500),
+						createAtom('rate', 'to', 0.1),
+					],
+					createAtom('balanced', 'equals', true),
+				),
+			])
+			const financialSubject = { balance: -25, delta: 40, fee: 350, rate: 0.05 }
+			const financialResult = REASON.reason(financialSubject, financialDef)
+
+			const negSwap = financialNarrator.verify(
+				'Ledger check holds: Opening balance sits at 40 while Net delta sits at -25, Fee reached $350.00, Rate stood at 5%',
+				financialDef,
+				financialResult,
+				{ subject: financialSubject },
+			)
+			expect(negSwap.passed).toBe(false)
+			expect(negSwap.values.swaps.map((entry) => [entry.field, entry.actual, entry.peer])).toEqual([
+				['balance', 40, 'delta'],
+				['delta', -25, 'balance'],
+			])
+
+			const currencyPercentSwap = financialNarrator.verify(
+				'Ledger check holds: Opening balance is -25, Net delta is 40, Fee reached 5% while Rate stood at $350.00',
+				financialDef,
+				financialResult,
+				{ subject: financialSubject },
+			)
+			expect(currencyPercentSwap.passed).toBe(false)
+			expect(currencyPercentSwap.values.swaps.map((entry) => [entry.field, entry.peer])).toEqual([
+				['fee', 'rate'],
+				['rate', 'fee'],
+			])
+
+			const germanNarrator = new Narrator({
+				locale: 'de-DE',
+				glossary: {
+					labels: { length: 'Bootslänge', width: 'Bootsbreite' },
+					units: { length: 'plain', width: 'plain' },
+				},
+			})
+			const germanDef = createLogicalDefinition('berth', 'Liegeplatz', [
+				createRule(
+					'size',
+					[createAtom('length', 'to', 15), createAtom('width', 'to', 6)],
+					createAtom('fits', 'equals', true),
+				),
+			])
+			const germanSubject = { length: 12.5, width: 4.2 }
+			const germanResult = REASON.reason(germanSubject, germanDef)
+			const germanSwap = germanNarrator.verify(
+				'Liegeplatz holds: Bootslänge beträgt 4,2 while Bootsbreite beträgt 12,5',
+				germanDef,
+				germanResult,
+				{ subject: germanSubject },
+			)
+			expect(germanSwap.passed).toBe(false)
+			expect(
+				germanSwap.values.swaps.map((entry) => [entry.field, entry.actual, entry.peer]),
+			).toEqual([
+				['length', 4.2, 'width'],
+				['width', 12.5, 'length'],
+			])
+		})
+
+		it('isolates single-clause subrule verdicts without bleed and ignores unknown rule identifiers', () => {
+			const narrator = new Narrator({
+				glossary: { labels: { age: 'Age', score: 'Credit score' } },
+			})
+			const definition = createLogicalDefinition('loan', 'Loan review', [
+				createRule(
+					'age-rule',
+					[createAtom('age', 'from', 21)],
+					createAtom('adult', 'equals', true),
+					{
+						name: 'Age rule',
+					},
+				),
+				createRule(
+					'ok',
+					[createAtom('adult', 'equals', true), createAtom('score', 'from', 700)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Final review' },
+				),
+			])
+			const unmetSubject = { age: 25, score: 620 }
+			const unmetResult = REASON.reason(unmetSubject, definition)
+			const singleClauseUnmet = narrator.verify(
+				'Loan review does not hold because Age rule applies while Credit score is 620 and Age is 25',
+				definition,
+				unmetResult,
+				{ subject: unmetSubject },
+			)
+			expect(singleClauseUnmet.passed).toBe(true)
+			expect(singleClauseUnmet.polarity).toBe('matched')
+
+			const metSubject = { age: 25, score: 750 }
+			const metResult = REASON.reason(metSubject, definition)
+			const invertedMainOnly = narrator.verify(
+				'Loan review does not hold because Age rule applies while Credit score is 750 and Age is 25',
+				definition,
+				metResult,
+				{ subject: metSubject },
+			)
+			expect(invertedMainOnly.passed).toBe(false)
+			expect(invertedMainOnly.polarity).toBe('inverted')
+
+			const proseOk = narrator.verify(
+				'Loan review holds: Age rule applies, everything looks ok, Age is 25 and Credit score is 750',
+				definition,
+				metResult,
+				{ subject: metSubject },
+			)
+			expect(proseOk).toEqual({
+				passed: true,
+				polarity: 'matched',
+				values: { missing: [], swaps: [], unexpected: [] },
+				labels: [],
+			})
+
+			const unknownRuleQual: FamilyQualification = {
+				id: 'qual-unknown',
+				name: 'Quick check',
+				passes: [],
+			}
+			const unknownRuleResult: FamilyQualificationResult = {
+				id: 'qual-unknown',
+				name: 'Quick check',
+				eligibility: 'eligible',
+				scopes: {},
+				findings: [
+					{
+						id: 'f1',
+						rule: 'ok',
+						effect: 'condition',
+						state: 'met',
+						message: ['Check holds'],
+						checks: [
+							{
+								check: { field: 'age', operator: 'from', value: 18 },
+								state: 'met',
+								actual: 25,
+							},
+						],
+					},
+				],
+				derivations: [],
+				success: true,
+				refusals: [],
+				faults: [],
+			}
+			const unknownRuleOk = narrator.verify(
+				'Quick check: eligible. Not ok for extra perks. Age is 25',
+				unknownRuleQual,
+				unknownRuleResult,
+				{ subject: { age: 25 } },
+			)
+			expect(unknownRuleOk.passed).toBe(true)
+			expect(unknownRuleOk.polarity).toBe('matched')
+		})
+
+		it('detects fronted and standard subrule contradictions on FamilyQualification and FamilyProgram', () => {
+			const narrator = new Narrator({
+				glossary: { labels: { age: 'Applicant age', total: 'Total' } },
+			})
+			const passRule = createRule(
+				'adult',
+				[createAtom('age', 'from', 18)],
+				createAtom('adult', 'equals', true),
+				{ name: 'Adult check' },
+			)
+			const qualification: FamilyQualification = {
+				id: 'qual',
+				name: 'Qualification review',
+				passes: [createLogicalDefinition('gates', 'Gates', [passRule])],
+				rulings: [{ id: 'r1', pass: 'gates', rule: 'adult', effect: 'condition' }],
+			}
+			const qualResult: FamilyQualificationResult = {
+				id: 'qual',
+				name: 'Qualification review',
+				eligibility: 'eligible',
+				scopes: {},
+				findings: [
+					{
+						id: 'r1',
+						pass: 'gates',
+						rule: 'adult',
+						effect: 'condition',
+						state: 'met',
+						message: ['Applicant meets age requirement'],
+						checks: [
+							{
+								check: { field: 'age', operator: 'from', value: 18 },
+								state: 'met',
+								actual: 25,
+							},
+						],
+					},
+				],
+				derivations: [],
+				success: true,
+				refusals: [],
+				faults: [],
+			}
+			const qualFronted = narrator.verify(
+				'Qualification review: eligible. Rejected under Adult check: Applicant age is 25',
+				qualification,
+				qualResult,
+				{ subject: { age: 25 } },
+			)
+			expect(qualFronted.passed).toBe(false)
+			expect(qualFronted.polarity).toBe('ambiguous')
+
+			const authorityRule = createRule(
+				'limit',
+				[createAtom('total', 'above', 100)],
+				createAtom('held', 'equals', true),
+				{ name: 'High value limit' },
+			)
+			const program: FamilyProgram = {
+				id: 'prog',
+				name: 'Program review',
+				qualification,
+				authority: createLogicalDefinition('auth', 'Authority', [authorityRule]),
+			}
+			const programResult: FamilyProgramResult = {
+				id: 'prog',
+				name: 'Program review',
+				eligibility: 'eligible',
+				status: 'conditional',
+				disposition: 'approved',
+				qualification: qualResult,
+				determinations: [
+					{
+						id: 'd1',
+						rule: 'limit',
+						effect: 'limit',
+						state: 'met',
+						message: ['Requires authority sign-off'],
+						checks: [
+							{
+								check: { field: 'total', operator: 'above', value: 100 },
+								state: 'met',
+								actual: 250,
+							},
+						],
+					},
+				],
+				success: true,
+				refusals: [],
+				faults: [],
+			}
+			const progFronted = narrator.verify(
+				'Program review: eligible with conditions. Rejected under High value limit: Total is 250 and Applicant age is 25',
+				program,
+				programResult,
+				{ subject: { age: 25, total: 250 } },
+			)
+			expect(progFronted.passed).toBe(false)
+			expect(progFronted.polarity).toBe('ambiguous')
 		})
 
 		it('detects subrule contradictions even when rule verdicts are fronted', () => {
@@ -6211,6 +6537,30 @@ describe('Narrator', () => {
 					.narrate(definition, result)
 					.lines[0]?.lines.map((line) => line.text),
 			).toEqual(['Alpha -> 1', 'Beta -> 2', 'Gamma -> 3'])
+
+			const frameReads: string[] = []
+			const singleReadLexicon = new Proxy(
+				{ frames: { 'fact.equal': '{{label}} -> {{actual}}' } },
+				{
+					get(target, prop, receiver) {
+						if (prop === 'frames') frameReads.push('get:frames')
+						return Reflect.get(target, prop, receiver)
+					},
+					getOwnPropertyDescriptor(target, prop) {
+						if (prop === 'frames') frameReads.push('desc:frames')
+						return Reflect.getOwnPropertyDescriptor(target, prop)
+					},
+				},
+			)
+			const singleReadNarrator = new Narrator({
+				glossary,
+				register: 'plain',
+				lexicon: singleReadLexicon,
+			})
+			expect(frameReads).toEqual(['desc:frames'])
+			expect(
+				singleReadNarrator.narrate(definition, result).lines[0]?.lines.map((line) => line.text),
+			).toEqual(['Alpha -> 1', 'Beta -> 2', 'Gamma -> 3'])
 		})
 
 		it('renders distinct text across plain, concise, and clause registers and verifies each cleanly', () => {
@@ -6228,18 +6578,45 @@ describe('Narrator', () => {
 			])
 			const subject = { age: 25, score: 720 }
 			const result = REASON.reason(subject, definition)
-			const rendered = (['standard', 'plain', 'concise', 'clause'] as const).map((register) => {
-				const narrator = new Narrator({ glossary, register })
-				const text = renderAccount(narrator.narrate(definition, result))
-				const verified = narrator.verify(text, definition, result, { subject })
-				expect(verified.passed).toBe(true)
-				expect(verified.polarity).toBe('matched')
-				expect(verified.values.missing).toEqual([])
-				expect(verified.values.swaps).toEqual([])
-				expect(verified.labels).toEqual([])
-				return text
+			const rendered = Object.fromEntries(
+				(['standard', 'plain', 'concise', 'clause'] as const).map((register) => {
+					const narrator = new Narrator({ glossary, register })
+					const text = renderAccount(narrator.narrate(definition, result))
+					const verified = narrator.verify(text, definition, result, { subject })
+					expect(verified.passed).toBe(true)
+					expect(verified.polarity).toBe('matched')
+					expect(verified.values.missing).toEqual([])
+					expect(verified.values.swaps).toEqual([])
+					expect(verified.labels).toEqual([])
+					return [register, text]
+				}),
+			)
+			expect(rendered).toEqual({
+				standard: [
+					'Credit review holds',
+					'  Age rule applies',
+					'    Applicant age is 25, which is at least 21',
+					'  Credit score is 720, which is at least 640',
+				].join('\n'),
+				plain: [
+					'Credit review passes',
+					'  Age rule is met',
+					'    Applicant age is 25, which is at least 21',
+					'  Credit score equals 720, and that is at least 640',
+				].join('\n'),
+				concise: [
+					'Credit review: passed',
+					'  Age rule: met',
+					'    Applicant age: 25, meets 21',
+					'  Credit score = 720, meets 640',
+				].join('\n'),
+				clause: [
+					'Approved: Credit review',
+					'  Satisfied: Age rule',
+					'    Applicant age is recorded as 25, which is at least 21',
+					'  Credit score stands at 720, which is at least 640',
+				].join('\n'),
 			})
-			expect(new Set(rendered).size).toBe(4)
 		})
 	})
 })

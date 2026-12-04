@@ -50,7 +50,7 @@ import type {
 	FamilyResult,
 	FamilyWorksheetFactor,
 	FrameName,
-	FrameVariants,
+	FramePool,
 	Glossary,
 	GlossaryGap,
 	Lexicon,
@@ -72,6 +72,8 @@ import type {
 } from './types.js'
 import {
 	attempt,
+	cloneJSONValue,
+	errorToMessage,
 	escapeRegExp,
 	isArray,
 	isAuditFault,
@@ -106,13 +108,24 @@ import {
 import { fillTemplate } from '@orkestrel/template'
 import {
 	DEFAULT_FORMATS,
+	READBACK_BACKWARD_LINK_PATTERN,
+	READBACK_CLAUSE_SCOPE_PATTERN,
+	READBACK_CONSTRAINT_GAP_PATTERN,
 	READBACK_CONTRACTIONS,
+	READBACK_FORWARD_CUE_PATTERN,
+	READBACK_FORWARD_LINK_PATTERN,
 	READBACK_GROUPED_COMMA_PATTERN,
+	READBACK_LOGICAL_CUES,
+	READBACK_LOGICAL_FALLBACK_CUES,
 	READBACK_NEGATIVE_PREFIX_PATTERN,
+	READBACK_SCALAR_LINK_PATTERN,
 	READBACK_SUBJECT_DEPTH,
+	READBACK_SUBRULE_CUES,
+	READBACK_VERDICT_MASK_LINK_PATTERN,
 	TEXT_BREAK_PATTERN,
 } from './constants.js'
 import { EntityCompiler } from './EntityCompiler.js'
+import { InterpretError } from './errors.js'
 import { FamilyNarrator } from './FamilyNarrator.js'
 import { NumberReader } from './NumberReader.js'
 import { Normalizer } from './stages/Normalizer.js'
@@ -166,11 +179,14 @@ import {
 	resolveGlossary,
 	resolveLexicon,
 	resolveLocale,
+	resolveRegister,
 	resolveVariants,
+	scanLexicon,
+	selectFrames,
 	splitReadbackClauses,
 } from './helpers.js'
 import { parseLiteralNumber } from './parsers.js'
-import { isFrameName, isNumberRefusal, isReadbackScalar } from './validators.js'
+import { isFrameName, isLexiconInput, isNumberRefusal, isReadbackScalar } from './validators.js'
 
 /**
  * Implements a stateless rendering engine that writes a reasons run as a worded account, over
@@ -202,7 +218,7 @@ import { isFrameName, isNumberRefusal, isReadbackScalar } from './validators.js'
  */
 export class Narrator implements NarratorInterface {
 	readonly #lexicon: Lexicon
-	readonly #variants: FrameVariants
+	readonly #variants: FramePool
 	readonly #glossary: Glossary
 	readonly #locale: string
 	readonly #formatters: ReadonlyMap<string, NarratorFormatter>
@@ -214,7 +230,6 @@ export class Narrator implements NarratorInterface {
 	readonly #units: ReadonlySet<string>
 	readonly #aggregator: AggregatorInterface = createAggregator()
 	readonly #numberReader = new NumberReader()
-	readonly #entityCompiler = new EntityCompiler()
 	readonly #normalizer = new Normalizer({ contractions: READBACK_CONTRACTIONS })
 	readonly #family: FamilyNarratorInterface
 
@@ -222,22 +237,24 @@ export class Narrator implements NarratorInterface {
 		const inputLexicon = readNarratorOption(options, 'lexicon')
 		const register = readNarratorOption(options, 'register')
 		const inputVariants = readNarratorOption(options, 'variants')
-		this.#lexicon = resolveLexicon(inputLexicon, register)
-		const resolvedVariants = resolveVariants(inputVariants, register)
-		const explicitFrames =
-			isRecord(inputLexicon) && isRecord(inputLexicon.frames) ? inputLexicon.frames : undefined
-		this.#variants =
-			explicitFrames === undefined
-				? resolvedVariants
-				: Object.freeze(
-						Object.fromEntries(
-							Object.entries(resolvedVariants).filter(
-								([id]) =>
-									!Object.hasOwn(explicitFrames, id) ||
-									(isRecord(inputVariants) && Object.hasOwn(inputVariants, id)),
-							),
-						),
-					)
+		const preset = resolveRegister(register)
+		const ownedLexicon =
+			inputLexicon === undefined ? undefined : attempt(() => cloneJSONValue(inputLexicon))
+		if (ownedLexicon !== undefined && !isSuccess(ownedLexicon)) {
+			const finding = `The lexicon is not plain data: ${errorToMessage(ownedLexicon.error)}`
+			throw new InterpretError('LEXICON', `Lexicon is malformed: ${finding}`, {
+				findings: [finding],
+			})
+		}
+		const clonedLexicon = ownedLexicon === undefined ? undefined : ownedLexicon.value
+		if (clonedLexicon !== undefined && !isLexiconInput(clonedLexicon)) {
+			const findings = scanLexicon(clonedLexicon)
+			throw new InterpretError('LEXICON', `Lexicon is malformed: ${findings.join(', ')}`, {
+				findings,
+			})
+		}
+		this.#lexicon = resolveLexicon(clonedLexicon, preset)
+		this.#variants = resolveVariants(inputVariants, preset, clonedLexicon?.frames)
 		this.#glossary = resolveGlossary(readNarratorOption(options, 'glossary'))
 		this.#locale = resolveLocale(readNarratorOption(options, 'locale'))
 		this.#formatters = resolveFormatters(readNarratorOption(options, 'formatters'))
@@ -403,10 +420,8 @@ export class Narrator implements NarratorInterface {
 	}
 
 	#selectFrame(id: string, ordinal: number): string | undefined {
-		if (!isFrameName(id)) return undefined
-		const pool = this.#variants[id]
-		if (pool === undefined || pool.length === 0) return undefined
-		return pool[Math.abs(Math.trunc(ordinal)) % pool.length]
+		if (!isFrameName(id) || !Object.hasOwn(this.#variants, id)) return undefined
+		return selectFrames(this.#variants, ordinal)[id]
 	}
 
 	#frameTemplates(id: FrameName): readonly string[] {
@@ -2876,7 +2891,7 @@ export class Narrator implements NarratorInterface {
 			return entity.length === 0 ? [] : [{ entity, aliases: [], field: entry.field }]
 		})
 		if (mappings.length === 0) return []
-		const compiled = this.#entityCompiler.execute(numbers, mappings, normalized, objectShape({}))
+		const compiled = new EntityCompiler().execute(numbers, mappings, normalized, objectShape({}))
 		return compiled.entities.flatMap((entity) => {
 			const entityValue = entity.value
 			if (!isFiniteNumber(entityValue)) return []
@@ -2989,6 +3004,7 @@ export class Narrator implements NarratorInterface {
 			anchors,
 			clauseNumbers,
 			directClaims,
+			fields,
 		)
 		const fallbackSwaps = fallbackClaims.flatMap(({ anchor, number }) => {
 			const { fieldEntry } = anchor
@@ -3052,7 +3068,7 @@ export class Narrator implements NarratorInterface {
 
 	#isConstraintGap(text: string, anchor: TextSpan, number: TextSpan): boolean {
 		if (number.start < anchor.end) return false
-		return /^\s*\bmust\s+(?:be|have)\b/i.test(text.slice(anchor.end, number.start))
+		return READBACK_CONSTRAINT_GAP_PATTERN.test(text.slice(anchor.end, number.start))
 	}
 
 	#collectClauseFallbackClaims<TAnchor extends TextSpan & { readonly fieldEntry: ReadbackField }>(
@@ -3060,6 +3076,7 @@ export class Narrator implements NarratorInterface {
 		anchors: readonly TAnchor[],
 		clauseNumbers: readonly ReadNumber[],
 		directClaims: ReadonlyArray<{ readonly anchor: TAnchor; readonly number: ReadNumber }>,
+		fields: readonly ReadbackField[],
 	): ReadonlyArray<{ readonly anchor: TAnchor; readonly number: ReadNumber }> {
 		const claimedAnchors = new Set(directClaims.map((claim) => claim.anchor))
 		const claimedNumbers = new Set(directClaims.map((claim) => claim.number))
@@ -3083,7 +3100,17 @@ export class Narrator implements NarratorInterface {
 			const backward = available
 				.filter((number) => number.end <= anchor.start)
 				.toSorted((left, right) => anchor.start - left.end - (anchor.start - right.end))
-			const chosen = forward[0] ?? backward[0]
+			const ordered = [...forward, ...backward]
+			const ownIndex = ordered.findIndex((number) => matchesFieldNumber(number, anchor.fieldEntry))
+			const peerIndex = ordered.findIndex(
+				(number) => this.#findNumericPeer(number, anchor.fieldEntry.key, fields) !== undefined,
+			)
+			const chosen =
+				ownIndex !== -1 && (peerIndex === -1 || ownIndex < peerIndex)
+					? ordered[ownIndex]
+					: peerIndex !== -1
+						? ordered[peerIndex]
+						: ordered[0]
 			return chosen === undefined ? claims : [...claims, { anchor, number: chosen }]
 		}, [])
 	}
@@ -3107,10 +3134,10 @@ export class Narrator implements NarratorInterface {
 				clauseNumbers.find(
 					(number) =>
 						(number.end <= anchor.start || number.start >= anchor.end) &&
+						!this.#hasInterveningAnchor(anchor, number, anchors) &&
 						!this.#isConstraintGap(text, anchor, number),
 				)
 			if (candidate === undefined || candidate.value === undefined) return []
-			if (this.#isConstraintGap(text, anchor, candidate)) return []
 			return [
 				this.#buildNumericSwap(anchor.fieldEntry, expected, candidate, candidate.value, fields),
 			]
@@ -3127,9 +3154,7 @@ export class Narrator implements NarratorInterface {
 		readonly number: ReadNumber
 		readonly gap: number
 	}> {
-		const forwardCue = /^\s*(?::|=|\b(?:is|was|are|were|equals|at|of|to)\b)/i.test(
-			text.slice(anchor.end),
-		)
+		const forwardCue = READBACK_FORWARD_CUE_PATTERN.test(text.slice(anchor.end))
 		return clauseNumbers
 			.map((number, index) => ({ index, number }))
 			.filter(({ number }) => number.end <= anchor.start || number.start >= anchor.end)
@@ -3138,13 +3163,13 @@ export class Narrator implements NarratorInterface {
 			.filter(({ number }) => {
 				if (number.start >= anchor.end) {
 					const between = text.slice(anchor.end, number.start)
-					return /^(?:\s|=|:|\b(?:is|was|are|were|equals|of|at|to|a|an|the)\b)*$/i.test(between)
+					return READBACK_FORWARD_LINK_PATTERN.test(between)
 				}
 				const between = text.slice(number.end, anchor.start)
 				const unit = number.unit === undefined ? '' : escapeRegExp(number.unit)
 				const stripped =
 					unit.length > 0 ? between.replace(new RegExp(`^\\s*${unit}s?\\b`, 'i'), '') : between
-				return /^(?:\s|=|:|\b(?:for|of)\b)*$/i.test(stripped)
+				return READBACK_BACKWARD_LINK_PATTERN.test(stripped)
 			})
 			.map(({ index, number }) => ({
 				index,
@@ -3193,7 +3218,7 @@ export class Narrator implements NarratorInterface {
 		const { fieldEntry } = anchor
 		if (fieldEntry.expected === undefined || isFiniteNumber(fieldEntry.expected)) return []
 		const tail = text.slice(anchor.end, clause.end)
-		const linkMatch = /^(?:\s*(?::|=)|\s+\b(?:is|was|are|were|equals)\b)\s*/i.exec(tail)
+		const linkMatch = READBACK_SCALAR_LINK_PATTERN.exec(tail)
 		if (linkMatch === null) return []
 		const afterLink = tail.slice(linkMatch[0].length)
 		if (isBoolean(fieldEntry.expected)) {
@@ -3418,8 +3443,7 @@ export class Narrator implements NarratorInterface {
 			const labelSpans = findPhraseSpans(clauseText, field.label)
 			const valueSpans = labelSpans.flatMap((span) => {
 				const tail = clauseText.slice(span.end)
-				const linkMatch =
-					/^(?:\s*(?::|=)|\s+\b(?:is|was|are|were|equals|is\s+not|was\s+not)\b)\s*/i.exec(tail)
+				const linkMatch = READBACK_VERDICT_MASK_LINK_PATTERN.exec(tail)
 				if (linkMatch === null) return []
 				const valueStart = span.end + linkMatch[0].length
 				const afterLink = clauseText.slice(valueStart)
@@ -3492,27 +3516,7 @@ export class Narrator implements NarratorInterface {
 			{ phrase: this.#lexicon.rules.unmet, bucket: 'unmet' },
 			{ phrase: this.#lexicon.verdicts.met, bucket: 'met' },
 			{ phrase: this.#lexicon.verdicts.unmet, bucket: 'unmet' },
-			{ phrase: 'applies', bucket: 'met' },
-			{ phrase: 'applied', bucket: 'met' },
-			{ phrase: 'passed', bucket: 'met' },
-			{ phrase: 'passes', bucket: 'met' },
-			{ phrase: 'approved', bucket: 'met' },
-			{ phrase: 'satisfied', bucket: 'met' },
-			{ phrase: 'accepted', bucket: 'met' },
-			{ phrase: 'holds', bucket: 'met' },
-			{ phrase: 'does not apply', bucket: 'unmet' },
-			{ phrase: 'did not apply', bucket: 'unmet' },
-			{ phrase: 'not apply', bucket: 'unmet' },
-			{ phrase: 'does not hold', bucket: 'unmet' },
-			{ phrase: 'did not hold', bucket: 'unmet' },
-			{ phrase: 'fails', bucket: 'unmet' },
-			{ phrase: 'failed', bucket: 'unmet' },
-			{ phrase: 'rejected', bucket: 'unmet' },
-			{ phrase: 'denied', bucket: 'unmet' },
-			{ phrase: 'declined', bucket: 'unmet' },
-			{ phrase: 'unsatisfied', bucket: 'unmet' },
-			{ phrase: 'not met', bucket: 'unmet' },
-			{ phrase: 'unmet', bucket: 'unmet' },
+			...READBACK_SUBRULE_CUES,
 		]
 		const subruleCandidates = rawSubruleCandidates.filter((entry) => entry.phrase.trim().length > 0)
 		const settledTemplates = this.#frameTemplates('rule.settled')
@@ -3554,30 +3558,46 @@ export class Narrator implements NarratorInterface {
 			const otherPartSpans = partNames
 				.filter((part) => part.trim().toLowerCase() !== entry.name.trim().toLowerCase())
 				.flatMap((part) => findPhraseSpans(segment, part))
-			const masked = [
-				...nameSpans,
-				...otherPartSpans,
-				...this.#collectMaskedVerdictSpans(segment, fields),
-			]
-			const ownBuckets = this.#classifyClausePhrases(
-				segment,
-				candidates,
-				(bucket) => (bucket === 'met' ? 'unmet' : 'met'),
-				masked,
-			)
-			if (ownBuckets.length > 0) {
-				return ownBuckets.some((bucket) => bucket !== entry.state)
-			}
-			const previous = index > 0 ? segments[index - 1] : undefined
-			if (previous === undefined) return false
-			const previousHasOwner =
-				partNames.some((part) => findPhraseSpans(previous, part).length > 0) ||
-				fields.some((field) => findPhraseSpans(previous, field.label).length > 0)
-			if (previousHasOwner) return false
-			const previousBuckets = this.#classifyClausePhrases(previous, candidates, (bucket) =>
-				bucket === 'met' ? 'unmet' : 'met',
-			)
-			return previousBuckets.some((bucket) => bucket !== entry.state)
+			const scopeBoundaries: readonly TextSpan[] = [
+				...segment.matchAll(
+					new RegExp(READBACK_CLAUSE_SCOPE_PATTERN.source, READBACK_CLAUSE_SCOPE_PATTERN.flags),
+				),
+			].map((match) => ({ start: match.index, end: match.index + match[0].length }))
+			const boundaries: readonly TextSpan[] = [...otherPartSpans, ...scopeBoundaries]
+			return nameSpans.some((nameSpan) => {
+				const left = boundaries
+					.filter((span) => span.end <= nameSpan.start)
+					.reduce((max, span) => Math.max(max, span.end), 0)
+				const right = boundaries
+					.filter((span) => span.start >= nameSpan.end)
+					.reduce((min, span) => Math.min(min, span.start), segment.length)
+				const localSlice = segment.slice(left, right)
+				const localNameSpan: TextSpan = {
+					start: nameSpan.start - left,
+					end: nameSpan.end - left,
+				}
+				const masked = [localNameSpan, ...this.#collectMaskedVerdictSpans(localSlice, fields)]
+				const ownBuckets = this.#classifyClausePhrases(
+					localSlice,
+					candidates,
+					(bucket) => (bucket === 'met' ? 'unmet' : 'met'),
+					masked,
+				)
+				if (ownBuckets.length > 0) {
+					return ownBuckets.some((bucket) => bucket !== entry.state)
+				}
+				if (left > 0) return false
+				const previous = index > 0 ? segments[index - 1] : undefined
+				if (previous === undefined) return false
+				const previousHasOwner =
+					partNames.some((part) => findPhraseSpans(previous, part).length > 0) ||
+					fields.some((field) => findPhraseSpans(previous, field.label).length > 0)
+				if (previousHasOwner) return false
+				const previousBuckets = this.#classifyClausePhrases(previous, candidates, (bucket) =>
+					bucket === 'met' ? 'unmet' : 'met',
+				)
+				return previousBuckets.some((bucket) => bucket !== entry.state)
+			})
 		})
 	}
 
@@ -3624,13 +3644,8 @@ export class Narrator implements NarratorInterface {
 		) {
 			return []
 		}
-		const name =
-			this.#findDefinitionRuleName(definition, line.source) ??
-			renderName(
-				{ id: line.source.rule, name: line.source.rule },
-				this.#lexicon.frames['value.quoted'],
-			)
-		return [{ name, state: line.state }]
+		const name = this.#findDefinitionRuleName(definition, line.source)
+		return name === undefined ? [] : [{ name, state: line.state }]
 	}
 
 	#collectDecisiveSubrules(
@@ -3765,42 +3780,19 @@ export class Narrator implements NarratorInterface {
 		}
 		const rawLexiconCandidates: ReadonlyArray<{
 			readonly phrase: string
-			readonly bucket: 'met' | 'unmet' | 'unread'
+			readonly bucket: CheckState
 		}> = [
 			{ phrase: this.#lexicon.verdicts.met, bucket: 'met' },
 			{ phrase: this.#lexicon.verdicts.unmet, bucket: 'unmet' },
 			{ phrase: this.#lexicon.verdicts.unread, bucket: 'unread' },
 			{ phrase: refusedStem, bucket: 'unread' },
-			{ phrase: 'holds', bucket: 'met' },
-			{ phrase: 'does not hold', bucket: 'unmet' },
-			{ phrase: 'did not hold', bucket: 'unmet' },
-			{ phrase: 'never holds', bucket: 'unmet' },
-			{ phrase: 'fails to hold', bucket: 'unmet' },
-			{ phrase: 'not hold', bucket: 'unmet' },
-			{ phrase: 'cannot be decided', bucket: 'unread' },
-			{ phrase: 'gave no answer', bucket: 'unread' },
+			...READBACK_LOGICAL_CUES,
 		]
 		const lexiconCandidates = rawLexiconCandidates.filter((entry) => entry.phrase.trim().length > 0)
 		const fallbackCandidates: ReadonlyArray<{
 			readonly phrase: string
-			readonly bucket: 'met' | 'unmet' | 'unread'
-		}> = [
-			...lexiconCandidates,
-			{ phrase: 'passed', bucket: 'met' },
-			{ phrase: 'passes', bucket: 'met' },
-			{ phrase: 'approved', bucket: 'met' },
-			{ phrase: 'qualified', bucket: 'met' },
-			{ phrase: 'eligible', bucket: 'met' },
-			{ phrase: 'fails', bucket: 'unmet' },
-			{ phrase: 'failed', bucket: 'unmet' },
-			{ phrase: 'rejected', bucket: 'unmet' },
-			{ phrase: 'denied', bucket: 'unmet' },
-			{ phrase: 'ineligible', bucket: 'unmet' },
-			{ phrase: 'not eligible', bucket: 'unmet' },
-			{ phrase: 'unmet', bucket: 'unmet' },
-			{ phrase: 'not met', bucket: 'unmet' },
-			{ phrase: 'undecided', bucket: 'unread' },
-		]
+			readonly bucket: CheckState
+		}> = [...lexiconCandidates, ...READBACK_LOGICAL_FALLBACK_CUES]
 		const verdictClauseStarts = new Set(verdictClauses.map((clause) => clause.start))
 		const buckets = topLevelClauses.flatMap((clause) => {
 			const candidates = verdictClauseStarts.has(clause.start)

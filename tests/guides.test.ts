@@ -2275,6 +2275,56 @@ await new GuideCommand({
 			).toBe(true)
 		})
 
+		it('executes the discourse-register-and-frame-variants fence', () => {
+			const glossary: Glossary = { labels: { age: 'Applicant age', score: 'Credit score' } }
+			const definition = createLogicalDefinition('credit', 'Credit review', [
+				createRule('age-ok', [createAtom('age', 'from', 21)], createAtom('adult', 'equals', true), {
+					name: 'Age rule',
+				}),
+				createRule(
+					'grant',
+					[createAtom('adult', 'equals', true), createAtom('score', 'from', 640)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Credit grant' },
+				),
+			])
+			const subject = { age: 25, score: 720 }
+			const result = createLogicalReasoner().reason(subject, definition)
+
+			const clause = createNarrator({ glossary, register: 'clause' })
+			const clauseText = renderAccount(clause.narrate(definition, result))
+			expect(clauseText).toBe(
+				[
+					'Approved: Credit review',
+					'  Satisfied: Age rule',
+					'    Applicant age is recorded as 25, which is at least 21',
+					'  Credit score stands at 720, which is at least 640',
+				].join('\n'),
+			)
+			expect(clause.verify(clauseText, definition, result, { subject }).passed).toBe(true)
+
+			const custom = createNarrator({
+				glossary,
+				register: 'concise',
+				variants: {
+					'fact.compared': [
+						'{{label}} = {{actual}} ({{comparison}} {{expected}})',
+						'{{label}}: {{actual}} ({{comparison}} {{expected}})',
+					],
+				},
+			})
+			const customText = renderAccount(custom.narrate(definition, result))
+			expect(customText).toBe(
+				[
+					'Credit review: passed',
+					'  Age rule: met',
+					'    Applicant age = 25 (meets 21)',
+					'  Credit score: 720 (meets 640)',
+				].join('\n'),
+			)
+			expect(custom.verify(customText, definition, result, { subject }).passed).toBe(true)
+		})
+
 		it('interprets, looks up, lists, and removes via `InterpretInterface`', () => {
 			const interpret = createInterpret({
 				extractor: createExtractor({

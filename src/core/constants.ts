@@ -1,7 +1,8 @@
+import type { CheckState } from '@orkestrel/reason'
 import type {
 	AccountRole,
 	FrameName,
-	FrameVariants,
+	FramePool,
 	GlossaryGap,
 	InterpretErrorCode,
 	InterpretStage,
@@ -370,7 +371,16 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 	missing: 'not known',
 })
 
-/** Lists every `NarratorRegister` literal, frozen. */
+/**
+ * Lists every `NarratorRegister` literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { NARRATOR_REGISTERS } from '@orkestrel/interpret'
+ *
+ * NARRATOR_REGISTERS // ['standard', 'plain', 'concise', 'clause']
+ * ```
+ */
 export const NARRATOR_REGISTERS: readonly NarratorRegister[] = Object.freeze([
 	'standard',
 	'plain',
@@ -384,6 +394,13 @@ export const NARRATOR_REGISTERS: readonly NarratorRegister[] = Object.freeze([
  *
  * @remarks
  * `standard` is empty, preserving `DEFAULT_LEXICON` verbatim.
+ *
+ * @example
+ * ```ts
+ * import { REGISTER_LEXICONS } from '@orkestrel/interpret'
+ *
+ * REGISTER_LEXICONS.concise.verdicts?.met // 'passed'
+ * ```
  */
 export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>> = Object.freeze({
 	standard: Object.freeze({}),
@@ -432,27 +449,34 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
 			to: Object.freeze({ holds: 'is at most', fails: 'exceeds' }),
 		}),
 		rules: Object.freeze({
-			met: 'satisfied',
-			unmet: 'unsatisfied',
-			unread: 'undecided',
+			met: 'Satisfied',
+			unmet: 'Unsatisfied',
+			unread: 'Undecided',
 		}),
 		verdicts: Object.freeze({
-			met: 'approved',
-			unmet: 'rejected',
-			unread: 'undecided',
+			met: 'Approved',
+			unmet: 'Rejected',
+			unread: 'Undecided',
 		}),
 	}),
 })
 
 /**
  * Holds the shipped deterministic frame-variant pools for each {@link NarratorRegister}, rotated
- * by structural clause ordinal (`lineOrdinal % pool.length`).
+ * by structural clause ordinal (`ordinal % pool.length`).
  *
  * @remarks
  * `standard` is empty, applying no rotation. Every variant retains every slot listed in
  * {@link FRAME_SLOTS} for its frame.
+ *
+ * @example
+ * ```ts
+ * import { REGISTER_VARIANTS } from '@orkestrel/interpret'
+ *
+ * REGISTER_VARIANTS.plain['fact.equal']?.[0] // '{{label}} is {{actual}}'
+ * ```
  */
-export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FrameVariants>> = Object.freeze({
+export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FramePool>> = Object.freeze({
 	standard: Object.freeze({}),
 	plain: Object.freeze({
 		'fact.equal': Object.freeze([
@@ -521,18 +545,21 @@ export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FrameVariants>
 			'{{label}} is recorded as {{actual}}, which {{comparison}} the {{count}} listed',
 			'{{label}} stands at {{actual}}, which {{comparison}} the {{count}} listed',
 		]),
-		'rule.settled': Object.freeze(['{{verdict}}: {{name}}', '{{name}} is {{verdict}}']),
+		'rule.settled': Object.freeze(['{{verdict}}: {{name}}', '{{name}} — {{verdict}}']),
 		'rule.because': Object.freeze([
 			'{{verdict}} under {{name}}, because {{reasons}}',
-			'{{name}} is {{verdict}}, because {{reasons}}',
+			'{{name}} — {{verdict}}, because {{reasons}}',
 		]),
 		'reason.rule': Object.freeze([
-			'{{name}} is {{verdict}} ({{reasons}})',
 			'{{verdict}} under {{name}} ({{reasons}})',
+			'{{name}} — {{verdict}} ({{reasons}})',
 		]),
-		'result.outcome': Object.freeze(['{{outcome}}: {{name}}', '{{name}} is {{outcome}}']),
+		'result.outcome': Object.freeze([
+			'Outcome for {{name}}: {{outcome}}',
+			'{{name}} is {{outcome}}',
+		]),
 		'result.decided': Object.freeze([
-			'{{outcome}} for {{name}}, because {{reasons}}',
+			'Outcome for {{name}}: {{outcome}}, because {{reasons}}',
 			'{{name}} is {{outcome}}, because {{reasons}}',
 		]),
 		'result.value': Object.freeze(['{{name}} amounts to {{value}}', '{{name}}: {{value}}']),
@@ -738,6 +765,99 @@ export const READBACK_NEGATIVE_PREFIX_PATTERN: RegExp = new RegExp(
 	`[-−]\\s*(?:${READBACK_CURRENCY_PREFIX}\\s*)?$`,
 	'i',
 )
+
+/** Holds the pattern matching a forward numeric linking cue right after a field label in read-back verification. */
+export const READBACK_FORWARD_CUE_PATTERN = /^\s*(?::|=|\b(?:is|was|are|were|equals|at|of|to)\b)/i
+
+/** Holds the pattern matching tokens allowed between a field label and a following numeric literal during direct read-back linking. */
+export const READBACK_FORWARD_LINK_PATTERN =
+	/^(?:\s|=|:|\b(?:is|was|are|were|equals|of|at|to|a|an|the)\b)*$/i
+
+/** Holds the pattern matching tokens allowed between a numeric literal and a following field label during backward read-back linking. */
+export const READBACK_BACKWARD_LINK_PATTERN = /^(?:\s|=|:|\b(?:for|of)\b)*$/i
+
+/** Holds the pattern matching a linking cue between a non-numeric field label and its narrated value. */
+export const READBACK_SCALAR_LINK_PATTERN = /^(?:\s*(?::|=)|\s+\b(?:is|was|are|were|equals)\b)\s*/i
+
+/** Holds the pattern matching a linking cue used to mask field-value phrases before read-back verdict classification. */
+export const READBACK_VERDICT_MASK_LINK_PATTERN =
+	/^(?:\s*(?::|=)|\s+\b(?:is|was|are|were|equals|is\s+not|was\s+not)\b)\s*/i
+
+/** Holds the pattern matching a fault constraint lead-in (`must be` or `must have`) excluded from swap binding. */
+export const READBACK_CONSTRAINT_GAP_PATTERN = /^\s*\bmust\s+(?:be|have)\b/i
+
+/**
+ * Holds the pattern matching subordinating conjunctions that delimit local subrule verdict scopes
+ * inside one read-back clause.
+ *
+ * @remarks
+ * Carries the global flag, so every call site builds a fresh `RegExp` from it.
+ */
+export const READBACK_CLAUSE_SCOPE_PATTERN = /\b(?:because|since|as|given|when|where|if)\b/gi
+
+/** Holds the built-in logical verdict cue phrases shared by read-back polarity classification. */
+export const READBACK_LOGICAL_CUES: ReadonlyArray<{
+	readonly phrase: string
+	readonly bucket: CheckState
+}> = Object.freeze([
+	Object.freeze({ phrase: 'holds', bucket: 'met' }),
+	Object.freeze({ phrase: 'does not hold', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'did not hold', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'never holds', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'fails to hold', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'not hold', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'cannot be decided', bucket: 'unread' }),
+	Object.freeze({ phrase: 'gave no answer', bucket: 'unread' }),
+])
+
+/** Holds the fallback English verdict cue phrases scanned inside named logical verdict clauses. */
+export const READBACK_LOGICAL_FALLBACK_CUES: ReadonlyArray<{
+	readonly phrase: string
+	readonly bucket: CheckState
+}> = Object.freeze([
+	Object.freeze({ phrase: 'passed', bucket: 'met' }),
+	Object.freeze({ phrase: 'passes', bucket: 'met' }),
+	Object.freeze({ phrase: 'approved', bucket: 'met' }),
+	Object.freeze({ phrase: 'qualified', bucket: 'met' }),
+	Object.freeze({ phrase: 'eligible', bucket: 'met' }),
+	Object.freeze({ phrase: 'fails', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'failed', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'rejected', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'denied', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'ineligible', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'not eligible', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'unmet', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'not met', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'undecided', bucket: 'unread' }),
+])
+
+/** Holds the built-in subrule polarity cue phrases scanned for decisive subrule contradictions. */
+export const READBACK_SUBRULE_CUES: ReadonlyArray<{
+	readonly phrase: string
+	readonly bucket: 'met' | 'unmet'
+}> = Object.freeze([
+	Object.freeze({ phrase: 'applies', bucket: 'met' }),
+	Object.freeze({ phrase: 'applied', bucket: 'met' }),
+	Object.freeze({ phrase: 'passed', bucket: 'met' }),
+	Object.freeze({ phrase: 'passes', bucket: 'met' }),
+	Object.freeze({ phrase: 'approved', bucket: 'met' }),
+	Object.freeze({ phrase: 'satisfied', bucket: 'met' }),
+	Object.freeze({ phrase: 'accepted', bucket: 'met' }),
+	Object.freeze({ phrase: 'holds', bucket: 'met' }),
+	Object.freeze({ phrase: 'does not apply', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'did not apply', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'not apply', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'does not hold', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'did not hold', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'fails', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'failed', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'rejected', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'denied', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'declined', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'unsatisfied', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'not met', bucket: 'unmet' }),
+	Object.freeze({ phrase: 'unmet', bucket: 'unmet' }),
+])
 
 /** Lists every `word` a `GlossaryGap` names, frozen. */
 export const GAP_WORDS: ReadonlyArray<GlossaryGap['word']> = Object.freeze([

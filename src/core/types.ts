@@ -1175,14 +1175,30 @@ export type NarratorFormatter = (value: number) => string
  * @remarks
  * `standard` matches `DEFAULT_LEXICON` with no frame rotation. `plain`, `concise`, and `clause`
  * select shipped lexicon overrides and deterministic frame-variant pools.
+ *
+ * @example
+ * ```ts
+ * import type { NarratorRegister } from '@orkestrel/interpret'
+ *
+ * const register: NarratorRegister = 'plain'
+ * ```
  */
 export type NarratorRegister = 'standard' | 'plain' | 'concise' | 'clause'
 
 /**
  * Maps each overridden {@link FrameName} to a non-empty pool of frame templates rotated
- * deterministically by structural clause ordinal.
+ * deterministically by structural clause ordinal (`ordinal % pool.length`).
+ *
+ * @example
+ * ```ts
+ * import type { FramePool } from '@orkestrel/interpret'
+ *
+ * const pool: FramePool = {
+ * 	'fact.equal': ['{{label}} is {{actual}}', '{{label}} equals {{actual}}'],
+ * }
+ * ```
  */
-export type FrameVariants = Readonly<Partial<Record<FrameName, readonly string[]>>>
+export type FramePool = Readonly<Partial<Record<FrameName, readonly string[]>>>
 
 /**
  * Represents the options for `createNarrator` and the `Narrator` constructor.
@@ -1190,10 +1206,12 @@ export type FrameVariants = Readonly<Partial<Record<FrameName, readonly string[]
  * @remarks
  * `register` selects a shipped discourse register (`'standard'`, `'plain'`, `'concise'`, or
  * `'clause'`). Default: `'standard'`. `variants` supplies per-frame template pools rotated
- * deterministically by structural clause ordinal, overriding any register pool for the frames it
- * names. `lexicon` overrides the shipped general words one by one. `glossary` supplies the
- * domain's words. `formatters` maps a unit to a function that wins over the unit's format.
- * `locale` carries number grouping and list joining. Default: `'en-US'`.
+ * deterministically by structural clause ordinal (`ordinal % pool.length`). Frame lookup follows
+ * the explicit precedence `glossary.templates` > explicit `variants` > explicit `lexicon.frames`
+ * > register `variants` > register `lexicon` > `DEFAULT_LEXICON`. `lexicon` overrides the shipped
+ * general words one by one. `glossary` supplies the domain's words. `formatters` maps a unit to a
+ * function that wins over the unit's format. `locale` carries number grouping and list joining.
+ * Default: `'en-US'`.
  */
 export interface NarratorOptions {
 	readonly lexicon?: LexiconInput
@@ -1201,7 +1219,7 @@ export interface NarratorOptions {
 	readonly formatters?: Readonly<Record<string, NarratorFormatter>>
 	readonly locale?: string
 	readonly register?: NarratorRegister
-	readonly variants?: FrameVariants
+	readonly variants?: FramePool
 }
 
 /** Names the verdict polarity outcome of a read-back verification check. */
@@ -1246,7 +1264,7 @@ export interface ReadbackOptions extends NarratorVerifyOptions {
 	readonly formatters?: NarratorOptions['formatters']
 	readonly locale?: string
 	readonly register?: NarratorRegister
-	readonly variants?: FrameVariants
+	readonly variants?: FramePool
 }
 
 /** Represents one clause slice and its span inside normalized read-back text. */

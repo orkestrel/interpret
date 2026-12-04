@@ -27,7 +27,7 @@ import type {
 	FamilyWorksheetGroup,
 	FieldRecord,
 	FrameName,
-	FrameVariants,
+	FramePool,
 	Glossary,
 	GlossaryGap,
 	Intent,
@@ -545,17 +545,17 @@ export function isNarratorRegister(value: unknown): value is NarratorRegister {
  * Determines whether a value is a frame-variant table that {@link scanVariants} finds nothing in.
  *
  * @param value - The value to test
- * @returns True if `value` is a well-formed {@link FrameVariants}; false otherwise
+ * @returns True if `value` is a well-formed {@link FramePool}; false otherwise
  *
  * @example
  * ```ts
- * import { isFrameVariants } from '@orkestrel/interpret'
+ * import { isFramePool } from '@orkestrel/interpret'
  *
- * isFrameVariants({ 'fact.equal': ['{{label}} is {{actual}}'] }) // true
- * isFrameVariants({ 'fact.equal': [] }) // false
+ * isFramePool({ 'fact.equal': ['{{label}} is {{actual}}'] }) // true
+ * isFramePool({ 'fact.equal': [] }) // false
  * ```
  */
-export function isFrameVariants(value: unknown): value is FrameVariants {
+export function isFramePool(value: unknown): value is FramePool {
 	return holds(() => scanVariants(value).length === 0)
 }
 

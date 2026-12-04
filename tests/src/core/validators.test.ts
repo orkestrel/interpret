@@ -42,7 +42,7 @@ import {
 	isFamilyWorksheetGroup,
 	isFieldRecord,
 	isFrameName,
-	isFrameVariants,
+	isFramePool,
 	isGlossary,
 	isNarratorRegister,
 	isReadbackResult,
@@ -1297,7 +1297,7 @@ describe('result guard totality', () => {
 	})
 })
 
-describe('isNarratorRegister and isFrameVariants', () => {
+describe('isNarratorRegister', () => {
 	it('accepts every shipped NarratorRegister and refuses unknown or non-string values', () => {
 		for (const register of NARRATOR_REGISTERS) {
 			expect(isNarratorRegister(register)).toBe(true)
@@ -1307,19 +1307,26 @@ describe('isNarratorRegister and isFrameVariants', () => {
 		expect(isNarratorRegister(undefined)).toBe(false)
 		expect(isNarratorRegister(42)).toBe(false)
 	})
+})
 
+describe('isFramePool', () => {
 	it('accepts shipped REGISTER_VARIANTS and valid custom pools while refusing malformed inputs', () => {
 		for (const register of NARRATOR_REGISTERS) {
-			expect(isFrameVariants(REGISTER_VARIANTS[register])).toBe(true)
+			expect(isFramePool(REGISTER_VARIANTS[register])).toBe(true)
 		}
-		expect(isFrameVariants({ 'fact.equal': ['{{label}} is {{actual}}'] })).toBe(true)
-		expect(isFrameVariants({ 'fact.equal': [] })).toBe(false)
-		expect(isFrameVariants({ 'fact.equal': ['{{label}}'] })).toBe(false)
-		expect(isFrameVariants({ 'fact.equal': ['{{label}} {{actual}} {{extra}}'] })).toBe(false)
-		expect(isFrameVariants({ 'unknown.frame': ['value'] })).toBe(false)
-		expect(isFrameVariants(null)).toBe(false)
+		expect(isFramePool({ 'fact.equal': ['{{label}} is {{actual}}'] })).toBe(true)
+		expect(isFramePool({ 'fact.equal': [] })).toBe(false)
+		expect(isFramePool({ 'fact.equal': '{{label}} is {{actual}}' })).toBe(false)
+		expect(isFramePool({ 'fact.equal': ['{{label}}\n{{actual}}'] })).toBe(false)
+		expect(isFramePool({ 'fact.equal': [42] })).toBe(false)
+		expect(isFramePool({ 'fact.equal': ['{{label}}'] })).toBe(false)
+		expect(isFramePool({ 'fact.equal': ['{{label}} {{actual}} {{extra}}'] })).toBe(false)
+		expect(isFramePool({ 'value.quoted': ['"{{value}}"'] })).toBe(false)
+		expect(isFramePool({ 'unknown.frame': ['value'] })).toBe(false)
+		expect(isFramePool(JSON.parse('{"__proto__":["{{label}} is {{actual}}"]}'))).toBe(false)
+		expect(isFramePool(null)).toBe(false)
 		expect(
-			isFrameVariants({
+			isFramePool({
 				get 'fact.equal'(): never {
 					throw new Error('throwing variant getter')
 				},

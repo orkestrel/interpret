@@ -167,6 +167,7 @@ import {
 	resolveGlossary,
 	resolveLexicon,
 	resolveLocale,
+	resolveRegister,
 	resolveVariants,
 	scanFrame,
 	scanGlossary,
@@ -2090,13 +2091,17 @@ describe('the reasons', () => {
 		revoked.revoke()
 		expect(readNarratorOption(undefined, 'lexicon')).toBe(undefined)
 		expect(readNarratorOption({ locale: 'de-DE' }, 'locale')).toBe('de-DE')
-		const codes = (['lexicon', 'locale', 'glossary', 'formatters'] as const).map((key) => {
+		const codes = (
+			['lexicon', 'locale', 'register', 'variants', 'glossary', 'formatters'] as const
+		).map((key) => {
 			const error = captureError(() => readNarratorOption(revoked.proxy, key))
 			return isInterpretError(error) ? [error.code, error.message] : undefined
 		})
 		expect(codes).toEqual([
 			['LEXICON', 'Narrator options are malformed: lexicon cannot be read'],
 			['LEXICON', 'Narrator options are malformed: locale cannot be read'],
+			['LEXICON', 'Narrator options are malformed: register cannot be read'],
+			['LEXICON', 'Narrator options are malformed: variants cannot be read'],
 			['GLOSSARY', 'Narrator options are malformed: glossary cannot be read'],
 			['GLOSSARY', 'Narrator options are malformed: formatters cannot be read'],
 		])
@@ -3346,7 +3351,7 @@ describe('read-back helpers', () => {
 	})
 })
 
-describe('register lexicons and frame variants helpers', () => {
+describe('scanVariants', () => {
 	it('freezes and validates every shipped register lexicon and variant pool', () => {
 		expect(Object.isFrozen(NARRATOR_REGISTERS)).toBe(true)
 		expect(Object.isFrozen(REGISTER_LEXICONS)).toBe(true)
@@ -3359,14 +3364,26 @@ describe('register lexicons and frame variants helpers', () => {
 		}
 	})
 
-	it('reports unknown frames, empty pools, unoffered slots, and omitted mandatory slots in scanVariants', () => {
-		expect(scanVariants('not-a-record')).not.toEqual([])
+	it('reports non-records, unknown frames, empty pools, unoffered slots, omitted slots, and non-rotatable frames', () => {
+		expect(scanVariants('not-a-record')).toEqual([
+			'The frame variants are not plain data: cloneJSONRecord: value is not a plain record',
+		])
 		expect(scanVariants({ 'unknown.frame': ['text'] })).toEqual([
 			'variants."unknown.frame" is not a frame of the lexicon',
+		])
+		expect(scanVariants({ 'value.quoted': ['"{{value}}"'] })).toEqual([
+			'variants."value.quoted" does not support variant rotation; override frames."value.quoted" in lexicon instead',
 		])
 		expect(scanVariants({ 'fact.equal': [] })).toEqual([
 			'variants."fact.equal" is not a non-empty list of frames',
 		])
+		expect(scanVariants({ 'fact.equal': '{{label}} is {{actual}}' })).toEqual([
+			'variants."fact.equal" is not a non-empty list of frames',
+		])
+		expect(scanVariants({ 'fact.equal': ['{{label}}\n{{actual}}'] })).toEqual([
+			'variants."fact.equal".0 holds a line break',
+		])
+		expect(scanVariants({ 'fact.equal': [42] })).toEqual(['variants."fact.equal".0 is not text'])
 		expect(scanVariants({ 'fact.equal': ['{{label}}'] })).toEqual([
 			'variants."fact.equal".0 omits the required slot "actual"',
 		])
@@ -3379,9 +3396,30 @@ describe('register lexicons and frame variants helpers', () => {
 		expect(scanVariants({ 'rule.settled': ['{{name}} {{verdict}} {{rule}}'] })).toEqual([
 			'variants."rule.settled".0 names the slot "rule", and it offers name, verdict',
 		])
+		const protoInput: unknown = JSON.parse('{"__proto__":["{{label}} is {{actual}}"]}')
+		expect(scanVariants(protoInput)).toEqual(['variants.__proto__ is not a frame of the lexicon'])
+		expect(scanVariants({ constructor: ['{{label}} is {{actual}}'] })).toEqual([
+			'variants.constructor is not a frame of the lexicon',
+		])
 	})
+})
 
-	it('resolves lexicons and frame variants across registers and rejects unknown registers', () => {
+describe('resolveRegister', () => {
+	it('defaults omitted register to standard, accepts shipped registers, and rejects unknown names', () => {
+		expect(resolveRegister()).toBe('standard')
+		for (const register of NARRATOR_REGISTERS) {
+			expect(resolveRegister(register)).toBe(register)
+		}
+		const error = captureError(() => invokeUnchecked(undefined, resolveRegister, ['casual']))
+		expect(isInterpretError(error) && error.code === 'LEXICON').toBe(true)
+		expect(isInterpretError(error) && error.context).toEqual({
+			findings: ['register "casual" is not one of standard, plain, concise, clause'],
+		})
+	})
+})
+
+describe('resolveVariants', () => {
+	it('resolves lexicons and frame variants across registers, respects overrides precedence, and rejects invalid inputs', () => {
 		expect(resolveLexicon()).toBe(DEFAULT_LEXICON)
 		expect(resolveLexicon(undefined, 'standard')).toBe(DEFAULT_LEXICON)
 		expect(resolveLexicon(undefined, 'plain').verdicts.met).toBe('passes')
@@ -3392,20 +3430,36 @@ describe('register lexicons and frame variants helpers', () => {
 		expect(resolveVariants(undefined, 'concise')['fact.equal']).toEqual(
 			REGISTER_VARIANTS.concise['fact.equal'],
 		)
-		const custom = resolveVariants({ 'fact.equal': ['{{label}} => {{actual}}'] }, 'concise')
-		expect(custom['fact.equal']).toEqual(['{{label}} => {{actual}}'])
-		expect(custom['rule.settled']).toEqual(REGISTER_VARIANTS.concise['rule.settled'])
+		const overridden = resolveVariants(undefined, 'concise', {
+			'fact.equal': '{{label}} -> {{actual}}',
+		})
+		expect(overridden['fact.equal']).toBeUndefined()
+		expect(overridden['rule.settled']).toEqual(REGISTER_VARIANTS.concise['rule.settled'])
+
+		const customOverLexicon = resolveVariants(
+			{ 'fact.equal': ['{{label}} => {{actual}}'] },
+			'concise',
+			{ 'fact.equal': '{{label}} -> {{actual}}' },
+		)
+		expect(customOverLexicon['fact.equal']).toEqual(['{{label}} => {{actual}}'])
+		expect(customOverLexicon['rule.settled']).toEqual(REGISTER_VARIANTS.concise['rule.settled'])
+
 		expect(() => invokeUnchecked(undefined, resolveLexicon, [undefined, 'unknown'])).toThrow(
-			/Lexicon is malformed/,
+			/Register is malformed/,
 		)
 		expect(() => invokeUnchecked(undefined, resolveVariants, [undefined, 'unknown'])).toThrow(
-			/Frame variants are malformed/,
+			/Register is malformed/,
 		)
 		expect(() =>
 			invokeUnchecked(undefined, resolveVariants, [{ 'fact.equal': ['{{label}}'] }]),
 		).toThrow(/Frame variants are malformed/)
+		expect(() =>
+			invokeUnchecked(undefined, resolveVariants, [{ 'value.quoted': ['"{{value}}"'] }]),
+		).toThrow(/Frame variants are malformed/)
 	})
+})
 
+describe('selectFrames', () => {
 	it('selects frame templates deterministically by ordinal modulo pool length', () => {
 		const pool = {
 			'fact.equal': ['{{label}} is {{actual}}', '{{label}}: {{actual}}', '{{label}} = {{actual}}'],

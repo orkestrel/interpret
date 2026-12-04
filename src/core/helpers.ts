@@ -36,7 +36,7 @@ import type {
 	FamilyFinding,
 	FamilyResult,
 	FrameName,
-	FrameVariants,
+	FramePool,
 	Glossary,
 	GlossaryGap,
 	Intent,
@@ -136,7 +136,7 @@ import { InterpretError } from './errors.js'
 import {
 	isAccountSource,
 	isFrameName,
-	isFrameVariants,
+	isFramePool,
 	isGlossary,
 	isGlossaryGap,
 	isInterpretation,
@@ -1285,12 +1285,13 @@ export function mergeGlossary(base: Glossary, incoming: Glossary): Glossary {
 
 /**
  * Scans a frame-variant table for unknown frames, empty pools, malformed templates, unoffered
- * slots, and omitted required slots.
+ * slots, omitted required slots, and frames that cannot rotate.
  *
  * @remarks
  * Every pool entry must be a single-line non-empty string that names every slot listed in
- * {@link FRAME_SLOTS} for its frame and names no slot outside that list. Nothing the input holds
- * throws.
+ * {@link FRAME_SLOTS} for its frame and names no slot outside that list. `'value.quoted'` is
+ * refused because quote marks cannot rotate across ordinals; override `frames['value.quoted']` in
+ * `lexicon` instead. Nothing the input holds throws.
  *
  * @param input - The frame-variant table to scan
  * @returns One string per finding, empty when the table stands
@@ -1312,6 +1313,11 @@ export function scanVariants(input: unknown): readonly string[] {
 	return Object.entries(owned.value).flatMap(([id, pool]) => {
 		const framePath = renderPath(['variants', id])
 		if (!isFrameName(id)) return [`${framePath} is not a frame of the lexicon`]
+		if (id === 'value.quoted') {
+			return [
+				`${framePath} does not support variant rotation; override frames."value.quoted" in lexicon instead`,
+			]
+		}
 		if (!isArray(pool) || pool.length === 0) {
 			return [`${framePath} is not a non-empty list of frames`]
 		}
@@ -1328,6 +1334,29 @@ export function scanVariants(input: unknown): readonly string[] {
 			return [...wordFindings, ...unoffered, ...omitted]
 		})
 	})
+}
+
+/**
+ * Resolves an optional discourse register name to a validated {@link NarratorRegister}, defaulting
+ * to `'standard'`.
+ *
+ * @param register - The register name to validate; defaults to `'standard'` when omitted
+ * @returns The validated register
+ * @throws {@link InterpretError} `'LEXICON'` when `register` is not a shipped {@link NarratorRegister}
+ *
+ * @example
+ * ```ts
+ * import { resolveRegister } from '@orkestrel/interpret'
+ *
+ * resolveRegister() // 'standard'
+ * resolveRegister('plain') // 'plain'
+ * ```
+ */
+export function resolveRegister(register?: NarratorRegister): NarratorRegister {
+	if (register === undefined) return 'standard'
+	if (isNarratorRegister(register)) return register
+	const finding = `register ${preview(register)} is not one of ${NARRATOR_REGISTERS.join(', ')}`
+	throw new InterpretError('LEXICON', `Register is malformed: ${finding}`, { findings: [finding] })
 }
 
 /**
@@ -1348,11 +1377,7 @@ export function scanVariants(input: unknown): readonly string[] {
  * ```
  */
 export function resolveLexicon(input?: LexiconInput, register?: NarratorRegister): Lexicon {
-	if (register !== undefined && !isNarratorRegister(register)) {
-		const finding = `register ${preview(register)} is not one of ${NARRATOR_REGISTERS.join(', ')}`
-		throw new InterpretError('LEXICON', `Lexicon is malformed: ${finding}`, { findings: [finding] })
-	}
-	const preset = register === undefined ? 'standard' : register
+	const preset = resolveRegister(register)
 	const base =
 		preset === 'standard'
 			? DEFAULT_LEXICON
@@ -1366,11 +1391,17 @@ export function resolveLexicon(input?: LexiconInput, register?: NarratorRegister
 }
 
 /**
- * Resolves the deterministic frame-variant pools from an optional caller table and a discourse
- * register.
+ * Resolves the deterministic frame-variant pools from an optional caller table, a discourse
+ * register, and optional explicit lexicon frame overrides.
+ *
+ * @remarks
+ * Any frame explicitly overridden in `overrides` suppresses the register's built-in pool for that
+ * frame unless `input` explicitly provides a pool for it, preserving the precedence
+ * explicit `variants` > explicit `lexicon.frames` > register `variants`.
  *
  * @param input - Caller frame-variant pools that replace the register's pool per frame
  * @param register - The discourse register whose pools sit beneath `input`. Default: `'standard'`
+ * @param overrides - Explicit `lexicon.frames` entries that take precedence over register pools
  * @returns A frozen frame-variant table whose pools own their templates
  * @throws {@link InterpretError} `'LEXICON'` when `register` is unknown or {@link scanVariants} finds anything
  *
@@ -1382,19 +1413,22 @@ export function resolveLexicon(input?: LexiconInput, register?: NarratorRegister
  * resolveVariants({ 'fact.equal': ['{{label}} is {{actual}}'] })['fact.equal'] // ['{{label}} is {{actual}}']
  * ```
  */
-export function resolveVariants(input?: FrameVariants, register?: NarratorRegister): FrameVariants {
-	if (register !== undefined && !isNarratorRegister(register)) {
-		const finding = `register ${preview(register)} is not one of ${NARRATOR_REGISTERS.join(', ')}`
-		throw new InterpretError('LEXICON', `Frame variants are malformed: ${finding}`, {
-			findings: [finding],
-		})
-	}
-	const preset = register === undefined ? 'standard' : register
-	const base = REGISTER_VARIANTS[preset]
+export function resolveVariants(
+	input?: FramePool,
+	register?: NarratorRegister,
+	overrides?: LexiconInput['frames'],
+): FramePool {
+	const preset = resolveRegister(register)
+	const rawBase = REGISTER_VARIANTS[preset]
+	const base = isRecord(overrides)
+		? Object.freeze(
+				Object.fromEntries(Object.entries(rawBase).filter(([id]) => !Object.hasOwn(overrides, id))),
+			)
+		: rawBase
 	if (input === undefined) return base
 	const owned = attempt(() => cloneJSONValue(input))
 	const read: unknown = isSuccess(owned) ? owned.value : input
-	if (!isSuccess(owned) || !isFrameVariants(read)) {
+	if (!isSuccess(owned) || !isFramePool(read)) {
 		const findings = scanVariants(read)
 		throw new InterpretError('LEXICON', `Frame variants are malformed: ${findings.join(', ')}`, {
 			findings,
@@ -1407,7 +1441,7 @@ export function resolveVariants(input?: FrameVariants, register?: NarratorRegist
 }
 
 /**
- * Selects one template per frame from a {@link FrameVariants} pool deterministically by
+ * Selects one template per frame from a {@link FramePool} deterministically by
  * `ordinal % pool.length`.
  *
  * @param variants - The frame-variant pools to select from
@@ -1423,7 +1457,7 @@ export function resolveVariants(input?: FrameVariants, register?: NarratorRegist
  * ```
  */
 export function selectFrames(
-	variants: FrameVariants,
+	variants: FramePool,
 	ordinal: number,
 ): Readonly<Partial<Record<FrameName, string>>> {
 	const index = isFiniteNumber(ordinal) ? Math.abs(Math.trunc(ordinal)) : 0
