@@ -71,20 +71,20 @@
 		"test:tree": "vitest run --config vite.config.ts --no-cache --project tree"
 	},
 	"dependencies": {
-		"@orkestrel/contract": "^0.0.28",
-		"@orkestrel/emitter": "^0.0.20",
-		"@orkestrel/reason": "^0.0.23",
-		"@orkestrel/template": "^0.0.20"
+		"@orkestrel/contract": "^0.0.29",
+		"@orkestrel/emitter": "^0.0.21",
+		"@orkestrel/reason": "^0.0.24",
+		"@orkestrel/template": "^0.0.21"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
-		"@orkestrel/guide": "^0.0.36",
+		"@orkestrel/guide": "^0.0.37",
 		"@orkestrel/probe": "^0.0.34",
 		"@orkestrel/program": "^0.0.26",
-		"@orkestrel/qualifier": "^0.0.27",
-		"@orkestrel/rater": "^0.0.27",
-		"@orkestrel/scaffold": "^0.0.153",
-		"@orkestrel/test": "^0.0.52",
+		"@orkestrel/qualifier": "^0.0.28",
+		"@orkestrel/rater": "^0.0.28",
+		"@orkestrel/scaffold": "^0.0.155",
+		"@orkestrel/test": "^0.0.55",
 		"@types/node": "^26.6.11",
 		"oxfmt": "^0.81.0",
 		"oxlint": "^1.96.0",
