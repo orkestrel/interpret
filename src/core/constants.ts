@@ -1,10 +1,13 @@
 import type {
 	AccountRole,
 	FrameName,
+	FrameVariants,
 	GlossaryGap,
 	InterpretErrorCode,
 	InterpretStage,
 	Lexicon,
+	LexiconInput,
+	NarratorRegister,
 	NumberForeign,
 	NumberUnreadable,
 	NumberRefusalReason,
@@ -365,6 +368,176 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 	}),
 	limits: Object.freeze({ list: 4, reasons: 4 }),
 	missing: 'not known',
+})
+
+/** Lists every `NarratorRegister` literal, frozen. */
+export const NARRATOR_REGISTERS: readonly NarratorRegister[] = Object.freeze([
+	'standard',
+	'plain',
+	'concise',
+	'clause',
+])
+
+/**
+ * Holds the shipped lexicon override for each {@link NarratorRegister}, merged over
+ * {@link DEFAULT_LEXICON} before any caller `lexicon` override.
+ *
+ * @remarks
+ * `standard` is empty, preserving `DEFAULT_LEXICON` verbatim.
+ */
+export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>> = Object.freeze({
+	standard: Object.freeze({}),
+	plain: Object.freeze({
+		comparisons: Object.freeze({
+			above: Object.freeze({ holds: 'is greater than', fails: 'is not greater than' }),
+			below: Object.freeze({ holds: 'is under', fails: 'is not under' }),
+			from: Object.freeze({ holds: 'is at least', fails: 'is below' }),
+			to: Object.freeze({ holds: 'is at most', fails: 'is above' }),
+		}),
+		rules: Object.freeze({
+			met: 'is met',
+			unmet: 'is not met',
+			unread: 'cannot be decided',
+		}),
+		verdicts: Object.freeze({
+			met: 'passes',
+			unmet: 'does not pass',
+			unread: 'cannot be decided',
+		}),
+	}),
+	concise: Object.freeze({
+		comparisons: Object.freeze({
+			above: Object.freeze({ holds: 'exceeds', fails: 'does not exceed' }),
+			below: Object.freeze({ holds: 'is below', fails: 'is not below' }),
+			from: Object.freeze({ holds: 'meets', fails: 'falls below' }),
+			to: Object.freeze({ holds: 'is within', fails: 'exceeds' }),
+		}),
+		rules: Object.freeze({
+			met: 'met',
+			unmet: 'unmet',
+			unread: 'undecided',
+		}),
+		verdicts: Object.freeze({
+			met: 'passed',
+			unmet: 'failed',
+			unread: 'undecided',
+		}),
+		joins: Object.freeze({ reasons: '; ', last: '; ', steps: '; ', terms: ', ' }),
+	}),
+	clause: Object.freeze({
+		comparisons: Object.freeze({
+			above: Object.freeze({ holds: 'exceeds', fails: 'does not exceed' }),
+			below: Object.freeze({ holds: 'is less than', fails: 'is not less than' }),
+			from: Object.freeze({ holds: 'is at least', fails: 'is below' }),
+			to: Object.freeze({ holds: 'is at most', fails: 'exceeds' }),
+		}),
+		rules: Object.freeze({
+			met: 'satisfied',
+			unmet: 'unsatisfied',
+			unread: 'undecided',
+		}),
+		verdicts: Object.freeze({
+			met: 'approved',
+			unmet: 'rejected',
+			unread: 'undecided',
+		}),
+	}),
+})
+
+/**
+ * Holds the shipped deterministic frame-variant pools for each {@link NarratorRegister}, rotated
+ * by structural clause ordinal (`lineOrdinal % pool.length`).
+ *
+ * @remarks
+ * `standard` is empty, applying no rotation. Every variant retains every slot listed in
+ * {@link FRAME_SLOTS} for its frame.
+ */
+export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FrameVariants>> = Object.freeze({
+	standard: Object.freeze({}),
+	plain: Object.freeze({
+		'fact.equal': Object.freeze([
+			'{{label}} is {{actual}}',
+			'{{label}} equals {{actual}}',
+			'{{label}} stands at {{actual}}',
+		]),
+		'fact.compared': Object.freeze([
+			'{{label}} is {{actual}}, which {{comparison}} {{expected}}',
+			'{{label}} equals {{actual}}, and that {{comparison}} {{expected}}',
+			'{{label}} is {{actual}}; it {{comparison}} {{expected}}',
+		]),
+		'fact.listed': Object.freeze([
+			'{{label}} is {{actual}}, which {{comparison}} the {{count}} listed',
+			'{{label}} equals {{actual}}; it {{comparison}} the {{count}} listed',
+		]),
+		'rule.settled': Object.freeze(['{{name}} {{verdict}}', '{{name}} — {{verdict}}']),
+		'rule.because': Object.freeze([
+			'{{name}} {{verdict}}, because {{reasons}}',
+			'{{name}} {{verdict}}, as {{reasons}}',
+			'{{name}} {{verdict}}, given {{reasons}}',
+		]),
+		'result.outcome': Object.freeze(['{{name}}: {{outcome}}', '{{name}} is {{outcome}}']),
+		'result.decided': Object.freeze([
+			'{{name}}: {{outcome}}, because {{reasons}}',
+			'{{name}} is {{outcome}}, given {{reasons}}',
+		]),
+		'result.value': Object.freeze(['{{name}}: {{value}}', '{{name}} totals {{value}}']),
+		'result.solution': Object.freeze(['{{label}} is {{value}}', '{{label}} equals {{value}}']),
+	}),
+	concise: Object.freeze({
+		'fact.equal': Object.freeze(['{{label}}: {{actual}}', '{{label}} = {{actual}}']),
+		'fact.compared': Object.freeze([
+			'{{label}}: {{actual}}, {{comparison}} {{expected}}',
+			'{{label}} = {{actual}}, {{comparison}} {{expected}}',
+		]),
+		'fact.listed': Object.freeze([
+			'{{label}}: {{actual}}, {{comparison}} {{count}} listed',
+			'{{label}} = {{actual}}, {{comparison}} {{count}} listed',
+		]),
+		'rule.settled': Object.freeze(['{{name}}: {{verdict}}', '{{name}} ({{verdict}})']),
+		'rule.because': Object.freeze([
+			'{{name}}: {{verdict}}, {{reasons}}',
+			'{{name}} ({{verdict}}): {{reasons}}',
+		]),
+		'result.outcome': Object.freeze(['{{name}}: {{outcome}}', '{{name}} — {{outcome}}']),
+		'result.decided': Object.freeze([
+			'{{name}}: {{outcome}}, {{reasons}}',
+			'{{name}} — {{outcome}}, {{reasons}}',
+		]),
+		'result.refused': Object.freeze(['{{name}}: no answer', '{{name}} — no answer']),
+		'result.solution': Object.freeze(['{{label}}: {{value}}', '{{label}} = {{value}}']),
+	}),
+	clause: Object.freeze({
+		'fact.equal': Object.freeze([
+			'{{label}} is recorded as {{actual}}',
+			'{{label}} stands at {{actual}}',
+			'{{label}} is {{actual}}',
+		]),
+		'fact.compared': Object.freeze([
+			'{{label}} is recorded as {{actual}}, which {{comparison}} {{expected}}',
+			'{{label}} stands at {{actual}}, which {{comparison}} {{expected}}',
+			'{{label}} is {{actual}}, which {{comparison}} {{expected}}',
+		]),
+		'fact.listed': Object.freeze([
+			'{{label}} is recorded as {{actual}}, which {{comparison}} the {{count}} listed',
+			'{{label}} stands at {{actual}}, which {{comparison}} the {{count}} listed',
+		]),
+		'rule.settled': Object.freeze(['{{verdict}}: {{name}}', '{{name}} is {{verdict}}']),
+		'rule.because': Object.freeze([
+			'{{verdict}} under {{name}}, because {{reasons}}',
+			'{{name}} is {{verdict}}, because {{reasons}}',
+		]),
+		'reason.rule': Object.freeze([
+			'{{name}} is {{verdict}} ({{reasons}})',
+			'{{verdict}} under {{name}} ({{reasons}})',
+		]),
+		'result.outcome': Object.freeze(['{{outcome}}: {{name}}', '{{name}} is {{outcome}}']),
+		'result.decided': Object.freeze([
+			'{{outcome}} for {{name}}, because {{reasons}}',
+			'{{name}} is {{outcome}}, because {{reasons}}',
+		]),
+		'result.value': Object.freeze(['{{name}} amounts to {{value}}', '{{name}}: {{value}}']),
+		'result.solution': Object.freeze(['{{label}} resolves to {{value}}', '{{label}} is {{value}}']),
+	}),
 })
 
 /** Lists the slots each framed word table of a `Lexicon` offers; a word naming any other is refused. */

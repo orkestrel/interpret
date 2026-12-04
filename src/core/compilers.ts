@@ -187,6 +187,8 @@ export function scanAccountNarration(
 		...(options?.glossary === undefined ? {} : { glossary: options.glossary }),
 		...(options?.formatters === undefined ? {} : { formatters: options.formatters }),
 		...(options?.locale === undefined ? {} : { locale: options.locale }),
+		...(options?.register === undefined ? {} : { register: options.register }),
+		...(options?.variants === undefined ? {} : { variants: options.variants }),
 	})
 	return narrator.verify(text, definition, result, {
 		...(options?.subject === undefined ? {} : { subject: options.subject }),

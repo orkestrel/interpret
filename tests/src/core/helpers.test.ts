@@ -106,6 +106,9 @@ import {
 	combineReadbackPolarity,
 	createNarrator,
 	DEFAULT_LEXICON,
+	NARRATOR_REGISTERS,
+	REGISTER_LEXICONS,
+	REGISTER_VARIANTS,
 	scanRecipeShape,
 	digestValue,
 	extractNumbers,
@@ -164,14 +167,17 @@ import {
 	resolveGlossary,
 	resolveLexicon,
 	resolveLocale,
+	resolveVariants,
 	scanFrame,
 	scanGlossary,
 	scanLexicon,
 	scanPredicate,
 	scanSlots,
+	scanVariants,
 	scanWord,
 	scanWords,
 	scoreRecipe,
+	selectFrames,
 	setField,
 	settleEntities,
 	settleExpression,
@@ -181,7 +187,7 @@ import {
 	variablesOf,
 	WORD_SLOTS,
 } from '@src/core'
-import { captureError, createHostileValues } from '@orkestrel/test'
+import { captureError, createHostileValues, invokeUnchecked } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	ABSENT_OPERAND_READINGS,
@@ -3337,5 +3343,92 @@ describe('read-back helpers', () => {
 				faults: [],
 			}),
 		).toEqual([])
+	})
+})
+
+describe('register lexicons and frame variants helpers', () => {
+	it('freezes and validates every shipped register lexicon and variant pool', () => {
+		expect(Object.isFrozen(NARRATOR_REGISTERS)).toBe(true)
+		expect(Object.isFrozen(REGISTER_LEXICONS)).toBe(true)
+		expect(Object.isFrozen(REGISTER_VARIANTS)).toBe(true)
+		for (const register of NARRATOR_REGISTERS) {
+			expect(Object.isFrozen(REGISTER_LEXICONS[register])).toBe(true)
+			expect(Object.isFrozen(REGISTER_VARIANTS[register])).toBe(true)
+			expect(scanLexicon(REGISTER_LEXICONS[register])).toEqual([])
+			expect(scanVariants(REGISTER_VARIANTS[register])).toEqual([])
+		}
+	})
+
+	it('reports unknown frames, empty pools, unoffered slots, and omitted mandatory slots in scanVariants', () => {
+		expect(scanVariants('not-a-record')).not.toEqual([])
+		expect(scanVariants({ 'unknown.frame': ['text'] })).toEqual([
+			'variants."unknown.frame" is not a frame of the lexicon',
+		])
+		expect(scanVariants({ 'fact.equal': [] })).toEqual([
+			'variants."fact.equal" is not a non-empty list of frames',
+		])
+		expect(scanVariants({ 'fact.equal': ['{{label}}'] })).toEqual([
+			'variants."fact.equal".0 omits the required slot "actual"',
+		])
+		expect(scanVariants({ 'fact.compared': ['{{label}} {{actual}} {{comparison}}'] })).toEqual([
+			'variants."fact.compared".0 omits the required slot "expected"',
+		])
+		expect(scanVariants({ 'result.outcome': ['{{name}}'] })).toEqual([
+			'variants."result.outcome".0 omits the required slot "outcome"',
+		])
+		expect(scanVariants({ 'rule.settled': ['{{name}} {{verdict}} {{rule}}'] })).toEqual([
+			'variants."rule.settled".0 names the slot "rule", and it offers name, verdict',
+		])
+	})
+
+	it('resolves lexicons and frame variants across registers and rejects unknown registers', () => {
+		expect(resolveLexicon()).toBe(DEFAULT_LEXICON)
+		expect(resolveLexicon(undefined, 'standard')).toBe(DEFAULT_LEXICON)
+		expect(resolveLexicon(undefined, 'plain').verdicts.met).toBe('passes')
+		expect(resolveLexicon({ verdicts: { met: 'ok' } }, 'plain').verdicts.met).toBe('ok')
+		expect(resolveLexicon({ verdicts: { met: 'ok' } }, 'plain').rules.met).toBe('is met')
+		expect(resolveVariants()).toEqual({})
+		expect(resolveVariants(undefined, 'standard')).toEqual({})
+		expect(resolveVariants(undefined, 'concise')['fact.equal']).toEqual(
+			REGISTER_VARIANTS.concise['fact.equal'],
+		)
+		const custom = resolveVariants({ 'fact.equal': ['{{label}} => {{actual}}'] }, 'concise')
+		expect(custom['fact.equal']).toEqual(['{{label}} => {{actual}}'])
+		expect(custom['rule.settled']).toEqual(REGISTER_VARIANTS.concise['rule.settled'])
+		expect(() => invokeUnchecked(undefined, resolveLexicon, [undefined, 'unknown'])).toThrow(
+			/Lexicon is malformed/,
+		)
+		expect(() => invokeUnchecked(undefined, resolveVariants, [undefined, 'unknown'])).toThrow(
+			/Frame variants are malformed/,
+		)
+		expect(() =>
+			invokeUnchecked(undefined, resolveVariants, [{ 'fact.equal': ['{{label}}'] }]),
+		).toThrow(/Frame variants are malformed/)
+	})
+
+	it('selects frame templates deterministically by ordinal modulo pool length', () => {
+		const pool = {
+			'fact.equal': ['{{label}} is {{actual}}', '{{label}}: {{actual}}', '{{label}} = {{actual}}'],
+			'rule.settled': ['{{name}} {{verdict}}', '{{verdict}}: {{name}}'],
+		} as const
+		expect(selectFrames(pool, 0)).toEqual({
+			'fact.equal': '{{label}} is {{actual}}',
+			'rule.settled': '{{name}} {{verdict}}',
+		})
+		expect(selectFrames(pool, 1)).toEqual({
+			'fact.equal': '{{label}}: {{actual}}',
+			'rule.settled': '{{verdict}}: {{name}}',
+		})
+		expect(selectFrames(pool, 2)).toEqual({
+			'fact.equal': '{{label}} = {{actual}}',
+			'rule.settled': '{{name}} {{verdict}}',
+		})
+		expect(selectFrames(pool, 3)).toEqual({
+			'fact.equal': '{{label}} is {{actual}}',
+			'rule.settled': '{{verdict}}: {{name}}',
+		})
+		expect(selectFrames(pool, 6)).toEqual(selectFrames(pool, 0))
+		expect(selectFrames(pool, -1)).toEqual(selectFrames(pool, 1))
+		expect(selectFrames(pool, Number.NaN)).toEqual(selectFrames(pool, 0))
 	})
 })

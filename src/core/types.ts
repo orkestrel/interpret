@@ -1170,18 +1170,38 @@ export interface AccountOptions {
 export type NarratorFormatter = (value: number) => string
 
 /**
+ * Names a shipped discourse register that a `Narrator` merges beneath any caller override.
+ *
+ * @remarks
+ * `standard` matches `DEFAULT_LEXICON` with no frame rotation. `plain`, `concise`, and `clause`
+ * select shipped lexicon overrides and deterministic frame-variant pools.
+ */
+export type NarratorRegister = 'standard' | 'plain' | 'concise' | 'clause'
+
+/**
+ * Maps each overridden {@link FrameName} to a non-empty pool of frame templates rotated
+ * deterministically by structural clause ordinal.
+ */
+export type FrameVariants = Readonly<Partial<Record<FrameName, readonly string[]>>>
+
+/**
  * Represents the options for `createNarrator` and the `Narrator` constructor.
  *
  * @remarks
- * `lexicon` overrides the shipped general words one by one. `glossary` supplies the domain's
- * words. `formatters` maps a unit to a function that wins over the unit's format. `locale`
- * carries number grouping and list joining. Default: `'en-US'`.
+ * `register` selects a shipped discourse register (`'standard'`, `'plain'`, `'concise'`, or
+ * `'clause'`). Default: `'standard'`. `variants` supplies per-frame template pools rotated
+ * deterministically by structural clause ordinal, overriding any register pool for the frames it
+ * names. `lexicon` overrides the shipped general words one by one. `glossary` supplies the
+ * domain's words. `formatters` maps a unit to a function that wins over the unit's format.
+ * `locale` carries number grouping and list joining. Default: `'en-US'`.
  */
 export interface NarratorOptions {
 	readonly lexicon?: LexiconInput
 	readonly glossary?: Glossary
 	readonly formatters?: Readonly<Record<string, NarratorFormatter>>
 	readonly locale?: string
+	readonly register?: NarratorRegister
+	readonly variants?: FrameVariants
 }
 
 /** Names the verdict polarity outcome of a read-back verification check. */
@@ -1215,16 +1235,18 @@ export interface NarratorVerifyOptions {
  * Configures `scanAccountNarration`.
  *
  * @remarks
- * `lexicon`, `glossary`, `formatters`, and `locale` configure the narrator wording used during
- * verification. `subject` supplies additional known field values for swap detection and number
- * grounding. `labels` controls label verification: if `true`, every decisive field's glossary label
- * must appear; if `false`, skips label checks. Default: `true`.
+ * `lexicon`, `glossary`, `formatters`, `locale`, `register`, and `variants` configure the narrator
+ * wording used during verification. `subject` supplies additional known field values for swap
+ * detection and number grounding. `labels` controls label verification: if `true`, every decisive
+ * field's glossary label must appear; if `false`, skips label checks. Default: `true`.
  */
 export interface ReadbackOptions extends NarratorVerifyOptions {
 	readonly lexicon?: LexiconInput
 	readonly glossary?: Glossary
 	readonly formatters?: NarratorOptions['formatters']
 	readonly locale?: string
+	readonly register?: NarratorRegister
+	readonly variants?: FrameVariants
 }
 
 /** Represents one clause slice and its span inside normalized read-back text. */

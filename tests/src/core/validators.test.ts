@@ -42,7 +42,9 @@ import {
 	isFamilyWorksheetGroup,
 	isFieldRecord,
 	isFrameName,
+	isFrameVariants,
 	isGlossary,
+	isNarratorRegister,
 	isReadbackResult,
 	isReadbackScalar,
 	isIntent,
@@ -52,6 +54,8 @@ import {
 	isStageFailure,
 	isStageRecord,
 	isRecipe,
+	NARRATOR_REGISTERS,
+	REGISTER_VARIANTS,
 	entityShape,
 	provenanceShape,
 } from '@src/core'
@@ -1287,6 +1291,37 @@ describe('result guard totality', () => {
 			isInterpretation({
 				get text(): never {
 					throw new Error('hostile interpretation getter')
+				},
+			}),
+		).toBe(false)
+	})
+})
+
+describe('isNarratorRegister and isFrameVariants', () => {
+	it('accepts every shipped NarratorRegister and refuses unknown or non-string values', () => {
+		for (const register of NARRATOR_REGISTERS) {
+			expect(isNarratorRegister(register)).toBe(true)
+		}
+		expect(isNarratorRegister('casual')).toBe(false)
+		expect(isNarratorRegister('')).toBe(false)
+		expect(isNarratorRegister(undefined)).toBe(false)
+		expect(isNarratorRegister(42)).toBe(false)
+	})
+
+	it('accepts shipped REGISTER_VARIANTS and valid custom pools while refusing malformed inputs', () => {
+		for (const register of NARRATOR_REGISTERS) {
+			expect(isFrameVariants(REGISTER_VARIANTS[register])).toBe(true)
+		}
+		expect(isFrameVariants({ 'fact.equal': ['{{label}} is {{actual}}'] })).toBe(true)
+		expect(isFrameVariants({ 'fact.equal': [] })).toBe(false)
+		expect(isFrameVariants({ 'fact.equal': ['{{label}}'] })).toBe(false)
+		expect(isFrameVariants({ 'fact.equal': ['{{label}} {{actual}} {{extra}}'] })).toBe(false)
+		expect(isFrameVariants({ 'unknown.frame': ['value'] })).toBe(false)
+		expect(isFrameVariants(null)).toBe(false)
+		expect(
+			isFrameVariants({
+				get 'fact.equal'(): never {
+					throw new Error('throwing variant getter')
 				},
 			}),
 		).toBe(false)

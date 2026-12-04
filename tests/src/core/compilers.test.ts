@@ -13,6 +13,7 @@ import {
 	INTERPRET_TEXT_LIMIT,
 	isInterpretError,
 	isReadbackResult,
+	NARRATOR_REGISTERS,
 	NUMBER_REFUSAL_LIMIT,
 	readbackResultContract,
 	renderAccount,
@@ -1310,4 +1311,42 @@ describe('scanAccountNarration', () => {
 		expect(isInterpretError(badLexicon) && badLexicon.code === 'LEXICON').toBe(true)
 		expect(isInterpretError(badGlossary) && badGlossary.code === 'GLOSSARY').toBe(true)
 	})
+
+	it.each(NARRATOR_REGISTERS)(
+		'passes all 1,040 clean corpus accounts generated under the %s register with zero false rejections',
+		(register) => {
+			expect(cleanCorpus).toHaveLength(1040)
+			const rejected = cleanCorpus.flatMap<string>((entry) => {
+				const options = { ...entry.options, register }
+				const narrator = createNarrator(options)
+				const detail =
+					entry.text.includes('\nRules of ') || entry.text.includes('\nTotal: ')
+						? 'full'
+						: 'reasons'
+				const text = renderAccount(narrator.narrate(entry.definition, entry.result), { detail })
+				if (register === 'standard') {
+					const defaultText = renderAccount(
+						createNarrator(entry.options).narrate(entry.definition, entry.result),
+						{ detail },
+					)
+					if (text !== defaultText) return [`${entry.id}:standard-drift`]
+				}
+				const outcome = scanAccountNarration(text, entry.definition, entry.result, {
+					...options,
+					subject: entry.subject,
+				})
+				const validContract = isReadbackResult(outcome) && readbackResultContract.is(outcome)
+				return !outcome.passed ||
+					outcome.polarity !== 'matched' ||
+					outcome.values.missing.length > 0 ||
+					outcome.values.swaps.length > 0 ||
+					outcome.values.unexpected.length > 0 ||
+					outcome.labels.length > 0 ||
+					!validContract
+					? [`${entry.id}:${register}:${outcome.polarity}`]
+					: []
+			})
+			expect(rejected).toEqual([])
+		},
+	)
 })

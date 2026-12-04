@@ -6142,4 +6142,104 @@ describe('Narrator', () => {
 			expect(missedContradictions).toEqual([])
 		})
 	})
+
+	describe('registers and frame variants', () => {
+		it('produces bit-for-bit identical output when register is undefined or standard', () => {
+			const glossary = { labels: { age: 'Applicant age', score: 'Credit score', income: 'Income' } }
+			const definition = createLogicalDefinition('loan', 'Loan review', [
+				createRule(
+					'ok',
+					[
+						createAtom('age', 'from', 21),
+						createAtom('score', 'from', 640),
+						createAtom('income', 'from', 45000),
+					],
+					createAtom('approved', 'equals', true),
+					{ name: 'Eligibility' },
+				),
+			])
+			const subject = { age: 25, score: 720, income: 60000 }
+			const result = REASON.reason(subject, definition)
+			const baseline = new Narrator({ glossary })
+			const standard = new Narrator({ glossary, register: 'standard' })
+			for (const detail of ['line', 'reasons', 'full'] as const) {
+				expect(renderAccount(standard.narrate(definition, result), { detail })).toBe(
+					renderAccount(baseline.narrate(definition, result), { detail }),
+				)
+			}
+			expect(standard.describe(definition)).toEqual(baseline.describe(definition))
+		})
+
+		it('rotates frame variants deterministically by structural clause ordinal and respects explicit overrides', () => {
+			const glossary = { labels: { a: 'Alpha', b: 'Beta', c: 'Gamma' } }
+			const definition = createLogicalDefinition('multi', 'Multi check', [
+				createRule(
+					'all',
+					[
+						createAtom('a', 'equals', 1),
+						createAtom('b', 'equals', 2),
+						createAtom('c', 'equals', 3),
+					],
+					createAtom('ok', 'equals', true),
+					{ name: 'All checks' },
+				),
+			])
+			const subject = { a: 1, b: 2, c: 3 }
+			const result = REASON.reason(subject, definition)
+			const rotated = new Narrator({
+				glossary,
+				variants: {
+					'fact.equal': ['{{label}} is {{actual}}', '{{label}}: {{actual}}'],
+				},
+			})
+			const first = rotated.narrate(definition, result)
+			const second = rotated.narrate(definition, result)
+			expect(second).toEqual(first)
+			expect(first.lines[0]?.lines.map((line) => line.text)).toEqual([
+				'Alpha is 1',
+				'Beta: 2',
+				'Gamma is 3',
+			])
+
+			const lexiconWinsOverRegister = new Narrator({
+				glossary,
+				register: 'plain',
+				lexicon: { frames: { 'fact.equal': '{{label}} -> {{actual}}' } },
+			})
+			expect(
+				lexiconWinsOverRegister
+					.narrate(definition, result)
+					.lines[0]?.lines.map((line) => line.text),
+			).toEqual(['Alpha -> 1', 'Beta -> 2', 'Gamma -> 3'])
+		})
+
+		it('renders distinct text across plain, concise, and clause registers and verifies each cleanly', () => {
+			const glossary = { labels: { age: 'Applicant age', score: 'Credit score' } }
+			const definition = createLogicalDefinition('credit', 'Credit review', [
+				createRule('age-ok', [createAtom('age', 'from', 21)], createAtom('adult', 'equals', true), {
+					name: 'Age rule',
+				}),
+				createRule(
+					'grant',
+					[createAtom('adult', 'equals', true), createAtom('score', 'from', 640)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Credit grant' },
+				),
+			])
+			const subject = { age: 25, score: 720 }
+			const result = REASON.reason(subject, definition)
+			const rendered = (['standard', 'plain', 'concise', 'clause'] as const).map((register) => {
+				const narrator = new Narrator({ glossary, register })
+				const text = renderAccount(narrator.narrate(definition, result))
+				const verified = narrator.verify(text, definition, result, { subject })
+				expect(verified.passed).toBe(true)
+				expect(verified.polarity).toBe('matched')
+				expect(verified.values.missing).toEqual([])
+				expect(verified.values.swaps).toEqual([])
+				expect(verified.labels).toEqual([])
+				return text
+			})
+			expect(new Set(rendered).size).toBe(4)
+		})
+	})
 })

@@ -27,11 +27,13 @@ import type {
 	FamilyWorksheetGroup,
 	FieldRecord,
 	FrameName,
+	FrameVariants,
 	Glossary,
 	GlossaryGap,
 	Intent,
 	Interpretation,
 	LexiconInput,
+	NarratorRegister,
 	NumberRefusal,
 	NumberRefusals,
 	Provenance,
@@ -74,13 +76,14 @@ import {
 	GAP_WORDS,
 	INTERPRET_ERROR_CODES,
 	INTERPRET_STAGES,
+	NARRATOR_REGISTERS,
 	PROVENANCE_CATEGORIES,
 	READBACK_POLARITIES,
 	NUMBER_REFUSAL_LIMIT,
 	NUMBER_REFUSAL_REASONS,
 	NUMBER_UNREADABLE_REASONS,
 } from './constants.js'
-import { matchesAccountLines, scanGlossary, scanLexicon } from './helpers.js'
+import { matchesAccountLines, scanGlossary, scanLexicon, scanVariants } from './helpers.js'
 
 // Every guard here is a total function — untrusted input (junk, custom
 // prototypes, cyclic/deep nesting) returns `false`, never throws.
@@ -518,6 +521,42 @@ export function isFrameName(value: unknown): value is FrameName {
  */
 export function isLexiconInput(value: unknown): value is LexiconInput {
 	return holds(() => scanLexicon(value).length === 0)
+}
+
+/**
+ * Determines whether a value names a shipped {@link NarratorRegister}.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link NarratorRegister}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isNarratorRegister } from '@orkestrel/interpret'
+ *
+ * isNarratorRegister('plain') // true
+ * isNarratorRegister('casual') // false
+ * ```
+ */
+export function isNarratorRegister(value: unknown): value is NarratorRegister {
+	return literalOf(NARRATOR_REGISTERS)(value)
+}
+
+/**
+ * Determines whether a value is a frame-variant table that {@link scanVariants} finds nothing in.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a well-formed {@link FrameVariants}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFrameVariants } from '@orkestrel/interpret'
+ *
+ * isFrameVariants({ 'fact.equal': ['{{label}} is {{actual}}'] }) // true
+ * isFrameVariants({ 'fact.equal': [] }) // false
+ * ```
+ */
+export function isFrameVariants(value: unknown): value is FrameVariants {
+	return holds(() => scanVariants(value).length === 0)
 }
 
 /**

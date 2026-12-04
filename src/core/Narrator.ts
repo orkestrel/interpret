@@ -50,6 +50,7 @@ import type {
 	FamilyResult,
 	FamilyWorksheetFactor,
 	FrameName,
+	FrameVariants,
 	Glossary,
 	GlossaryGap,
 	Lexicon,
@@ -165,10 +166,11 @@ import {
 	resolveGlossary,
 	resolveLexicon,
 	resolveLocale,
+	resolveVariants,
 	splitReadbackClauses,
 } from './helpers.js'
 import { parseLiteralNumber } from './parsers.js'
-import { isNumberRefusal, isReadbackScalar } from './validators.js'
+import { isFrameName, isNumberRefusal, isReadbackScalar } from './validators.js'
 
 /**
  * Implements a stateless rendering engine that writes a reasons run as a worded account, over
@@ -200,6 +202,7 @@ import { isNumberRefusal, isReadbackScalar } from './validators.js'
  */
 export class Narrator implements NarratorInterface {
 	readonly #lexicon: Lexicon
+	readonly #variants: FrameVariants
 	readonly #glossary: Glossary
 	readonly #locale: string
 	readonly #formatters: ReadonlyMap<string, NarratorFormatter>
@@ -216,7 +219,25 @@ export class Narrator implements NarratorInterface {
 	readonly #family: FamilyNarratorInterface
 
 	constructor(options?: NarratorOptions) {
-		this.#lexicon = resolveLexicon(readNarratorOption(options, 'lexicon'))
+		const inputLexicon = readNarratorOption(options, 'lexicon')
+		const register = readNarratorOption(options, 'register')
+		const inputVariants = readNarratorOption(options, 'variants')
+		this.#lexicon = resolveLexicon(inputLexicon, register)
+		const resolvedVariants = resolveVariants(inputVariants, register)
+		const explicitFrames =
+			isRecord(inputLexicon) && isRecord(inputLexicon.frames) ? inputLexicon.frames : undefined
+		this.#variants =
+			explicitFrames === undefined
+				? resolvedVariants
+				: Object.freeze(
+						Object.fromEntries(
+							Object.entries(resolvedVariants).filter(
+								([id]) =>
+									!Object.hasOwn(explicitFrames, id) ||
+									(isRecord(inputVariants) && Object.hasOwn(inputVariants, id)),
+							),
+						),
+					)
 		this.#glossary = resolveGlossary(readNarratorOption(options, 'glossary'))
 		this.#locale = resolveLocale(readNarratorOption(options, 'locale'))
 		this.#formatters = resolveFormatters(readNarratorOption(options, 'formatters'))
@@ -257,8 +278,7 @@ export class Narrator implements NarratorInterface {
 	}
 
 	line(id: string, values: Readonly<Record<string, unknown>>): string {
-		const template = findWord(this.#glossary.templates, id) ?? findWord(this.#lexicon.frames, id)
-		return this.#fill(template ?? '', values)
+		return this.#line(id, values, 0)
 	}
 
 	describe(definition: AccountDefinition): Account {
@@ -372,6 +392,28 @@ export class Narrator implements NarratorInterface {
 			values: { missing, swaps, unexpected },
 			labels,
 		}
+	}
+
+	#line(id: string, values: Readonly<Record<string, unknown>>, ordinal = 0): string {
+		const template =
+			findWord(this.#glossary.templates, id) ??
+			this.#selectFrame(id, ordinal) ??
+			findWord(this.#lexicon.frames, id)
+		return this.#fill(template ?? '', values)
+	}
+
+	#selectFrame(id: string, ordinal: number): string | undefined {
+		if (!isFrameName(id)) return undefined
+		const pool = this.#variants[id]
+		if (pool === undefined || pool.length === 0) return undefined
+		return pool[Math.abs(Math.trunc(ordinal)) % pool.length]
+	}
+
+	#frameTemplates(id: FrameName): readonly string[] {
+		const template = findWord(this.#glossary.templates, id)
+		if (template !== undefined) return [template]
+		const pool = this.#variants[id]
+		return pool !== undefined && pool.length > 0 ? pool : [this.#lexicon.frames[id]]
 	}
 
 	#fill(template: string, values: Readonly<Record<string, unknown>>): string {
@@ -521,15 +563,19 @@ export class Narrator implements NarratorInterface {
 	// A later equation solves its target again, so a solution is the last one's of its target.
 	#solutionLines(definition: Definition, result: SymbolicResult): readonly AccountLine[] {
 		const equations = definition.reasoning === 'symbolic' ? definition.equations : []
-		return Object.entries(result.solutions).map(([target, value]) => {
+		return Object.entries(result.solutions).map(([target, value], index) => {
 			const equation = equations.findLast((entry) => entry.target === target)
 			return buildAccountLine({
 				role: 'verdict',
 				decisive: true,
-				text: this.line('result.solution', {
-					label: this.label(target),
-					value: this.value(target, value),
-				}),
+				text: this.#line(
+					'result.solution',
+					{
+						label: this.label(target),
+						value: this.value(target, value),
+					},
+					index,
+				),
 				...(equation === undefined ? {} : { source: { equation: equation.id } }),
 				gaps: collectFieldGaps(target, false, this.#glossary, this.#units),
 				lines: equation === undefined ? [] : this.#equationLines(equation, 'reason'),
@@ -543,13 +589,15 @@ export class Narrator implements NarratorInterface {
 		const keyed = authored !== undefined && matchesSubjectKeys(authored, this.#glossary)
 		const { derived, proof } = result
 		const proved = proof !== undefined && derived.length === 1
-		const facts = derived.map((fact) =>
+		const facts = derived.map((fact, index) =>
 			buildAccountLine({
 				role: proved ? 'verdict' : 'step',
 				decisive: true,
-				...this.#writeDerived(fact, keyed),
+				...this.#writeDerived(fact, keyed, index),
 				source: { fact: fact.id },
-				lines: proved ? proof.map((step) => this.#proofLine(step, keyed, authored)) : [],
+				lines: proved
+					? proof.map((step, stepIndex) => this.#proofLine(step, keyed, authored, stepIndex))
+					: [],
 			}),
 		)
 		if (proved) return facts
@@ -558,10 +606,10 @@ export class Narrator implements NarratorInterface {
 		const verdict = buildAccountLine({
 			role: 'verdict',
 			decisive: true,
-			text: this.line('result.derived', { count }),
+			text: this.#line('result.derived', { count }, 0),
 			...(facts.length === 0
 				? {}
-				: { summary: this.line('result.facts', { count, facts: cited.text }) }),
+				: { summary: this.#line('result.facts', { count, facts: cited.text }, 0) }),
 			gaps: cited.gaps,
 		})
 		return [verdict, ...facts]
@@ -572,8 +620,9 @@ export class Narrator implements NarratorInterface {
 		{ fact, deduction }: DeductiveStep,
 		keyed: boolean,
 		definition: DeductiveDefinition | undefined,
+		ordinal = 0,
 	): AccountLine {
-		const derived = this.#writeDerived(fact, keyed)
+		const derived = this.#writeDerived(fact, keyed, ordinal)
 		const named = this.#writeName(
 			'deduction',
 			definition?.deductions.find((entry) => entry.id === deduction && entry.enabled !== false) ?? {
@@ -584,7 +633,7 @@ export class Narrator implements NarratorInterface {
 		return buildAccountLine({
 			role: 'reason',
 			decisive: true,
-			text: this.line('proof.step', { fact: derived.text, name: named.text }),
+			text: this.#line('proof.step', { fact: derived.text, name: named.text }, ordinal),
 			source: { deduction, fact: fact.id },
 			gaps: [...derived.gaps, ...named.gaps],
 		})
@@ -595,15 +644,18 @@ export class Narrator implements NarratorInterface {
 		return this.#writeStatement(pattern, keyed ? findSubjectKey(pattern, true) : undefined)
 	}
 
-	#writeDerived(fact: Fact, keyed: boolean): AccountText {
+	#writeDerived(fact: Fact, keyed: boolean, ordinal = 0): AccountText {
 		const { text, gaps } = this.#writeStatement(
 			fact,
 			keyed ? findSubjectKey(fact, false) : undefined,
+			ordinal,
 		)
 		const confidence = this.#writeConfidence(fact.confidence)
 		return {
 			text:
-				confidence === undefined ? text : this.line('fact.confidence', { fact: text, confidence }),
+				confidence === undefined
+					? text
+					: this.#line('fact.confidence', { fact: text, confidence }, ordinal),
 			gaps,
 		}
 	}
@@ -617,11 +669,11 @@ export class Narrator implements NarratorInterface {
 	}
 
 	// States a fact as its predicate's sentence, as its subject's field, or as it is authored.
-	#writeStatement(fact: Fact, key: string | undefined): AccountText {
+	#writeStatement(fact: Fact, key: string | undefined, ordinal = 0): AccountText {
 		const gaps = collectFactGaps(fact, key, this.#glossary, this.#units)
 		if (key !== undefined) {
 			const actual = this.value(key, fact.terms[1])
-			return { text: this.line('fact.equal', { label: this.label(key), actual }), gaps }
+			return { text: this.#line('fact.equal', { label: this.label(key), actual }, ordinal), gaps }
 		}
 		const texts = fact.terms.map((term) => this.#writeScalar(undefined, term))
 		const join = this.#lexicon.joins.terms
@@ -1005,9 +1057,9 @@ export class Narrator implements NarratorInterface {
 	): readonly AccountLine[] {
 		return result.rules
 			.filter((rule) => rule.state === state)
-			.map((rule) => {
+			.map((rule, index) => {
 				const decides = decisive && !seen.has(rule.id)
-				return { ...this.#ruleLine(rule, context, seen), decisive: decides }
+				return { ...this.#ruleLine(rule, context, seen, undefined, index), decisive: decides }
 			})
 	}
 
@@ -1018,6 +1070,7 @@ export class Narrator implements NarratorInterface {
 		context: AccountContext,
 		seen: Set<string>,
 		reason?: RuleReason,
+		ordinal = 0,
 	): AccountLine {
 		const reasons = this.#readReasons(rule, context)
 		const nested = seen.has(rule.id) ? [] : reasons
@@ -1027,9 +1080,9 @@ export class Narrator implements NarratorInterface {
 			role: 'reason',
 			state: rule.state,
 			decisive: true,
-			...this.#writeOutcome(this.#writeRuleName(rule, context), word, reasons, context),
+			...this.#writeOutcome(this.#writeRuleName(rule, context), word, reasons, context, ordinal),
 			source: { rule: rule.id, ...reason },
-			lines: this.#reasonLines(nested, context, seen),
+			lines: this.#reasonLines(nested, context, seen, ordinal),
 		})
 	}
 
@@ -1048,54 +1101,61 @@ export class Narrator implements NarratorInterface {
 		verdict: string,
 		reasons: readonly RuleReason[],
 		context: AccountContext,
+		ordinal = 0,
 	): AccountText & { readonly summary: string } {
 		const name = named.text
-		const text = this.line('rule.settled', { name, verdict })
+		const text = this.#line('rule.settled', { name, verdict }, ordinal)
 		if (reasons.length === 0) return { text, summary: text, gaps: named.gaps }
 		const cited = renderCitedReasons(
-			reasons.flatMap((reason) => this.#writeReason(reason, context)),
+			reasons.flatMap((reason, index) => this.#writeReason(reason, context, ordinal + index)),
 			this.#lexicon,
 			(count) => this.#writeMore(count),
 		)
 		return {
 			text,
-			summary: this.line('rule.because', { name, verdict, reasons: cited.text }),
+			summary: this.#line('rule.because', { name, verdict, reasons: cited.text }, ordinal),
 			gaps: [...named.gaps, ...cited.gaps],
 		}
 	}
 
-	#writeReason(reason: RuleReason, context: AccountContext): readonly AccountText[] {
+	#writeReason(reason: RuleReason, context: AccountContext, ordinal = 0): readonly AccountText[] {
 		const concluding = this.#findConcluding(reason, context)
 		return concluding.length === 0
-			? [this.#writeFact(reason, context.faults)]
-			: concluding.map((rule) => this.#writeRule(rule, context))
+			? [this.#writeFact(reason, context.faults, ordinal)]
+			: concluding.map((rule, index) => this.#writeRule(rule, context, ordinal + index))
 	}
 
 	// Writes a rule's outcome with its own facts in parentheses, one level deep.
-	#writeRule(rule: RuleResult, context: AccountContext): AccountText {
+	#writeRule(rule: RuleResult, context: AccountContext, ordinal = 0): AccountText {
 		const named = this.#writeRuleName(rule, context)
 		const verdict = this.#lexicon.rules[rule.state]
-		const facts = this.#readReasons(rule, context).flatMap((reason) => {
+		const facts = this.#readReasons(rule, context).flatMap((reason, index) => {
 			const concluding = this.#findConcluding(reason, context)
 			return concluding.length === 0
-				? [this.#writeFact(reason, context.faults)]
-				: concluding.map((entry) => this.#writeSettled(entry, context))
+				? [this.#writeFact(reason, context.faults, ordinal + index)]
+				: concluding.map((entry, subIndex) =>
+						this.#writeSettled(entry, context, ordinal + index + subIndex),
+					)
 		})
-		if (facts.length === 0) return this.#writeSettled(rule, context)
+		if (facts.length === 0) return this.#writeSettled(rule, context, ordinal)
 		const cited = renderCitedReasons(facts, this.#lexicon, (count) => this.#writeMore(count))
 		return {
-			text: this.line('reason.rule', { name: named.text, verdict, reasons: cited.text }),
+			text: this.#line('reason.rule', { name: named.text, verdict, reasons: cited.text }, ordinal),
 			gaps: [...named.gaps, ...cited.gaps],
 		}
 	}
 
-	#writeSettled(rule: RuleResult, context: AccountContext): AccountText {
+	#writeSettled(rule: RuleResult, context: AccountContext, ordinal = 0): AccountText {
 		const named = this.#writeRuleName(rule, context)
 		return {
-			text: this.line('rule.settled', {
-				name: named.text,
-				verdict: this.#lexicon.rules[rule.state],
-			}),
+			text: this.#line(
+				'rule.settled',
+				{
+					name: named.text,
+					verdict: this.#lexicon.rules[rule.state],
+				},
+				ordinal,
+			),
 			gaps: named.gaps,
 		}
 	}
@@ -1105,13 +1165,16 @@ export class Narrator implements NarratorInterface {
 		reasons: readonly RuleReason[],
 		context: AccountContext,
 		seen: Set<string>,
+		baseOrdinal = 0,
 	): readonly AccountLine[] {
 		const lines = attempt(() =>
-			reasons.flatMap((reason) => {
+			reasons.flatMap((reason, index) => {
 				const concluding = this.#findConcluding(reason, context)
 				return concluding.length === 0
-					? [this.#factLine(reason, context.faults)]
-					: concluding.map((rule) => this.#ruleLine(rule, context, seen, reason))
+					? [this.#factLine(reason, context.faults, {}, baseOrdinal + index)]
+					: concluding.map((rule, subIndex) =>
+							this.#ruleLine(rule, context, seen, reason, baseOrdinal + index + subIndex),
+						)
 			}),
 		)
 		return isSuccess(lines) ? lines.value : []
@@ -1121,13 +1184,14 @@ export class Narrator implements NarratorInterface {
 		reason: RuleReason,
 		faults: readonly AuditFault[],
 		source: AccountSource = {},
+		ordinal = 0,
 	): AccountLine {
 		const fault = this.#findFault(reason, faults)
 		return buildAccountLine({
 			role: 'reason',
 			state: reason.result.state,
 			decisive: true,
-			...this.#writeFact(reason, faults),
+			...this.#writeFact(reason, faults, ordinal),
 			source: { ...source, ...reason, ...(fault === undefined ? {} : { fault }) },
 		})
 	}
@@ -1152,7 +1216,7 @@ export class Narrator implements NarratorInterface {
 	}
 
 	// States one check as a true sentence about its field, whichever way it read.
-	#writeFact(reason: RuleReason, faults: readonly AuditFault[]): AccountText {
+	#writeFact(reason: RuleReason, faults: readonly AuditFault[], ordinal = 0): AccountText {
 		const { check, result } = reason
 		const { field, operator } = check
 		if (result.state === 'unread') {
@@ -1163,17 +1227,17 @@ export class Narrator implements NarratorInterface {
 		const actual = this.value(field, result.actual)
 		// A value that was read and fits no comparison prints alone, because nothing settled it.
 		if (result.state === 'unread') {
-			const text = this.line('fact.equal', { label: this.label(field), actual })
+			const text = this.#line('fact.equal', { label: this.label(field), actual }, ordinal)
 			return { text, gaps: this.#collectCheckGaps(check) }
 		}
 		const holds = result.state === 'met'
 		// A boolean's value says both what it is and what it is not.
 		const said = isBoolean(result.actual) || holds === (operator === 'equals')
 		if ((operator === 'equals' || operator === 'not') && said) {
-			const text = this.line('fact.equal', { label: this.label(field), actual })
+			const text = this.#line('fact.equal', { label: this.label(field), actual }, ordinal)
 			return { text, gaps: this.#collectCheckGaps(check) }
 		}
-		return this.#writeCheck(check, holds, 'fact', { actual })
+		return this.#writeCheck(check, holds, 'fact', { actual }, ordinal)
 	}
 
 	// Writes a check in its holding or failing words, as a fact or as a condition.
@@ -1182,6 +1246,7 @@ export class Narrator implements NarratorInterface {
 		holds: boolean,
 		frame: 'fact' | 'condition',
 		slots: Readonly<Record<string, string>>,
+		ordinal = 0,
 	): AccountText {
 		const { field, operator, value: expected } = check
 		const gaps = this.#collectCheckGaps(check)
@@ -1199,10 +1264,14 @@ export class Narrator implements NarratorInterface {
 			(expected.length === 0 || expected.length > this.#lexicon.limits.list)
 		) {
 			const count = this.#plain.format(expected.length)
-			return { text: this.line('fact.listed', { ...values, count }), gaps }
+			return { text: this.#line('fact.listed', { ...values, count }, ordinal), gaps }
 		}
 		return {
-			text: this.line(`${frame}.compared`, { ...values, expected: this.#writeExpected(check) }),
+			text: this.#line(
+				`${frame}.compared`,
+				{ ...values, expected: this.#writeExpected(check) },
+				ordinal,
+			),
 			gaps,
 		}
 	}
@@ -1242,7 +1311,9 @@ export class Narrator implements NarratorInterface {
 			stated: result.success && isFiniteNumber(result.value),
 			unit: authored === undefined ? unit : this.#findValueUnit(authored),
 		}
-		const groups = result.groups.map((group) => this.#groupLine(group, context))
+		const groups = result.groups.map((group, groupIndex) =>
+			this.#groupLine(group, context, groupIndex),
+		)
 		if (!context.stated) return [this.#causeLine(definition, result, context), ...groups]
 		const named = this.#writeName('definition', definition)
 		const value = this.#writeNumber(unit, result.value)
@@ -1250,7 +1321,7 @@ export class Narrator implements NarratorInterface {
 		const verdict = buildAccountLine({
 			role: 'verdict',
 			decisive: true,
-			text: this.line('result.value', { name: named.text, value }),
+			text: this.#line('result.value', { name: named.text, value }, 0),
 			gaps: [...named.gaps, ...gaps],
 		})
 		return [
@@ -1465,24 +1536,25 @@ export class Narrator implements NarratorInterface {
 		return context.groups.get(group.id)?.factors.find((entry) => entry.id === factor.id)
 	}
 
-	#groupLine(group: GroupResult, context: WorksheetContext): AccountLine {
+	#groupLine(group: GroupResult, context: WorksheetContext, ordinal = 0): AccountLine {
 		const authored = context.groups.get(group.id)
 		const named = this.#writeName('group', authored ?? { id: group.id, name: group.id })
 		const stated = context.stated && group.applied
 		const unit = authored?.aggregation === 'product' ? undefined : context.unit
 		const source = { group: group.id }
-		const factors = group.factors.map((factor) =>
+		const factors = group.factors.map((factor, factorIndex) =>
 			this.#factorLine(
 				group,
 				factor,
 				{ ...context, stated: context.stated && (group.applied || !factor.applied), unit },
 				context.stated,
+				ordinal + factorIndex,
 			),
 		)
 		return buildAccountLine({
 			role: 'step',
 			decisive: stated,
-			...this.#writeStep('worksheet.group', named, group, stated, context.unit),
+			...this.#writeStep('worksheet.group', named, group, stated, context.unit, ordinal),
 			source,
 			lines: stated
 				? [
@@ -1501,14 +1573,17 @@ export class Narrator implements NarratorInterface {
 		step: { readonly applied: boolean; readonly value: number },
 		stated: boolean,
 		unit: string | undefined,
+		ordinal = 0,
 	): AccountText {
 		const name = named.text
-		if (!step.applied) return { text: this.line('worksheet.unapplied', { name }), gaps: named.gaps }
+		if (!step.applied) {
+			return { text: this.#line('worksheet.unapplied', { name }, ordinal), gaps: named.gaps }
+		}
 		if (!stated || !isFiniteNumber(step.value)) {
-			return { text: this.line('worksheet.applied', { name }), gaps: named.gaps }
+			return { text: this.#line('worksheet.applied', { name }, ordinal), gaps: named.gaps }
 		}
 		return {
-			text: this.line(frame, { name, value: this.#writeNumber(unit, step.value) }),
+			text: this.#line(frame, { name, value: this.#writeNumber(unit, step.value) }, ordinal),
 			gaps: [...named.gaps, ...collectUnitGaps(unit, this.#units)],
 		}
 	}
@@ -1518,6 +1593,7 @@ export class Narrator implements NarratorInterface {
 		factor: FactorResult,
 		context: WorksheetContext,
 		nested: boolean,
+		ordinal = 0,
 	): AccountLine {
 		const authored = this.#findFactor(group, factor, context)
 		const named = this.#writeName('factor', authored ?? { id: factor.id, name: factor.id })
@@ -1525,8 +1601,15 @@ export class Narrator implements NarratorInterface {
 		const lines =
 			!nested || authored === undefined || (factor.applied && !context.stated)
 				? []
-				: this.#evidenceLines(authored, factor, context, source)
-		const step = this.#writeStep('worksheet.factor', named, factor, context.stated, context.unit)
+				: this.#evidenceLines(authored, factor, context, source, ordinal)
+		const step = this.#writeStep(
+			'worksheet.factor',
+			named,
+			factor,
+			context.stated,
+			context.unit,
+			ordinal,
+		)
 		if (factor.applied) {
 			const aggregation = context.groups.get(group.id)?.aggregation
 			// The changes account for the number only beside the one they start from.
@@ -1552,10 +1635,10 @@ export class Narrator implements NarratorInterface {
 		const refused = this.#findRefusals(group, factor, context).some(
 			(refusal) => refusal.cause !== 'source',
 		)
-		const text = gated || refused ? step.text : this.line('worksheet.empty', { name })
+		const text = gated || refused ? step.text : this.#line('worksheet.empty', { name }, ordinal)
 		const summary = gated
-			? this.line('worksheet.blocked', { name, reasons: cited.text })
-			: this.line('reason.step', { outcome: text, reasons: cited.text })
+			? this.#line('worksheet.blocked', { name, reasons: cited.text }, ordinal)
+			: this.#line('reason.step', { outcome: text, reasons: cited.text }, ordinal)
 		return buildAccountLine({
 			role: 'step',
 			decisive: nested && !context.stated,
@@ -1574,15 +1657,18 @@ export class Narrator implements NarratorInterface {
 		result: FactorResult,
 		context: WorksheetContext,
 		source: AccountSource,
+		ordinal = 0,
 	): readonly AccountLine[] {
 		if (this.#matchesGated(result)) {
 			const read = result.checks ?? []
 			if (!matchesChecks(factor.checks ?? [], read)) return []
 			const reasons = read.map((entry) => ({ check: entry.check, result: entry }))
 			const states = reasons.map((reason) => reason.result.state)
-			return findDecidingOperands('and', states).flatMap((index) => {
+			return findDecidingOperands('and', states).flatMap((index, offset) => {
 				const reason = reasons[index]
-				return reason === undefined ? [] : [this.#factLine(reason, context.faults, source)]
+				return reason === undefined
+					? []
+					: [this.#factLine(reason, context.faults, source, ordinal + offset)]
 			})
 		}
 		const origin = factor.source
@@ -1601,13 +1687,13 @@ export class Narrator implements NarratorInterface {
 						buildAccountLine({
 							role: 'reason',
 							decisive: true,
-							...this.#writeRead('source.missed', origin.field, result.actual),
+							...this.#writeRead('source.missed', origin.field, result.actual, ordinal),
 							source,
 						}),
 					]
 				: []
 		}
-		return this.#writeSource(factor, context.unit, result).map((entry) =>
+		return this.#writeSource(factor, context.unit, result, ordinal).map((entry) =>
 			buildAccountLine({ role: 'reason', decisive: true, ...entry, source }),
 		)
 	}
@@ -1618,6 +1704,7 @@ export class Narrator implements NarratorInterface {
 		factor: Factor,
 		unit: string | undefined,
 		result?: FactorResult,
+		ordinal = 0,
 	): readonly AccountText[] {
 		const { source } = factor
 		const raw = result?.raw
@@ -1626,37 +1713,37 @@ export class Narrator implements NarratorInterface {
 			const kept = matchesChangedFactor(factor) ? undefined : unit
 			const value = this.#writeNumber(kept, source.value)
 			const gaps = collectUnitGaps(kept, this.#units)
-			return [{ text: this.line('source.static', { value }), gaps }]
+			return [{ text: this.#line('source.static', { value }, ordinal), gaps }]
 		}
 		const label = this.label(source.field)
 		const gaps = this.#collectLabelGaps(source.field)
 		if (source.origin === 'field') {
-			if (raw === undefined) return [{ text: this.line('source.field', { label }), gaps }]
+			if (raw === undefined) return [{ text: this.#line('source.field', { label }, ordinal), gaps }]
 			return [
 				{
-					text: this.line('fact.equal', { label, actual: this.value(source.field, raw) }),
+					text: this.#line('fact.equal', { label, actual: this.value(source.field, raw) }, ordinal),
 					gaps: collectFieldGaps(source.field, true, this.#glossary, this.#units),
 				},
 			]
 		}
 		const frame: FrameName =
 			result?.fallback === true ? 'source.fallback' : `source.${source.origin}`
-		const chosen = this.#writeRead(frame, source.field, result?.actual)
+		const chosen = this.#writeRead(frame, source.field, result?.actual, ordinal)
 		const authored = (factor.transforms ?? []).length > 0
 		const kept = raw === result?.value && !authored
 		if (result?.applied !== true || kept || !isFiniteNumber(raw)) return [chosen]
 		const value = this.#writeNumber(undefined, raw)
-		return [chosen, { text: this.line('worksheet.raw', { value }), gaps: [] }]
+		return [chosen, { text: this.#line('worksheet.raw', { value }, ordinal), gaps: [] }]
 	}
 
 	// States where a lookup or a range looked, with the value it read where its result holds one.
-	#writeRead(frame: FrameName, field: FieldPath, actual: unknown): AccountText {
+	#writeRead(frame: FrameName, field: FieldPath, actual: unknown, ordinal = 0): AccountText {
 		const label = this.label(field)
-		const text = this.line(frame, { label })
+		const text = this.#line(frame, { label }, ordinal)
 		if (actual === undefined) return { text, gaps: this.#collectLabelGaps(field) }
-		const fact = this.line('fact.equal', { label, actual: this.value(field, actual) })
+		const fact = this.#line('fact.equal', { label, actual: this.value(field, actual) }, ordinal)
 		return {
-			text: this.line('source.read', { source: text, fact }),
+			text: this.#line('source.read', { source: text, fact }, ordinal),
 			gaps: collectFieldGaps(field, isNumber(actual), this.#glossary, this.#units),
 		}
 	}
@@ -3177,9 +3264,11 @@ export class Narrator implements NarratorInterface {
 				findPhraseSpans(clause.text, definitionName).length > 0 ||
 				!childNames.some((child) => findPhraseSpans(clause.text, child).length > 0),
 		)
-		const refusedStem = this.line('result.refused', { name: '' }).trim()
-		const refusedText = this.line('result.refused', { name: definitionName })
-		const isRefused = account.lines[0]?.text === refusedText
+		const refusedTemplates = this.#frameTemplates('result.refused')
+		const refusedStem = this.#fill(refusedTemplates[0] ?? '', { name: '' }).trim()
+		const isRefused = refusedTemplates.some(
+			(template) => account.lines[0]?.text === this.#fill(template, { name: definitionName }),
+		)
 		if (isRefused) {
 			return this.#readRefusedPolarity(
 				definition,
@@ -3426,14 +3515,18 @@ export class Narrator implements NarratorInterface {
 			{ phrase: 'unmet', bucket: 'unmet' },
 		]
 		const subruleCandidates = rawSubruleCandidates.filter((entry) => entry.phrase.trim().length > 0)
+		const settledTemplates = this.#frameTemplates('rule.settled')
 		return subrules.some((entry) => {
 			const lower = entry.name.trim().toLowerCase()
 			if (lower.length === 0 || lower === accountNameLower) return false
 			const states = stateByName.get(entry.name.toLowerCase()) ?? []
 			if (new Set(states).size !== 1) return false
 			const opposite = entry.state === 'met' ? this.#lexicon.rules.unmet : this.#lexicon.rules.met
-			const oppositeLine = this.line('rule.settled', { name: entry.name, verdict: opposite })
-			if (findPhraseSpans(normalized, oppositeLine).length > 0) return true
+			const hasOppositeLine = settledTemplates.some((template) => {
+				const oppositeLine = this.#fill(template, { name: entry.name, verdict: opposite })
+				return findPhraseSpans(normalized, oppositeLine).length > 0
+			})
+			if (hasOppositeLine) return true
 			return clauses.some((clause) =>
 				this.#hasClauseSubruleContradiction(
 					clause.text,

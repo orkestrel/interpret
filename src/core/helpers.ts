@@ -36,6 +36,7 @@ import type {
 	FamilyFinding,
 	FamilyResult,
 	FrameName,
+	FrameVariants,
 	Glossary,
 	GlossaryGap,
 	Intent,
@@ -45,6 +46,7 @@ import type {
 	NarratorFormatter,
 	NarratorInterface,
 	NarratorOptions,
+	NarratorRegister,
 	ReadbackAnchorClaim,
 	ReadbackAnchorLink,
 	ReadbackClause,
@@ -119,22 +121,27 @@ import {
 	CONFIDENCE_PROPOSED,
 	DEFAULT_LEXICON,
 	FRAME_SLOTS,
+	NARRATOR_REGISTERS,
 	NEGATION_PATTERN,
 	WORD_SLOTS,
 	NUMBER_PATTERN,
 	READBACK_NEGATION_WINDOW,
 	READBACK_NUMBER_DEPTH,
 	READBACK_TOLERANCE,
+	REGISTER_LEXICONS,
+	REGISTER_VARIANTS,
 	TEXT_BREAK_PATTERN,
 } from './constants.js'
 import { InterpretError } from './errors.js'
 import {
 	isAccountSource,
 	isFrameName,
+	isFrameVariants,
 	isGlossary,
 	isGlossaryGap,
 	isInterpretation,
 	isLexiconInput,
+	isNarratorRegister,
 	isRecipe,
 } from './validators.js'
 
@@ -1277,26 +1284,155 @@ export function mergeGlossary(base: Glossary, incoming: Glossary): Glossary {
 }
 
 /**
- * Resolves the general words from an override and the shipped words.
+ * Scans a frame-variant table for unknown frames, empty pools, malformed templates, unoffered
+ * slots, and omitted required slots.
+ *
+ * @remarks
+ * Every pool entry must be a single-line non-empty string that names every slot listed in
+ * {@link FRAME_SLOTS} for its frame and names no slot outside that list. Nothing the input holds
+ * throws.
+ *
+ * @param input - The frame-variant table to scan
+ * @returns One string per finding, empty when the table stands
+ *
+ * @example
+ * ```ts
+ * import { scanVariants } from '@orkestrel/interpret'
+ *
+ * scanVariants({ 'fact.equal': ['{{label}} is {{actual}}'] }) // []
+ * scanVariants({ 'fact.equal': ['{{label}}'] })
+ * // ['variants."fact.equal".0 omits the required slot "actual"']
+ * ```
+ */
+export function scanVariants(input: unknown): readonly string[] {
+	const owned = attempt(() => cloneJSONRecord(input))
+	if (!isSuccess(owned)) {
+		return [`The frame variants are not plain data: ${errorToMessage(owned.error)}`]
+	}
+	return Object.entries(owned.value).flatMap(([id, pool]) => {
+		const framePath = renderPath(['variants', id])
+		if (!isFrameName(id)) return [`${framePath} is not a frame of the lexicon`]
+		if (!isArray(pool) || pool.length === 0) {
+			return [`${framePath} is not a non-empty list of frames`]
+		}
+		const required = FRAME_SLOTS[id]
+		return pool.flatMap((frame, index) => {
+			const place = renderPath(['variants', id, String(index)])
+			const wordFindings = scanWord(place, frame)
+			if (!isString(frame)) return wordFindings
+			const unoffered = scanSlots(place, frame, required)
+			const present = new Set(collectSlots(frame))
+			const omitted = required
+				.filter((slot) => !present.has(slot))
+				.map((slot) => `${place} omits the required slot ${preview(slot)}`)
+			return [...wordFindings, ...unoffered, ...omitted]
+		})
+	})
+}
+
+/**
+ * Resolves the general words from an optional override, a discourse register, and the shipped
+ * words.
  *
  * @param input - The override; none when absent
+ * @param register - The discourse register merged beneath `input`. Default: `'standard'`
  * @returns The complete lexicon, which owns its words
- * @throws {@link InterpretError} `'LEXICON'` when {@link scanLexicon} finds anything
+ * @throws {@link InterpretError} `'LEXICON'` when `register` is unknown or {@link scanLexicon} finds anything
  *
  * @example
  * ```ts
  * import { resolveLexicon } from '@orkestrel/interpret'
  *
  * resolveLexicon({ missing: 'is unknown' }).missing // 'is unknown'
- * resolveLexicon({ missing: '' }) // throws InterpretError('LEXICON')
+ * resolveLexicon(undefined, 'concise').verdicts.met // 'passed'
  * ```
  */
-export function resolveLexicon(input?: LexiconInput): Lexicon {
-	const owned = attempt(() => cloneJSONValue(input ?? {}))
+export function resolveLexicon(input?: LexiconInput, register?: NarratorRegister): Lexicon {
+	if (register !== undefined && !isNarratorRegister(register)) {
+		const finding = `register ${preview(register)} is not one of ${NARRATOR_REGISTERS.join(', ')}`
+		throw new InterpretError('LEXICON', `Lexicon is malformed: ${finding}`, { findings: [finding] })
+	}
+	const preset = register === undefined ? 'standard' : register
+	const base =
+		preset === 'standard'
+			? DEFAULT_LEXICON
+			: mergeLexicon(DEFAULT_LEXICON, REGISTER_LEXICONS[preset])
+	if (input === undefined) return base
+	const owned = attempt(() => cloneJSONValue(input))
 	const read: unknown = isSuccess(owned) ? owned.value : input
-	if (isSuccess(owned) && isLexiconInput(read)) return mergeLexicon(DEFAULT_LEXICON, read)
+	if (isSuccess(owned) && isLexiconInput(read)) return mergeLexicon(base, read)
 	const findings = scanLexicon(read)
 	throw new InterpretError('LEXICON', `Lexicon is malformed: ${findings.join(', ')}`, { findings })
+}
+
+/**
+ * Resolves the deterministic frame-variant pools from an optional caller table and a discourse
+ * register.
+ *
+ * @param input - Caller frame-variant pools that replace the register's pool per frame
+ * @param register - The discourse register whose pools sit beneath `input`. Default: `'standard'`
+ * @returns A frozen frame-variant table whose pools own their templates
+ * @throws {@link InterpretError} `'LEXICON'` when `register` is unknown or {@link scanVariants} finds anything
+ *
+ * @example
+ * ```ts
+ * import { resolveVariants } from '@orkestrel/interpret'
+ *
+ * resolveVariants(undefined, 'standard') // {}
+ * resolveVariants({ 'fact.equal': ['{{label}} is {{actual}}'] })['fact.equal'] // ['{{label}} is {{actual}}']
+ * ```
+ */
+export function resolveVariants(input?: FrameVariants, register?: NarratorRegister): FrameVariants {
+	if (register !== undefined && !isNarratorRegister(register)) {
+		const finding = `register ${preview(register)} is not one of ${NARRATOR_REGISTERS.join(', ')}`
+		throw new InterpretError('LEXICON', `Frame variants are malformed: ${finding}`, {
+			findings: [finding],
+		})
+	}
+	const preset = register === undefined ? 'standard' : register
+	const base = REGISTER_VARIANTS[preset]
+	if (input === undefined) return base
+	const owned = attempt(() => cloneJSONValue(input))
+	const read: unknown = isSuccess(owned) ? owned.value : input
+	if (!isSuccess(owned) || !isFrameVariants(read)) {
+		const findings = scanVariants(read)
+		throw new InterpretError('LEXICON', `Frame variants are malformed: ${findings.join(', ')}`, {
+			findings,
+		})
+	}
+	const merged = Object.entries({ ...base, ...read }).flatMap<
+		readonly [FrameName, readonly string[]]
+	>(([id, pool]) => (isFrameName(id) && isArray(pool) ? [[id, Object.freeze([...pool])]] : []))
+	return Object.freeze(Object.fromEntries(merged))
+}
+
+/**
+ * Selects one template per frame from a {@link FrameVariants} pool deterministically by
+ * `ordinal % pool.length`.
+ *
+ * @param variants - The frame-variant pools to select from
+ * @param ordinal - The structural ordinal selecting each pool entry
+ * @returns A frozen partial frame map assignable to `LexiconInput['frames']`
+ *
+ * @example
+ * ```ts
+ * import { selectFrames } from '@orkestrel/interpret'
+ *
+ * selectFrames({ 'fact.equal': ['{{label}} is {{actual}}', '{{label}}: {{actual}}'] }, 1)
+ * // { 'fact.equal': '{{label}}: {{actual}}' }
+ * ```
+ */
+export function selectFrames(
+	variants: FrameVariants,
+	ordinal: number,
+): Readonly<Partial<Record<FrameName, string>>> {
+	const index = isFiniteNumber(ordinal) ? Math.abs(Math.trunc(ordinal)) : 0
+	const entries = Object.entries(variants).flatMap<readonly [FrameName, string]>(([id, pool]) => {
+		if (!isFrameName(id) || !isArray(pool) || pool.length === 0) return []
+		const selected = pool[index % pool.length]
+		return isString(selected) ? [[id, selected]] : []
+	})
+	return Object.freeze(Object.fromEntries(entries))
 }
 
 /**
@@ -1379,8 +1515,8 @@ export function resolveFormatters(
  * @param options - The options; none when absent
  * @param key - The option to read
  * @returns The option as it stands, or `undefined` when it is absent
- * @throws {@link InterpretError} when the option cannot be read: `'LEXICON'` for `lexicon` and
- * `locale`, `'GLOSSARY'` for `glossary` and `formatters`
+ * @throws {@link InterpretError} when the option cannot be read: `'LEXICON'` for `lexicon`,
+ * `locale`, `register`, and `variants`, `'GLOSSARY'` for `glossary` and `formatters`
  *
  * @example
  * ```ts
@@ -1395,7 +1531,10 @@ export function readNarratorOption<K extends keyof NarratorOptions>(
 ): NarratorOptions[K] | undefined {
 	const read = attempt(() => options?.[key])
 	if (isSuccess(read)) return read.value
-	const code = key === 'lexicon' || key === 'locale' ? 'LEXICON' : 'GLOSSARY'
+	const code =
+		key === 'lexicon' || key === 'locale' || key === 'register' || key === 'variants'
+			? 'LEXICON'
+			: 'GLOSSARY'
 	const finding = `${key} cannot be read`
 	throw new InterpretError(code, `Narrator options are malformed: ${finding}`, {
 		findings: [finding],
