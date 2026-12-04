@@ -36,7 +36,7 @@ npm install @orkestrel/interpret
 
 ## Requirements
 
-- Node.js >= 22.12.0
+- Node.js >= 22.18.0
 - ESM and CommonJS builds, published through the `exports` map
 - Runtime dependencies: [`@orkestrel/reason`](https://github.com/orkestrel/reason),
   [`@orkestrel/contract`](https://github.com/orkestrel/contract),
