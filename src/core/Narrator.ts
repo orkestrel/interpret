@@ -2844,43 +2844,43 @@ export class Narrator implements NarratorInterface {
 				end: clause.start + span.end,
 			})),
 		)
-		const anchors = rawAnchors.filter(
-			(anchor) =>
-				!rawAnchors.some(
-					(other) =>
-						other !== anchor &&
-						other.start <= anchor.start &&
-						other.end >= anchor.end &&
-						(other.start < anchor.start || other.end > anchor.end),
-				) &&
-				!partSpans.some(
-					(outer) =>
-						outer.lower !== anchor.fieldEntry.label.trim().toLowerCase() &&
-						outer.start <= anchor.start &&
-						outer.end >= anchor.end &&
-						(outer.start < anchor.start || outer.end > anchor.end),
-				),
-		)
+		const anchors = rawAnchors
+			.filter(
+				(anchor) =>
+					!rawAnchors.some(
+						(other) =>
+							other !== anchor &&
+							other.start <= anchor.start &&
+							other.end >= anchor.end &&
+							(other.start < anchor.start || other.end > anchor.end),
+					) &&
+					!partSpans.some(
+						(outer) =>
+							outer.lower !== anchor.fieldEntry.label.trim().toLowerCase() &&
+							outer.start <= anchor.start &&
+							outer.end >= anchor.end &&
+							(outer.start < anchor.start || outer.end > anchor.end),
+					),
+			)
+			.toSorted((left, right) => left.start - right.start)
 		if (anchors.length === 0) return []
-		const clauseNumbers = numbers.filter(
-			(entry) =>
-				entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
-		)
+		const clauseNumbers = numbers
+			.filter(
+				(entry) =>
+					entry.value !== undefined && entry.start >= clause.start && entry.end <= clause.end,
+			)
+			.toSorted((left, right) => left.start - right.start)
 		const numericLinks = anchors.map((anchor, index) => ({
 			index,
 			anchor,
-			candidates: this.#findClauseNumericLinks(text, anchor, clauseNumbers),
+			candidates: this.#findClauseNumericLinks(text, anchor, anchors, clauseNumbers),
 		}))
-		const numericClaims = computeAnchorClaims(numericLinks)
-		const numericSwaps = numericClaims.flatMap(({ anchor, number }) => {
+		const directClaims = computeAnchorClaims(numericLinks)
+		const directSwaps = directClaims.flatMap(({ anchor, number }) => {
 			const { fieldEntry } = anchor
 			const numericValue = number.value
 			if (fieldEntry.expected === undefined || numericValue === undefined) return []
-			const partValues = partOutcomes.get(fieldEntry.label.trim().toLowerCase()) ?? []
-			const isColonPart =
-				text.slice(anchor.end, number.start).trim().startsWith(':') &&
-				partValues.some((value) => matchesTolerance(value, numericValue))
-			if (isColonPart) return []
+			if (this.#isColonPartOutcome(text, anchor, number, numericValue, partOutcomes)) return []
 			if (isFiniteNumber(fieldEntry.expected)) {
 				if (matchesFieldNumber(number, fieldEntry)) return []
 				return [
@@ -2897,16 +2897,143 @@ export class Narrator implements NarratorInterface {
 				},
 			]
 		})
+		const fallbackClaims = this.#collectClauseFallbackClaims(
+			text,
+			anchors,
+			clauseNumbers,
+			directClaims,
+		)
+		const fallbackSwaps = fallbackClaims.flatMap(({ anchor, number }) => {
+			const { fieldEntry } = anchor
+			const numericValue = number.value
+			if (!isFiniteNumber(fieldEntry.expected) || numericValue === undefined) return []
+			if (this.#isColonPartOutcome(text, anchor, number, numericValue, partOutcomes)) return []
+			if (matchesFieldNumber(number, fieldEntry)) return []
+			const peer = this.#findNumericPeer(number, fieldEntry.key, fields)
+			if (peer === undefined) return []
+			return [this.#buildNumericSwap(fieldEntry, fieldEntry.expected, number, numericValue, fields)]
+		})
+		const allClaims = [...directClaims, ...fallbackClaims]
+		const hasVerifiedLink = allClaims.some(({ anchor, number }) => {
+			const numericValue = number.value
+			if (numericValue === undefined) return false
+			return (
+				this.#isColonPartOutcome(text, anchor, number, numericValue, partOutcomes) ||
+				(isFiniteNumber(anchor.fieldEntry.expected) &&
+					matchesFieldNumber(number, anchor.fieldEntry))
+			)
+		})
+		const unverifiedMultiNumberSwaps =
+			clauseNumbers.length >= 2 &&
+			!hasVerifiedLink &&
+			directSwaps.length === 0 &&
+			fallbackSwaps.length === 0
+				? this.#collectUnverifiedClauseSwaps(text, anchors, clauseNumbers, fallbackClaims, fields)
+				: []
 		const scalarSwaps = anchors.flatMap((anchor) => {
 			if (isFiniteNumber(anchor.fieldEntry.expected)) return []
 			return this.#findNonNumericAnchorSwap(text, clause, anchor, fields)
 		})
-		return [...numericSwaps, ...scalarSwaps]
+		return [...directSwaps, ...fallbackSwaps, ...unverifiedMultiNumberSwaps, ...scalarSwaps]
+	}
+
+	#isColonPartOutcome(
+		text: string,
+		anchor: TextSpan & { readonly fieldEntry: ReadbackField },
+		number: ReadNumber,
+		numericValue: number,
+		partOutcomes: ReadonlyMap<string, readonly number[]>,
+	): boolean {
+		const partValues = partOutcomes.get(anchor.fieldEntry.label.trim().toLowerCase()) ?? []
+		return (
+			number.start >= anchor.end &&
+			text.slice(anchor.end, number.start).trim().startsWith(':') &&
+			partValues.some((value) => matchesTolerance(value, numericValue))
+		)
+	}
+
+	#hasInterveningAnchor(anchor: TextSpan, number: TextSpan, anchors: readonly TextSpan[]): boolean {
+		if (number.start >= anchor.end) {
+			return anchors.some(
+				(other) => other !== anchor && other.start < number.start && other.end > anchor.end,
+			)
+		}
+		return anchors.some(
+			(other) => other !== anchor && other.start < anchor.start && other.end > number.end,
+		)
+	}
+
+	#isConstraintGap(text: string, anchor: TextSpan, number: TextSpan): boolean {
+		if (number.start < anchor.end) return false
+		return /^\s*\bmust\s+(?:be|have)\b/i.test(text.slice(anchor.end, number.start))
+	}
+
+	#collectClauseFallbackClaims<TAnchor extends TextSpan & { readonly fieldEntry: ReadbackField }>(
+		text: string,
+		anchors: readonly TAnchor[],
+		clauseNumbers: readonly ReadNumber[],
+		directClaims: ReadonlyArray<{ readonly anchor: TAnchor; readonly number: ReadNumber }>,
+	): ReadonlyArray<{ readonly anchor: TAnchor; readonly number: ReadNumber }> {
+		const claimedAnchors = new Set(directClaims.map((claim) => claim.anchor))
+		const claimedNumbers = new Set(directClaims.map((claim) => claim.number))
+		const openAnchors = anchors.filter(
+			(anchor) => !claimedAnchors.has(anchor) && isFiniteNumber(anchor.fieldEntry.expected),
+		)
+		return openAnchors.reduce<
+			ReadonlyArray<{ readonly anchor: TAnchor; readonly number: ReadNumber }>
+		>((claims, anchor) => {
+			const taken = new Set([...claimedNumbers, ...claims.map((claim) => claim.number)])
+			const available = clauseNumbers.filter(
+				(number) =>
+					!taken.has(number) &&
+					(number.end <= anchor.start || number.start >= anchor.end) &&
+					!this.#hasInterveningAnchor(anchor, number, anchors) &&
+					!this.#isConstraintGap(text, anchor, number),
+			)
+			const forward = available
+				.filter((number) => number.start >= anchor.end)
+				.toSorted((left, right) => left.start - anchor.end - (right.start - anchor.end))
+			const backward = available
+				.filter((number) => number.end <= anchor.start)
+				.toSorted((left, right) => anchor.start - left.end - (anchor.start - right.end))
+			const chosen = forward[0] ?? backward[0]
+			return chosen === undefined ? claims : [...claims, { anchor, number: chosen }]
+		}, [])
+	}
+
+	#collectUnverifiedClauseSwaps<TAnchor extends TextSpan & { readonly fieldEntry: ReadbackField }>(
+		text: string,
+		anchors: readonly TAnchor[],
+		clauseNumbers: readonly ReadNumber[],
+		fallbackClaims: ReadonlyArray<{ readonly anchor: TAnchor; readonly number: ReadNumber }>,
+		fields: readonly ReadbackField[],
+	): readonly ReadbackSwap[] {
+		const requiredNumeric = anchors.filter(
+			(anchor) => anchor.fieldEntry.required.value && isFiniteNumber(anchor.fieldEntry.expected),
+		)
+		return requiredNumeric.flatMap((anchor) => {
+			const expected = anchor.fieldEntry.expected
+			if (!isFiniteNumber(expected)) return []
+			const bound = fallbackClaims.find((claim) => claim.anchor === anchor)?.number
+			const candidate =
+				bound ??
+				clauseNumbers.find(
+					(number) =>
+						(number.end <= anchor.start || number.start >= anchor.end) &&
+						!this.#isConstraintGap(text, anchor, number),
+				)
+			if (candidate === undefined || candidate.value === undefined) return []
+			if (this.#isConstraintGap(text, anchor, candidate)) return []
+			return [
+				this.#buildNumericSwap(anchor.fieldEntry, expected, candidate, candidate.value, fields),
+			]
+		})
 	}
 
 	#findClauseNumericLinks(
 		text: string,
 		anchor: TextSpan,
+		anchors: readonly TextSpan[],
 		clauseNumbers: readonly ReadNumber[],
 	): ReadonlyArray<{
 		readonly index: number
@@ -2919,6 +3046,7 @@ export class Narrator implements NarratorInterface {
 		return clauseNumbers
 			.map((number, index) => ({ index, number }))
 			.filter(({ number }) => number.end <= anchor.start || number.start >= anchor.end)
+			.filter(({ number }) => !this.#hasInterveningAnchor(anchor, number, anchors))
 			.filter(({ number }) => !forwardCue || number.start >= anchor.end)
 			.filter(({ number }) => {
 				if (number.start >= anchor.end) {
@@ -3102,6 +3230,7 @@ export class Narrator implements NarratorInterface {
 		if (!('reasoning' in definition) && !('reasoning' in result)) {
 			if ('passes' in definition && 'eligibility' in result && !('status' in result)) {
 				return this.#readQualificationPolarity(
+					definition,
 					result,
 					account,
 					verdictClauses,
@@ -3123,6 +3252,7 @@ export class Narrator implements NarratorInterface {
 			}
 			if ('qualification' in definition && 'status' in result) {
 				return this.#readProgramPolarity(
+					definition,
 					result,
 					account,
 					verdictClauses,
@@ -3248,25 +3378,151 @@ export class Narrator implements NarratorInterface {
 		})
 	}
 
-	#hasSubruleContradiction(account: Account, normalized: string): boolean {
-		const subrules = this.#collectDecisiveSubrules(account.lines)
+	#hasSubruleContradiction(
+		definition: AccountDefinition,
+		account: Account,
+		normalized: string,
+		fields: readonly ReadbackField[],
+	): boolean {
+		const subrules = this.#collectDecisiveSubrules(account.lines, definition)
+		if (subrules.length === 0) return false
+		const accountNameLower = account.name.trim().toLowerCase()
 		const stateByName = new Map<string, readonly CheckState[]>(
 			[...new Set(subrules.map((entry) => entry.name.toLowerCase()))].map((lower) => [
 				lower,
 				subrules.filter((entry) => entry.name.toLowerCase() === lower).map((entry) => entry.state),
 			]),
 		)
+		const clauses = splitReadbackClauses(normalized)
+		const partNames = [account.name, ...subrules.map((entry) => entry.name)]
+		const rawSubruleCandidates: ReadonlyArray<{
+			readonly phrase: string
+			readonly bucket: 'met' | 'unmet'
+		}> = [
+			{ phrase: this.#lexicon.rules.met, bucket: 'met' },
+			{ phrase: this.#lexicon.rules.unmet, bucket: 'unmet' },
+			{ phrase: this.#lexicon.verdicts.met, bucket: 'met' },
+			{ phrase: this.#lexicon.verdicts.unmet, bucket: 'unmet' },
+			{ phrase: 'applies', bucket: 'met' },
+			{ phrase: 'applied', bucket: 'met' },
+			{ phrase: 'passed', bucket: 'met' },
+			{ phrase: 'passes', bucket: 'met' },
+			{ phrase: 'approved', bucket: 'met' },
+			{ phrase: 'satisfied', bucket: 'met' },
+			{ phrase: 'accepted', bucket: 'met' },
+			{ phrase: 'holds', bucket: 'met' },
+			{ phrase: 'does not apply', bucket: 'unmet' },
+			{ phrase: 'did not apply', bucket: 'unmet' },
+			{ phrase: 'not apply', bucket: 'unmet' },
+			{ phrase: 'does not hold', bucket: 'unmet' },
+			{ phrase: 'did not hold', bucket: 'unmet' },
+			{ phrase: 'fails', bucket: 'unmet' },
+			{ phrase: 'failed', bucket: 'unmet' },
+			{ phrase: 'rejected', bucket: 'unmet' },
+			{ phrase: 'denied', bucket: 'unmet' },
+			{ phrase: 'declined', bucket: 'unmet' },
+			{ phrase: 'unsatisfied', bucket: 'unmet' },
+			{ phrase: 'not met', bucket: 'unmet' },
+			{ phrase: 'unmet', bucket: 'unmet' },
+		]
+		const subruleCandidates = rawSubruleCandidates.filter((entry) => entry.phrase.trim().length > 0)
 		return subrules.some((entry) => {
+			const lower = entry.name.trim().toLowerCase()
+			if (lower.length === 0 || lower === accountNameLower) return false
 			const states = stateByName.get(entry.name.toLowerCase()) ?? []
 			if (new Set(states).size !== 1) return false
 			const opposite = entry.state === 'met' ? this.#lexicon.rules.unmet : this.#lexicon.rules.met
 			const oppositeLine = this.line('rule.settled', { name: entry.name, verdict: opposite })
-			return findPhraseSpans(normalized, oppositeLine).length > 0
+			if (findPhraseSpans(normalized, oppositeLine).length > 0) return true
+			return clauses.some((clause) =>
+				this.#hasClauseSubruleContradiction(
+					clause.text,
+					entry,
+					partNames,
+					fields,
+					subruleCandidates,
+				),
+			)
 		})
+	}
+
+	#hasClauseSubruleContradiction(
+		clauseText: string,
+		entry: { readonly name: string; readonly state: CheckState },
+		partNames: readonly string[],
+		fields: readonly ReadbackField[],
+		candidates: ReadonlyArray<{ readonly phrase: string; readonly bucket: 'met' | 'unmet' }>,
+	): boolean {
+		if (findPhraseSpans(clauseText, entry.name).length === 0) return false
+		const segments = clauseText.split(':')
+		return segments.some((segment, index) => {
+			const nameSpans = findPhraseSpans(segment, entry.name)
+			if (nameSpans.length === 0) return false
+			const otherPartSpans = partNames
+				.filter((part) => part.trim().toLowerCase() !== entry.name.trim().toLowerCase())
+				.flatMap((part) => findPhraseSpans(segment, part))
+			const masked = [
+				...nameSpans,
+				...otherPartSpans,
+				...this.#collectMaskedVerdictSpans(segment, fields),
+			]
+			const ownBuckets = this.#classifyClausePhrases(
+				segment,
+				candidates,
+				(bucket) => (bucket === 'met' ? 'unmet' : 'met'),
+				masked,
+			)
+			if (ownBuckets.length > 0) {
+				return ownBuckets.some((bucket) => bucket !== entry.state)
+			}
+			const previous = index > 0 ? segments[index - 1] : undefined
+			if (previous === undefined) return false
+			const previousHasOwner =
+				partNames.some((part) => findPhraseSpans(previous, part).length > 0) ||
+				fields.some((field) => findPhraseSpans(previous, field.label).length > 0)
+			if (previousHasOwner) return false
+			const previousBuckets = this.#classifyClausePhrases(previous, candidates, (bucket) =>
+				bucket === 'met' ? 'unmet' : 'met',
+			)
+			return previousBuckets.some((bucket) => bucket !== entry.state)
+		})
+	}
+
+	#findDefinitionRuleName(
+		definition: AccountDefinition,
+		source: AccountSource,
+	): string | undefined {
+		const ruleId = source.rule
+		if (ruleId === undefined) return undefined
+		const quoteFrame = this.#lexicon.frames['value.quoted']
+		if ('reasoning' in definition) {
+			if (definition.reasoning !== 'logical') return undefined
+			const rule = definition.rules.find((entry) => entry.id === ruleId)
+			return rule === undefined ? undefined : renderName(rule, quoteFrame)
+		}
+		if ('passes' in definition) {
+			const passes =
+				source.pass === undefined
+					? definition.passes
+					: definition.passes.filter((entry) => entry.id === source.pass)
+			const rule = passes
+				.filter((entry) => entry.reasoning === 'logical')
+				.flatMap((entry) => entry.rules)
+				.find((entry) => entry.id === ruleId)
+			return rule === undefined ? undefined : renderName(rule, quoteFrame)
+		}
+		if ('qualification' in definition) {
+			const fromQualification = this.#findDefinitionRuleName(definition.qualification, source)
+			if (fromQualification !== undefined) return fromQualification
+			const rule = definition.authority?.rules.find((entry) => entry.id === ruleId)
+			return rule === undefined ? undefined : renderName(rule, quoteFrame)
+		}
+		return undefined
 	}
 
 	#readDecisiveSubrule(
 		line: AccountLine,
+		definition: AccountDefinition,
 	): ReadonlyArray<{ readonly name: string; readonly state: CheckState }> {
 		if (
 			line.role === 'verdict' ||
@@ -3275,21 +3531,24 @@ export class Narrator implements NarratorInterface {
 		) {
 			return []
 		}
-		const word = this.#lexicon.rules[line.state]
-		const suffix = ` ${word}`
-		return line.text.endsWith(suffix)
-			? [{ name: line.text.slice(0, line.text.length - suffix.length), state: line.state }]
-			: []
+		const name =
+			this.#findDefinitionRuleName(definition, line.source) ??
+			renderName(
+				{ id: line.source.rule, name: line.source.rule },
+				this.#lexicon.frames['value.quoted'],
+			)
+		return [{ name, state: line.state }]
 	}
 
 	#collectDecisiveSubrules(
 		lines: readonly AccountLine[],
+		definition: AccountDefinition,
 	): ReadonlyArray<{ readonly name: string; readonly state: CheckState }> {
 		return lines
 			.filter((line) => line.decisive)
 			.flatMap((line) => [
-				...this.#readDecisiveSubrule(line),
-				...this.#collectDecisiveSubrules(line.lines),
+				...this.#readDecisiveSubrule(line, definition),
+				...this.#collectDecisiveSubrules(line.lines, definition),
 			])
 	}
 
@@ -3408,7 +3667,7 @@ export class Narrator implements NarratorInterface {
 				hasRefusal ||
 				hasNegated ||
 				hasFlippedCount ||
-				this.#hasSubruleContradiction(account, normalized)
+				this.#hasSubruleContradiction(definition, account, normalized, fields)
 			return combineReadbackPolarity(hasExpected, hasRival)
 		}
 		const rawLexiconCandidates: ReadonlyArray<{
@@ -3465,7 +3724,7 @@ export class Narrator implements NarratorInterface {
 		const hasExpected = buckets.includes(goalResult.state)
 		const hasRival =
 			buckets.some((bucket) => bucket !== goalResult.state) ||
-			this.#hasSubruleContradiction(account, normalized)
+			this.#hasSubruleContradiction(definition, account, normalized, fields)
 		return combineReadbackPolarity(hasExpected, hasRival)
 	}
 
@@ -3605,6 +3864,7 @@ export class Narrator implements NarratorInterface {
 	}
 
 	#readQualificationPolarity(
+		definition: FamilyQualification,
 		result: FamilyQualificationResult,
 		account: Account,
 		verdictClauses: readonly ReadbackClause[],
@@ -3647,11 +3907,12 @@ export class Narrator implements NarratorInterface {
 		const hasRival =
 			buckets.some((bucket) => bucket !== expectedKey) ||
 			this.#hasRefusalCue(topLevelClauses, refusedStem) ||
-			this.#hasSubruleContradiction(account, normalized)
+			this.#hasSubruleContradiction(definition, account, normalized, fields)
 		return combineReadbackPolarity(hasExpected, hasRival)
 	}
 
 	#readProgramPolarity(
+		definition: FamilyProgram,
 		result: FamilyProgramResult,
 		account: Account,
 		verdictClauses: readonly ReadbackClause[],
@@ -3699,7 +3960,7 @@ export class Narrator implements NarratorInterface {
 			statusBuckets.some((bucket) => bucket !== expectedStatus) ||
 			dispositionRival ||
 			this.#hasRefusalCue(topLevelClauses, refusedStem) ||
-			this.#hasSubruleContradiction(account, normalized)
+			this.#hasSubruleContradiction(definition, account, normalized, fields)
 		return combineReadbackPolarity(hasExpected, hasRival)
 	}
 

@@ -5967,5 +5967,179 @@ describe('Narrator', () => {
 			expect(verified.polarity).toBe('inverted')
 			expect(verified.values.unexpected).toEqual([-70])
 		})
+
+		it('detects numeric value swaps written with unrecognized natural verbs', () => {
+			const narrator = new Narrator({
+				glossary: { labels: { age: 'Age', score: 'credit score' } },
+			})
+			const definition = createLogicalDefinition('credit', 'Credit policy', [
+				createRule(
+					'standing',
+					[createAtom('age', 'from', 18), createAtom('score', 'from', 640)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Applicant standing' },
+				),
+			])
+			const subject = { age: 25, score: 720 }
+			const result = REASON.reason(subject, definition)
+			const swapped = narrator.verify(
+				'Credit policy holds: Age reaches 720 while credit score stands at 25',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(swapped.passed).toBe(false)
+			expect(swapped.values.swaps.map((entry) => [entry.field, entry.actual, entry.peer])).toEqual([
+				['age', 720, 'score'],
+				['score', 25, 'age'],
+			])
+
+			const singleClauseSwap = narrator.verify(
+				'Credit policy holds: Age totaled 720 with credit score recorded as 25',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(singleClauseSwap.passed).toBe(false)
+			expect(
+				singleClauseSwap.values.swaps.map((entry) => [entry.field, entry.actual, entry.peer]),
+			).toEqual([
+				['age', 720, 'score'],
+				['score', 25, 'age'],
+			])
+
+			const cleanFreeVerb = narrator.verify(
+				'Credit policy holds: Age reaches 25 while credit score stands at 720',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(cleanFreeVerb.passed).toBe(true)
+			expect(cleanFreeVerb.values.swaps).toEqual([])
+		})
+
+		it('rejects multi-number clauses that establish zero verified label-to-number links', () => {
+			const narrator = new Narrator({
+				glossary: { labels: { age: 'Age', score: 'credit score' } },
+			})
+			const definition = createLogicalDefinition('credit', 'Credit policy', [
+				createRule(
+					'standing',
+					[createAtom('age', 'from', 18), createAtom('score', 'from', 640)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Applicant standing' },
+				),
+			])
+			const subject = { age: 25, score: 720 }
+			const result = REASON.reason(subject, definition)
+			const unverified = narrator.verify(
+				'Credit policy holds: Age exceeded 640 near 720 while credit score exceeded 18 near 25',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(unverified.passed).toBe(false)
+			expect(unverified.values.swaps.length).toBeGreaterThanOrEqual(2)
+		})
+
+		it('detects subrule contradictions even when rule verdicts are fronted', () => {
+			const narrator = new Narrator({
+				lexicon: {
+					frames: {
+						'rule.settled': '{{verdict}}: {{name}}',
+						'rule.because': '{{verdict}} under {{name}}: {{reasons}}',
+					},
+					verdicts: { met: 'Approved', unmet: 'Rejected', unread: 'Undecided' },
+					rules: { met: 'Approved', unmet: 'Rejected', unread: 'Undecided' },
+				},
+				glossary: { labels: { age: 'Applicant age', score: 'Credit score' } },
+			})
+			const definition = createLogicalDefinition('loan', 'Loan review', [
+				createRule(
+					'credit',
+					[createAtom('score', 'from', 640)],
+					createAtom('credit', 'equals', true),
+					{
+						name: 'credit policy',
+					},
+				),
+				createRule(
+					'grant',
+					[createAtom('credit', 'equals', true), createAtom('age', 'from', 21)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Final grant' },
+				),
+			])
+			const subject = { age: 25, score: 720 }
+			const result = REASON.reason(subject, definition)
+			const cleanText = renderAccount(narrator.narrate(definition, result))
+			expect(narrator.verify(cleanText, definition, result, { subject }).passed).toBe(true)
+
+			const frontedContradiction = narrator.verify(
+				'Approved: Loan review\nRejected under credit policy: Credit score is 720 and Applicant age is 25',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(frontedContradiction.passed).toBe(false)
+			expect(frontedContradiction.polarity).toBe('ambiguous')
+		})
+
+		it('rejects all non-copula free-verb swap mutations and fronted subrule contradictions with zero false passes', () => {
+			const narrator = new Narrator({
+				glossary: { labels: { age: 'Age', score: 'credit score' } },
+			})
+			const definition = createLogicalDefinition('credit', 'Credit policy', [
+				createRule(
+					'age-rule',
+					[createAtom('age', 'from', 18)],
+					createAtom('adult', 'equals', true),
+					{
+						name: 'age requirement',
+					},
+				),
+				createRule(
+					'standing',
+					[createAtom('adult', 'equals', true), createAtom('score', 'from', 640)],
+					createAtom('approved', 'equals', true),
+					{ name: 'credit standing' },
+				),
+			])
+			const subject = { age: 25, score: 720 }
+			const result = REASON.reason(subject, definition)
+			const verbs = ['reaches', 'stands at', 'is recorded as', 'totaled', 'dropped to'] as const
+			const joiners = ['while', 'and', 'with', ','] as const
+			const swapSentences = verbs.flatMap((firstVerb) =>
+				verbs.flatMap((secondVerb) =>
+					joiners.map(
+						(joiner) =>
+							`Credit policy holds: Age ${firstVerb} 720 ${joiner} credit score ${secondVerb} 25`,
+					),
+				),
+			)
+			const missedSwaps = swapSentences.filter((sentence) => {
+				const outcome = narrator.verify(sentence, definition, result, { subject })
+				return (
+					outcome.passed ||
+					!outcome.values.swaps.some((swap) => swap.field === 'age' && swap.peer === 'score') ||
+					!outcome.values.swaps.some((swap) => swap.field === 'score' && swap.peer === 'age')
+				)
+			})
+			expect(swapSentences).toHaveLength(100)
+			expect(missedSwaps).toEqual([])
+
+			const frontedContradictions = [
+				'Credit policy holds. Rejected under age requirement: Age is 25 and credit score is 720',
+				'Credit policy holds. Denied by age requirement: Age is 25 and credit score is 720',
+				'Credit policy holds. Failed: age requirement. Age is 25 and credit score is 720',
+				'Credit policy holds. Does not apply: age requirement. Age is 25 and credit score is 720',
+				'Credit policy holds. Unmet: age requirement. Age is 25 and credit score is 720',
+			]
+			const missedContradictions = frontedContradictions.filter((sentence) => {
+				const outcome = narrator.verify(sentence, definition, result, { subject })
+				return outcome.passed || outcome.polarity !== 'ambiguous'
+			})
+			expect(missedContradictions).toEqual([])
+		})
 	})
 })
