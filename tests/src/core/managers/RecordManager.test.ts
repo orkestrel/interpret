@@ -1,5 +1,5 @@
 import type { RecordEventMap } from '@src/core'
-import { isInterpretError } from '@src/core'
+import { isInterpretError, RecordManager } from '@src/core'
 import { addInterpretNote, createInterpretNotes } from '../../../setup.js'
 import { describe, expect, it } from 'vitest'
 import { captureError, createRecorders } from '@orkestrel/test'
@@ -82,5 +82,72 @@ describe('RecordManager', () => {
 		notes.destroy()
 		notes.destroy()
 		expect(events.destroy.calls).toEqual([[]])
+	})
+
+	describe('option hygiene', () => {
+		it('refuses unknown keys, missing entity, non-records, and throwing getters with OPTIONS', () => {
+			const unknown = captureError(() => {
+				Reflect.construct(RecordManager, [{ entity: 'Note', unknown: true }])
+			})
+			expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+			const missing = captureError(() => {
+				Reflect.construct(RecordManager, [{}])
+			})
+			expect(isInterpretError(missing) && missing.code === 'OPTIONS').toBe(true)
+
+			for (const bad of ['invalid', null, 42, ['a'], undefined]) {
+				const nonRecord = captureError(() => {
+					Reflect.construct(RecordManager, [bad])
+				})
+				expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+			}
+
+			const throwing = captureError(
+				() =>
+					new RecordManager(
+						new Proxy(
+							{ entity: 'Note' },
+							{
+								get: (_target, key) => {
+									if (key === 'entity') throw new Error('boom')
+									return undefined
+								},
+							},
+						),
+					),
+			)
+			expect(isInterpretError(throwing) && throwing.code === 'OPTIONS').toBe(true)
+		})
+
+		it('reads each option property at most once through a getter proxy', () => {
+			const reads = { entity: 0, on: 0, error: 0 }
+			const on = {}
+			const options = new Proxy(
+				{ entity: 'Note', on, error: (): void => {} },
+				{
+					get: (target, key) => {
+						if (key === 'entity') {
+							reads.entity += 1
+							return target.entity
+						}
+						if (key === 'on') {
+							reads.on += 1
+							return target.on
+						}
+						if (key === 'error') {
+							reads.error += 1
+							return target.error
+						}
+						return undefined
+					},
+				},
+			)
+			const notes = new RecordManager(options)
+			expect(reads).toEqual({ entity: 1, on: 1, error: 1 })
+			notes.destroy()
+			const error = captureError(() => notes.count)
+			expect(isInterpretError(error) && error.message).toBe('Note manager has been destroyed')
+		})
 	})
 })

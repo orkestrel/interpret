@@ -171,6 +171,12 @@ import {
 	buildInterpretRecipe,
 	buildLifecycleScenarios,
 	buildMatchingCases,
+	buildOptionsCases,
+	buildProseCases,
+	buildQuestionCases,
+	buildReadbackCases,
+	buildRegisterCases,
+	buildSenseCases,
 	buildSymbolicNode,
 	combineExpressions,
 	createCallableInterpretContext,
@@ -2102,6 +2108,12 @@ describe('remaining setup helpers and matrix builders', () => {
 	it('builds exhaustive matrix cases and executes live Interpret lifecycle scenarios', async () => {
 		expect(buildMatchingCases(matchRecipe)).toHaveLength(16)
 		expect(buildClarifierCases(new Clarifier({ floor: 0.5 }))).toHaveLength(24)
+		expect(buildOptionsCases()).toHaveLength(11)
+		expect(buildRegisterCases()).toHaveLength(32)
+		expect(buildSenseCases()).toHaveLength(10)
+		expect(buildReadbackCases()).toHaveLength(11)
+		expect(buildProseCases()).toHaveLength(16)
+		expect(buildQuestionCases()).toHaveLength(11)
 		const scenarios = buildLifecycleScenarios()
 		expect(scenarios).toHaveLength(5)
 		const instances: Array<ReturnType<typeof buildCorpusInterpret>> = []

@@ -8,9 +8,10 @@ import type {
 	Interpretation,
 	SubjectManagerInterface,
 } from './types.js'
+import { pickDefined } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
-import { DEFAULT_INTERPRET_HISTORY } from './constants.js'
 import { InterpretError } from './errors.js'
+import { resolveInterpretContextOptions } from './helpers.js'
 import { DefinitionManager } from './managers/DefinitionManager.js'
 import { SubjectManager } from './managers/SubjectManager.js'
 
@@ -49,14 +50,14 @@ export class InterpretContext implements InterpretContextInterface {
 	#destroyed = false
 
 	constructor(options?: InterpretContextOptions) {
-		this.#session = options?.session
-		this.#history = Math.max(0, options?.history ?? DEFAULT_INTERPRET_HISTORY)
+		const resolved = resolveInterpretContextOptions(options)
+		this.#session = resolved.session
+		this.#history = resolved.history
 		this.#subjects = new SubjectManager()
 		this.#definitions = new DefinitionManager()
-		this.#emitter = new Emitter<InterpretContextEventMap>({
-			...(options?.on === undefined ? {} : { on: options.on }),
-			...(options?.error === undefined ? {} : { error: options.error }),
-		})
+		this.#emitter = new Emitter<InterpretContextEventMap>(
+			pickDefined({ on: resolved.on, error: resolved.error }),
+		)
 	}
 
 	get emitter(): EmitterInterface<InterpretContextEventMap> {

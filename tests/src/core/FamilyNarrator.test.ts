@@ -73,7 +73,7 @@ import {
 	formatField,
 	REASON_REFUSAL_CAUSES,
 } from '@orkestrel/reason'
-import { requireValue } from '@orkestrel/test'
+import { captureError, requireValue } from '@orkestrel/test'
 import {
 	DEFAULT_FORMATS,
 	DEFAULT_LEXICON,
@@ -88,6 +88,7 @@ import {
 	isFamilyQualificationResult,
 	isFamilyRating,
 	isFamilyRatingResult,
+	isInterpretError,
 	mergeLexicon,
 	Narrator,
 	renderAccount,
@@ -467,7 +468,7 @@ describe('FamilyNarrator', () => {
 			const rated = requireValue(RATED.find(([name]) => name === 'costly'))[1]
 			const account = FAMILY.narrate(RATING, rated)
 			expect(renderAccount(account, { detail: 'line' })).toBe(
-				'Booking rating gave no answer, because Deposit, Hold: Deposit had to apply and did not',
+				'No total for Booking rating, because Deposit, Hold: Deposit had to apply and did not',
 			)
 			expect(renderAccount(account).split('\n').slice(-3)).toEqual([
 				'Deposit gave no answer',
@@ -696,6 +697,14 @@ describe('FamilyNarrator', () => {
 			expect(result.rating).toBeUndefined()
 			expect(renderAccount(FAMILY.narrate(definition, result), { detail: 'line' })).toBe(
 				'Booking program: not fully rated, because Room rent: The room cannot be rented after 18:00.; and Deposit: Guests without staff applies (staff on hand is 0, which is less than 1)',
+			)
+
+			const localizedNarrator = new Narrator({
+				lexicon: { prose: { ...DEFAULT_LEXICON.prose, because: 'car' } },
+			})
+			const partialRated = createRater().rate(RATING, requireValue(FAMILY_RATINGS.costly).subject)
+			expect(localizedNarrator.narrate(RATING, partialRated).lines[0]?.summary).toContain(
+				'No total for Booking rating, car ',
 			)
 		})
 
@@ -1284,10 +1293,12 @@ describe('FamilyNarrator', () => {
 		})
 
 		it.each(RATED)('states the total only where the rater gave one for %s', (name, result) => {
-			const { total } = requireValue(FAMILY_RATINGS[name])
+			const { total, faults } = requireValue(FAMILY_RATINGS[name])
 			expect(FAMILY.narrate(RATING, result).lines[0]?.text).toBe(
 				total === undefined
-					? 'Booking rating gave no answer'
+					? faults.length === 0
+						? 'No total for Booking rating'
+						: 'Booking rating gave no answer'
 					: `Booking rating: $${String(total)}.00`,
 			)
 		})
@@ -2430,6 +2441,74 @@ describe('FamilyNarrator', () => {
 				],
 			})
 			expect(account.lines[1]).toMatchObject({ text: 'Referral: Deep applies', lines: [] })
+		})
+	})
+
+	describe('glossary guides, partial ratings, and option hygiene', () => {
+		it('applies glossary.guides across qualification, rating, and program guides while keeping slot suppression', () => {
+			const glossary: Glossary = {
+				...GLOSSARY,
+				guides: {
+					rating: 'Custom rating guide.',
+					rent: 'Custom rent line guide.',
+					qualification: 'Custom qualification guide.',
+					afterhours: 'Custom after-hours ruling guide.',
+					closing: 'Custom closing notice.',
+					fee: 'Slotted {{room}} suppressed.',
+				},
+			}
+			const family = new FamilyNarrator(new Narrator({ glossary }), { glossary, units: UNITS })
+			const ratingFull = renderAccount(family.describe(RATING), { detail: 'full' }).split('\n')
+			expect(ratingFull).toContain('  Custom rating guide.')
+			expect(ratingFull).toContain('  Custom rent line guide.')
+			expect(ratingFull.some((line) => line.includes('{{') || line.includes('Slotted'))).toBe(false)
+
+			const qualFull = renderAccount(family.describe(QUALIFICATION), { detail: 'full' }).split('\n')
+			expect(qualFull).toContain('  Custom qualification guide.')
+			expect(qualFull).toContain('  Custom after-hours ruling guide.')
+
+			const progFull = renderAccount(family.describe(PROGRAM), { detail: 'full' }).split('\n')
+			expect(progFull).toContain('Notice: Custom closing notice.')
+			expect(progFull.some((line) => line.includes('{{'))).toBe(false)
+		})
+
+		it('distinguishes result.partial from result.refused on ratings', () => {
+			const costly = requireValue(RATED.find(([name]) => name === 'costly'))[1]
+			const partial = FAMILY.narrate(RATING, costly)
+			expect(partial.lines[0]?.text).toBe('No total for Booking rating')
+			expect(partial.lines[0]?.summary).toBe(
+				'No total for Booking rating, because Deposit, Hold: Deposit had to apply and did not',
+			)
+
+			const noroom = requireValue(RATED.find(([name]) => name === 'noroom'))[1]
+			const faulted = FAMILY.narrate(RATING, noroom)
+			expect(faulted.lines[0]?.text).toBe('Booking rating gave no answer')
+
+			const plainFamily = new FamilyNarrator(
+				new Narrator({ register: 'plain', glossary: GLOSSARY }),
+				{
+					glossary: GLOSSARY,
+					units: UNITS,
+				},
+			)
+			const plainPartial = plainFamily.narrate(RATING, costly)
+			expect(plainPartial.lines[0]?.text).toBe('No total for Booking rating')
+			expect(plainPartial.lines[0]?.summary).toBe(
+				'No total for Booking rating, because Deposit, Hold: Deposit had to apply and did not',
+			)
+		})
+
+		it('rejects unknown keys and invalid option bags on FamilyNarrator with OPTIONS', () => {
+			const narrator = new Narrator()
+			const unknownErr = captureError(() => {
+				Reflect.construct(FamilyNarrator, [narrator, { unknown: true }])
+			})
+			expect(isInterpretError(unknownErr) && unknownErr.code).toBe('OPTIONS')
+
+			const badUnitsErr = captureError(() => {
+				Reflect.construct(FamilyNarrator, [narrator, { units: ['money'] }])
+			})
+			expect(isInterpretError(badUnitsErr) && badUnitsErr.code).toBe('OPTIONS')
 		})
 	})
 })

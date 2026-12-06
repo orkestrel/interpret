@@ -6,10 +6,10 @@ import type {
 	RecordManagerOptions,
 	RecordStamp,
 } from '../types.js'
-import { isString } from '@orkestrel/contract'
+import { isString, pickDefined } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
 import { InterpretError } from '../errors.js'
-import { digestValue } from '../helpers.js'
+import { digestValue, resolveRecordManagerOptions } from '../helpers.js'
 
 /**
  * Implements the shared registry engine behind every record manager in this module — it
@@ -62,11 +62,11 @@ export class RecordManager<TValue, TRecord extends RecordStamp> implements Recor
 	#destroyed = false
 
 	constructor(options: RecordManagerOptions) {
-		this.#entity = options.entity
-		this.#emitter = new Emitter<RecordEventMap>({
-			...(options.on === undefined ? {} : { on: options.on }),
-			...(options.error === undefined ? {} : { error: options.error }),
-		})
+		const resolved = resolveRecordManagerOptions(options)
+		this.#entity = resolved.entity
+		this.#emitter = new Emitter<RecordEventMap>(
+			pickDefined({ on: resolved.on, error: resolved.error }),
+		)
 	}
 
 	get emitter(): EmitterInterface<RecordEventMap> {

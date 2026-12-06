@@ -33,7 +33,7 @@ import {
 	SubjectManager,
 	RecipeManager,
 } from '@src/core'
-import { createRecorder, createRecorders } from '@orkestrel/test'
+import { captureError, createRecorder, createRecorders } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	buildFamilyQualification,
@@ -250,5 +250,233 @@ describe('createInterpretContext', () => {
 		context.add(buildInterpretation())
 		context.add(buildInterpretation())
 		expect(context.previous()).toHaveLength(2)
+	})
+})
+
+describe('factory option hygiene', () => {
+	it('enforces OPTIONS and single-read semantics on manager and context factories', () => {
+		for (const factory of [
+			createInterpretContext,
+			createRecipeManager,
+			createSubjectManager,
+			createDefinitionManager,
+		]) {
+			const unknown = captureError(() => {
+				Reflect.apply(factory, undefined, [{ unknown: true }])
+			})
+			expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+			for (const bad of ['invalid', null, 42, ['a']]) {
+				const nonRecord = captureError(() => {
+					Reflect.apply(factory, undefined, [bad])
+				})
+				expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+			}
+		}
+
+		for (const history of [Number.NaN, -1, 1.5]) {
+			const invalid = captureError(() => createInterpretContext({ history }))
+			expect(isInterpretError(invalid) && invalid.code === 'OPTIONS').toBe(true)
+		}
+
+		const contextReads = { session: 0, history: 0 }
+		const context = createInterpretContext(
+			new Proxy(
+				{ session: 's1', history: 2 },
+				{
+					get: (target, key) => {
+						if (key === 'session') {
+							contextReads.session += 1
+							return target.session
+						}
+						if (key === 'history') {
+							contextReads.history += 1
+							return target.history
+						}
+						return undefined
+					},
+				},
+			),
+		)
+		expect(contextReads).toEqual({ session: 1, history: 1 })
+		expect(context.session).toBe('s1')
+
+		const recipeReads = { recipes: 0 }
+		const recipes = createRecipeManager(
+			new Proxy(
+				{ recipes: [buildInterpretRecipe()] },
+				{
+					get: (target, key) => {
+						if (key === 'recipes') {
+							recipeReads.recipes += 1
+							return target.recipes
+						}
+						return undefined
+					},
+				},
+			),
+		)
+		expect(recipeReads.recipes).toBe(1)
+		expect(recipes.count).toBe(1)
+
+		const subjectReads = { subjects: 0 }
+		const subjects = createSubjectManager(
+			new Proxy(
+				{ subjects: [{ value: 1 }] },
+				{
+					get: (target, key) => {
+						if (key === 'subjects') {
+							subjectReads.subjects += 1
+							return target.subjects
+						}
+						return undefined
+					},
+				},
+			),
+		)
+		expect(subjectReads.subjects).toBe(1)
+		expect(subjects.count).toBe(1)
+
+		const definitionReads = { definitions: 0 }
+		const definition = createQuantitativeDefinition('d1', 'D1', [
+			createFactorGroup('total', 'sum', [createFieldFactor('value', 'value')]),
+		])
+		const definitions = createDefinitionManager(
+			new Proxy(
+				{ definitions: [definition] },
+				{
+					get: (target, key) => {
+						if (key === 'definitions') {
+							definitionReads.definitions += 1
+							return target.definitions
+						}
+						return undefined
+					},
+				},
+			),
+		)
+		expect(definitionReads.definitions).toBe(1)
+		expect(definitions.count).toBe(1)
+	})
+
+	it('enforces OPTIONS, context+history, and single-read semantics on createInterpret and stage factories', () => {
+		const unknown = captureError(() => {
+			Reflect.apply(createInterpret, undefined, [{ unknown: true }])
+		})
+		expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+		for (const bad of ['invalid', null, 42, ['a']]) {
+			const nonRecord = captureError(() => {
+				Reflect.apply(createInterpret, undefined, [bad])
+			})
+			expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+		}
+
+		const throwing = captureError(() =>
+			createInterpret(
+				new Proxy(
+					{ floor: 0.5 },
+					{
+						get: (_target, key) => {
+							if (key === 'floor') throw new Error('boom')
+							return undefined
+						},
+					},
+				),
+			),
+		)
+		expect(isInterpretError(throwing) && throwing.code === 'OPTIONS').toBe(true)
+
+		for (const history of [Number.NaN, -1, 1.5]) {
+			const invalid = captureError(() => createInterpret({ history }))
+			expect(isInterpretError(invalid) && invalid.code === 'OPTIONS').toBe(true)
+		}
+
+		const conflict = captureError(() =>
+			createInterpret({ context: createInterpretContext(), history: 4 }),
+		)
+		expect(isInterpretError(conflict) && conflict.code === 'OPTIONS').toBe(true)
+
+		const interpretReads = { floor: 0, history: 0 }
+		const interpret = createInterpret(
+			new Proxy(
+				{ floor: 0.4, history: 2 },
+				{
+					get: (target, key) => {
+						if (key === 'floor') {
+							interpretReads.floor += 1
+							return target.floor
+						}
+						if (key === 'history') {
+							interpretReads.history += 1
+							return target.history
+						}
+						return undefined
+					},
+				},
+			),
+		)
+		expect(interpretReads).toEqual({ floor: 1, history: 1 })
+		interpret.destroy()
+
+		for (const stage of [createNormalizer, createExtractor, createClarifier, createFormatter]) {
+			const stageUnknown = captureError(() => {
+				Reflect.apply(stage, undefined, [{ unknown: true }])
+			})
+			expect(isInterpretError(stageUnknown) && stageUnknown.code === 'OPTIONS').toBe(true)
+
+			const stageNonRecord = captureError(() => {
+				Reflect.apply(stage, undefined, ['invalid'])
+			})
+			expect(isInterpretError(stageNonRecord) && stageNonRecord.code === 'OPTIONS').toBe(true)
+		}
+
+		const narrator = createNarrator()
+		const familyUnknown = captureError(() => {
+			Reflect.apply(createFamilyNarrator, undefined, [narrator, { unknown: true }])
+		})
+		expect(isInterpretError(familyUnknown) && familyUnknown.code === 'OPTIONS').toBe(true)
+	})
+
+	it('preserves OPTIONS, LEXICON, and GLOSSARY domains on createNarrator', () => {
+		const unknown = captureError(() => {
+			Reflect.apply(createNarrator, undefined, [{ unknown: true }])
+		})
+		expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+		const nonRecord = captureError(() => {
+			Reflect.apply(createNarrator, undefined, ['invalid'])
+		})
+		expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+
+		const throwingLexicon = captureError(() =>
+			createNarrator(
+				new Proxy(
+					{ locale: 'en-US' },
+					{
+						get: (_target, key) => {
+							if (key === 'locale') throw new Error('boom')
+							return undefined
+						},
+					},
+				),
+			),
+		)
+		expect(isInterpretError(throwingLexicon) && throwingLexicon.code === 'LEXICON').toBe(true)
+
+		const throwingGlossary = captureError(() =>
+			createNarrator(
+				new Proxy(
+					{ glossary: { labels: {} } },
+					{
+						get: (_target, key) => {
+							if (key === 'glossary') throw new Error('boom')
+							return undefined
+						},
+					},
+				),
+			),
+		)
+		expect(isInterpretError(throwingGlossary) && throwingGlossary.code === 'GLOSSARY').toBe(true)
 	})
 })

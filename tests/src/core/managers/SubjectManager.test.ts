@@ -86,4 +86,115 @@ describe('SubjectManager', () => {
 			expect(isInterpretError(error) && error.code === 'DESTROYED').toBe(true)
 		})
 	})
+
+	describe('option hygiene', () => {
+		it('refuses unknown keys, non-records, and throwing getters on construction with OPTIONS', () => {
+			const unknown = captureError(() => {
+				Reflect.construct(SubjectManager, [{ unknown: true }])
+			})
+			expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+			for (const bad of ['invalid', null, 42, ['a']]) {
+				const nonRecord = captureError(() => {
+					Reflect.construct(SubjectManager, [bad])
+				})
+				expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+			}
+
+			const throwing = captureError(
+				() =>
+					new SubjectManager(
+						new Proxy(
+							{ subjects: [] },
+							{
+								get: (_target, key) => {
+									if (key === 'subjects') throw new Error('boom')
+									return undefined
+								},
+							},
+						),
+					),
+			)
+			expect(isInterpretError(throwing) && throwing.code === 'OPTIONS').toBe(true)
+		})
+
+		it('reads constructor options at most once through a getter proxy', () => {
+			const reads = { subjects: 0, on: 0, error: 0 }
+			const on = {}
+			const options = new Proxy(
+				{ subjects: [{ age: 25 }], on, error: (): void => {} },
+				{
+					get: (target, key) => {
+						if (key === 'subjects') {
+							reads.subjects += 1
+							return target.subjects
+						}
+						if (key === 'on') {
+							reads.on += 1
+							return target.on
+						}
+						if (key === 'error') {
+							reads.error += 1
+							return target.error
+						}
+						return undefined
+					},
+				},
+			)
+			const manager = new SubjectManager(options)
+			expect(reads).toEqual({ subjects: 1, on: 1, error: 1 })
+			expect(manager.count).toBe(1)
+		})
+
+		it('validates add record options with OPTIONS and single-read semantics', () => {
+			const manager = new SubjectManager()
+
+			const unknown = captureError(() => {
+				Reflect.apply(manager.add, manager, [{ age: 25 }, { unknown: true }])
+			})
+			expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+			for (const bad of ['invalid', null, 42, ['a']]) {
+				const nonRecord = captureError(() => {
+					Reflect.apply(manager.add, manager, [{ age: 25 }, bad])
+				})
+				expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+			}
+
+			const throwing = captureError(() =>
+				manager.add(
+					{ age: 25 },
+					new Proxy(
+						{ id: 'x' },
+						{
+							get: (_target, key) => {
+								if (key === 'id') throw new Error('boom')
+								return undefined
+							},
+						},
+					),
+				),
+			)
+			expect(isInterpretError(throwing) && throwing.code === 'OPTIONS').toBe(true)
+
+			const reads = { id: 0 }
+			const record = manager.add(
+				{ age: 25 },
+				new Proxy(
+					{ id: 'custom-subject' },
+					{
+						get: (target, key) => {
+							if (key === 'id') {
+								reads.id += 1
+								return target.id
+							}
+							return undefined
+						},
+					},
+				),
+			)
+			expect(reads.id).toBe(1)
+			expect(record.id).toBe('custom-subject')
+		})
+	})
 })

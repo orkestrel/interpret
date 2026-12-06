@@ -7,7 +7,8 @@ import type {
 	SubjectManagerOptions,
 	SubjectRecord,
 } from '../types.js'
-import { isString } from '@orkestrel/contract'
+import { isString, pickDefined } from '@orkestrel/contract'
+import { resolveRecordOptions, resolveSubjectManagerOptions } from '../helpers.js'
 import { RecordManager } from './RecordManager.js'
 
 /**
@@ -40,12 +41,15 @@ export class SubjectManager implements SubjectManagerInterface {
 	#counter = 0
 
 	constructor(options?: SubjectManagerOptions) {
+		const resolved = resolveSubjectManagerOptions(options)
 		this.#records = new RecordManager<Subject, SubjectRecord>({
 			entity: 'Subject',
-			...(options?.on === undefined ? {} : { on: options.on }),
-			...(options?.error === undefined ? {} : { error: options.error }),
+			...pickDefined({
+				on: resolved.on,
+				error: resolved.error,
+			}),
 		})
-		for (const subject of options?.subjects ?? []) this.add(subject)
+		for (const subject of resolved.subjects ?? []) this.add(subject)
 	}
 
 	get emitter(): EmitterInterface<SubjectManagerEventMap> {
@@ -69,7 +73,8 @@ export class SubjectManager implements SubjectManagerInterface {
 	}
 
 	add(subject: Subject, options?: RecordOptions): SubjectRecord {
-		return this.#records.add(options?.id ?? this.#mint(), subject, (stamp, value) => ({
+		const resolved = resolveRecordOptions(options)
+		return this.#records.add(resolved.id ?? this.#mint(), subject, (stamp, value) => ({
 			id: stamp.id,
 			subject: value,
 			version: stamp.version,

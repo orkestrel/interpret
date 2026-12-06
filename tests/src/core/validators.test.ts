@@ -45,12 +45,16 @@ import {
 	isFramePool,
 	isGlossary,
 	isNarratorRegister,
+	isProseKey,
+	isProseLayout,
+	isProseOptions,
 	isReadbackResult,
 	isReadbackScalar,
 	isIntent,
 	isInterpretation,
 	isLexiconInput,
 	isProvenance,
+	isRuleSense,
 	isStageFailure,
 	isStageRecord,
 	isRecipe,
@@ -1332,5 +1336,29 @@ describe('isFramePool', () => {
 				},
 			}),
 		).toBe(false)
+	})
+})
+
+describe('prose and sense validators', () => {
+	it('accepts RuleSense, ProseLayout, ProseKey, and ProseOptions and rejects extra keys', () => {
+		expect(isRuleSense('requirement')).toBe(true)
+		expect(isRuleSense('breach')).toBe(true)
+		expect(isRuleSense('other')).toBe(false)
+		expect(isProseLayout('sentence')).toBe(true)
+		expect(isProseLayout('paragraph')).toBe(true)
+		expect(isProseLayout('outline')).toBe(false)
+		expect(isProseKey('because')).toBe(true)
+		expect(isProseKey('unknown')).toBe(false)
+		expect(isProseOptions({})).toBe(true)
+		expect(isProseOptions({ detail: 'line', layout: 'sentence' })).toBe(true)
+		expect(isProseOptions({ detail: 'bad' })).toBe(false)
+		expect(isProseOptions({ layout: 'paragraph', extra: true })).toBe(false)
+	})
+
+	it('accepts Recipe with optional keywords and rejects malformed keywords', () => {
+		const valid = buildInterpretRecipe({ keywords: ['mortgage', 'home'] })
+		expect(isRecipe(valid)).toBe(true)
+		expect(isRecipe({ ...valid, keywords: 'mortgage' })).toBe(false)
+		expect(isRecipe({ ...valid, keywords: [42] })).toBe(false)
 	})
 })

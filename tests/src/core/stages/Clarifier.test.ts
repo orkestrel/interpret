@@ -8,7 +8,7 @@ import {
 } from '@orkestrel/contract'
 import { createConstant, createOperation, createVariable } from '@orkestrel/reason'
 import { buildSubject, Clarifier, isInterpretError, Narrator } from '@src/core'
-import { captureError } from '@orkestrel/test'
+import { captureError, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	buildCarriedEntity,
@@ -618,7 +618,7 @@ describe('Clarifier', () => {
 			expect(result.ambiguities).toEqual([
 				{
 					field: 'value',
-					question: 'What is your value?',
+					question: 'What is the value for value?',
 					candidates: [],
 					required: true,
 					fault: { reason: 'missing', path: ['value'], expected: 'number' },
@@ -684,7 +684,12 @@ describe('Clarifier', () => {
 				{ name: 'value', value: 42, provenance: { category: 'extracted' }, confidence: 0.7 },
 			]
 			expect(clarifier.clarify(fresh, recipe, undefined, intent).ambiguities).toEqual([
-				{ field: 'value', question: 'What is your value?', candidates: [], required: true },
+				{
+					field: 'value',
+					question: 'What is the value for value?',
+					candidates: [],
+					required: true,
+				},
 			])
 		})
 
@@ -696,7 +701,12 @@ describe('Clarifier', () => {
 			})
 			const result = clarifier.clarify([], recipe, undefined, intent, [24, 36])
 			expect(result.ambiguities).toEqual([
-				{ field: 'term', question: 'What is your term?', candidates: ['24', '36'], required: true },
+				{
+					field: 'term',
+					question: 'Should term stay 12, or is it one of 24 or 36?',
+					candidates: ['24', '36'],
+					required: true,
+				},
 			])
 		})
 
@@ -710,7 +720,7 @@ describe('Clarifier', () => {
 			expect(result.ambiguities).toEqual([
 				{
 					field: 'age',
-					question: 'What is your age?',
+					question: 'What is the value for age?',
 					candidates: ['30'],
 					required: true,
 					fault: { reason: 'missing', path: ['age'], expected: 'number' },
@@ -765,6 +775,92 @@ describe('Clarifier', () => {
 			const result = clarifier.clarify(fresh, recipe, undefined, intent)
 			expect(result.ambiguities).toEqual([])
 		})
+
+		it('prefers glossary.questions over shape description, then ambiguity.entity with narrator label', () => {
+			const narrator = new Narrator({
+				glossary: {
+					labels: { age: 'applicant age', zip: 'postal code' },
+					questions: { age: 'How old is the applicant?' },
+				},
+			})
+			const clarifier = new Clarifier({ narrator })
+			const recipe = buildInterpretRecipe({
+				mappings: [
+					{ entity: 'age', aliases: [], field: 'age' },
+					{ entity: 'rate', aliases: [], field: 'rate' },
+					{ entity: 'zip', aliases: [], field: 'zip' },
+				],
+				shape: objectShape({
+					age: numberShape({ description: 'Ignored schema description' }),
+					rate: numberShape({ description: 'What rate applies?' }),
+					zip: numberShape(),
+				}),
+			})
+			const result = clarifier.clarify([], recipe, undefined, intent)
+			expect(result.ambiguities.map((ambiguity) => ambiguity.question)).toEqual([
+				'How old is the applicant?',
+				'What rate applies?',
+				'What is the value for postal code?',
+			])
+		})
+
+		it('prefixes a non-missing fault with ambiguity.fault and quarantines the faulted entity out of entities', () => {
+			const narrator = new Narrator({ glossary: { labels: { age: 'applicant age' } } })
+			const clarifier = new Clarifier({ narrator })
+			const recipe = buildInterpretRecipe({
+				mappings: [{ entity: 'age', aliases: [], field: 'age' }],
+				shape: objectShape({ age: numberShape({ min: 18, max: 120 }) }),
+			})
+			const fresh: readonly Entity[] = [
+				{ name: 'age', value: 200, provenance: { category: 'extracted' }, confidence: 1 },
+			]
+			const result = clarifier.clarify(fresh, recipe, undefined, intent)
+			expect(result.entities).toEqual(fresh)
+			expect(result.ambiguities).toHaveLength(1)
+			const ambiguity = result.ambiguities[0]
+			expect(ambiguity?.fault?.reason).toBe('constraint')
+			const fault = requireValue(ambiguity?.fault)
+			expect(ambiguity?.question).toBe(
+				narrator.line('ambiguity.fault', {
+					fault: narrator.explain(fault),
+					question: narrator.line('ambiguity.entity', {
+						entity: 'age',
+						label: narrator.label('age'),
+					}),
+				}),
+			)
+		})
+
+		it('suppresses missing on a computed target when an input carries an active fault, and keeps it once inputs are clear', () => {
+			const clarifier = new Clarifier()
+			const recipe = buildInterpretRecipe({
+				mappings: [{ entity: 'a', aliases: [], field: 'a' }],
+				computations: [
+					{
+						field: 'b',
+						expression: createOperation('divide', createVariable('a'), createConstant(0)),
+					},
+				],
+				shape: objectShape({ a: numberShape(), b: numberShape() }),
+			})
+			const missingInput = clarifier.clarify([], recipe, undefined, intent)
+			expect(missingInput.ambiguities.map((ambiguity) => ambiguity.field)).toEqual(['a'])
+
+			const clearInput = clarifier.clarify(
+				[{ name: 'a', value: 10, provenance: { category: 'extracted' }, confidence: 1 }],
+				recipe,
+				undefined,
+				intent,
+			)
+			expect(clearInput.ambiguities.map((ambiguity) => ambiguity.field)).toEqual([['b']])
+		})
+	})
+
+	it('refuses unknown keys, invalid floors, and non-record option bags with OPTIONS', () => {
+		for (const bad of [{ extra: true }, 'bad', { floor: 2 }, { floor: -0.1 }, { narrator: {} }]) {
+			const refused = captureError(() => Reflect.construct(Clarifier, [bad]))
+			expect(isInterpretError(refused) && refused.code).toBe('OPTIONS')
+		}
 	})
 
 	it('is deterministic across repeated calls', () => {
@@ -885,5 +981,18 @@ describe('Clarifier — what carries, and what a computation reads', () => {
 		const result = clarifier.clarify([], recipe, undefined, intent)
 		expect(result.ambiguities).toEqual([])
 		expect(result.entities[0]?.field).toBe('age')
+	})
+
+	it('keeps ambiguities on cyclic computations instead of suppressing all members of the cycle', () => {
+		const clarifier = new Clarifier()
+		const recipe = buildInterpretRecipe({
+			computations: [
+				{ field: 'x', expression: createOperation('add', createVariable('y'), createConstant(1)) },
+				{ field: 'y', expression: createOperation('add', createVariable('x'), createConstant(1)) },
+			],
+			shape: objectShape({ x: numberShape(), y: numberShape() }),
+		})
+		const result = clarifier.clarify([], recipe, undefined, intent)
+		expect(result.ambiguities.map((ambiguity) => ambiguity.field)).toEqual([['x'], ['y']])
 	})
 })

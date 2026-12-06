@@ -1,4 +1,3 @@
-import type { CheckState } from '@orkestrel/reason'
 import type {
 	AccountRole,
 	FrameName,
@@ -12,8 +11,11 @@ import type {
 	NumberForeign,
 	NumberUnreadable,
 	NumberRefusalReason,
+	ProseKey,
+	ProseLayout,
 	ProvenanceCategory,
 	ReadbackPolarity,
+	RuleSense,
 } from './types.js'
 
 // Frozen default data for the interprets module — the sole home for its
@@ -85,14 +87,105 @@ export const NEGATION_PATTERN = /\b(?:not|no|never|neither|nor|cannot)\b|n['’]
 export const NUMBER_PATTERN = /(?:\$\s*)?(\d+(?:,\d{3})*(?:\.\d+)?)\s*%?/g
 
 /**
- * Holds the neutral built-in contraction expansions for `Normalizer` — small on
- * purpose; callers merge their own map over this one.
+ * Holds the neutral built-in contraction expansions for `Normalizer`. Callers extend or replace
+ * this map through `NormalizerOptions`.
  */
 export const DEFAULT_CONTRACTIONS: Readonly<Record<string, string>> = Object.freeze({
 	"can't": 'cannot',
 	"won't": 'will not',
 	"it's": 'it is',
 	"don't": 'do not',
+	"doesn't": 'does not',
+	"didn't": 'did not',
+	"isn't": 'is not',
+	"aren't": 'are not',
+	"wasn't": 'was not',
+	"weren't": 'were not',
+	"hasn't": 'has not',
+	"haven't": 'have not',
+	"hadn't": 'had not',
+	"wouldn't": 'would not',
+	"couldn't": 'could not',
+	"shouldn't": 'should not',
+	"mustn't": 'must not',
+	"mightn't": 'might not',
+	"needn't": 'need not',
+	"i'm": 'i am',
+	"you're": 'you are',
+	"we're": 'we are',
+	"they're": 'they are',
+	"i've": 'i have',
+	"you've": 'you have',
+	"we've": 'we have',
+	"they've": 'they have',
+	"i'll": 'i will',
+	"you'll": 'you will',
+	"he'll": 'he will',
+	"she'll": 'she will',
+	"it'll": 'it will',
+	"we'll": 'we will',
+	"they'll": 'they will',
+	"that'll": 'that will',
+	"there'll": 'there will',
+	"who'll": 'who will',
+	"what'll": 'what will',
+	"shan't": 'shall not',
+	"let's": 'let us',
+})
+
+/** Maps general English speech-act verbs to the eleven canonical {@link Extractor} action names. */
+export const DEFAULT_ACTIONS: Readonly<Record<string, string>> = Object.freeze({
+	calculate: 'calculate',
+	compute: 'calculate',
+	estimate: 'calculate',
+	quote: 'quote',
+	check: 'check',
+	verify: 'check',
+	validate: 'check',
+	audit: 'check',
+	inspect: 'check',
+	evaluate: 'evaluate',
+	assess: 'evaluate',
+	determine: 'evaluate',
+	review: 'evaluate',
+	qualify: 'qualify',
+	eligible: 'qualify',
+	eligibility: 'qualify',
+	create: 'create',
+	make: 'create',
+	build: 'create',
+	start: 'create',
+	update: 'update',
+	change: 'update',
+	modify: 'update',
+	adjust: 'update',
+	remove: 'remove',
+	delete: 'remove',
+	drop: 'remove',
+	find: 'find',
+	lookup: 'find',
+	search: 'find',
+	get: 'find',
+	show: 'find',
+	compare: 'compare',
+	explain: 'explain',
+	describe: 'explain',
+	why: 'explain',
+})
+
+/** Maps each canonical {@link Extractor} action name to its capitalized prompt display verb. */
+export const DEFAULT_VERBS: Readonly<Record<string, string>> = Object.freeze({
+	calculate: 'Calculate',
+	quote: 'Quote',
+	check: 'Check',
+	evaluate: 'Evaluate',
+	qualify: 'Qualify',
+	create: 'Create',
+	update: 'Update',
+	remove: 'Remove',
+	find: 'Find',
+	compare: 'Compare',
+	explain: 'Explain',
 })
 
 /**
@@ -114,6 +207,11 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 	}),
 	checks: Object.freeze({ met: 'met', unmet: 'not met', unread: 'not known' }),
 	rules: Object.freeze({
+		met: 'applies',
+		unmet: 'does not apply',
+		unread: 'cannot be decided',
+	}),
+	breaches: Object.freeze({
 		met: 'applies',
 		unmet: 'does not apply',
 		unread: 'cannot be decided',
@@ -216,6 +314,10 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 		unanchored: '{{text}} was not taken, because it could not be tied to a value',
 		collection: '{{text}} was not taken, because another number in the same list was not',
 	}),
+	neighbors: Object.freeze({
+		before: '{{text}} was not taken, because {{word}} comes before it and makes it uncertain',
+		after: '{{text}} was not taken, because {{word}} follows it and makes it uncertain',
+	}),
 	unreadables: Object.freeze({
 		undeclared: 'it is not written as a plain number',
 		fraction: 'it is a fraction',
@@ -276,8 +378,62 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 	}),
 	values: Object.freeze({ true: 'true', false: 'false', null: 'none' }),
 	joins: Object.freeze({ reasons: '; ', last: '; and ', steps: ', then ', terms: ', ' }),
+	prose: Object.freeze({
+		stop: '.',
+		because: 'because',
+		also: 'In addition,',
+		contrast: 'However,',
+		lead: 'Here,',
+		pair: 'and',
+		last: ', and',
+	}),
+	cues: Object.freeze({
+		met: Object.freeze([
+			'holds',
+			'passed',
+			'passes',
+			'approved',
+			'qualified',
+			'eligible',
+			'applies',
+			'applied',
+			'satisfied',
+			'accepted',
+			'granted',
+			'cleared',
+			'confirmed',
+			'permitted',
+		]),
+		unmet: Object.freeze([
+			'does not hold',
+			'did not hold',
+			'never holds',
+			'fails to hold',
+			'not hold',
+			'fails',
+			'failed',
+			'rejected',
+			'denied',
+			'ineligible',
+			'not eligible',
+			'unmet',
+			'not met',
+			'does not apply',
+			'did not apply',
+			'not apply',
+			'declined',
+			'unsatisfied',
+			'barred',
+			'excluded',
+			'breached',
+			'exceeded',
+			'violated',
+		]),
+		unread: Object.freeze(['cannot be decided', 'gave no answer', 'undecided']),
+	}),
 	frames: Object.freeze({
 		'fact.equal': '{{label}} is {{actual}}',
+		'fact.required': '{{label}} is {{actual}}, and must be {{expected}}',
 		'fact.compared': '{{label}} is {{actual}}, which {{comparison}} {{expected}}',
 		'fact.listed': '{{label}} is {{actual}}, which {{comparison}} the {{count}} listed',
 		'fact.unread': '{{label}} is {{missing}}',
@@ -314,6 +470,7 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 		'rule.because': '{{name}} {{verdict}}, because {{reasons}}',
 		'rule.condition': '{{name}} applies when {{condition}}',
 		'result.refused': '{{name}} gave no answer',
+		'result.partial': 'No total for {{name}}',
 		'result.because': '{{name}} gave no answer, because {{reasons}}',
 		'result.count': 'Rules of {{name}} that apply: {{met}} of {{total}}',
 		'result.applied': 'Rules of {{name}} that apply: {{met}} of {{total}} ({{rules}})',
@@ -363,7 +520,9 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 		'prompt.entities': ' with {{fields}}',
 		'prompt.defaults': ' (defaults: {{fields}})',
 		'prompt.ambiguities': ' needed: {{questions}}',
-		'ambiguity.entity': 'What is your {{entity}}?',
+		'ambiguity.entity': 'What is the value for {{label}}?',
+		'ambiguity.fault': '{{fault}}. {{question}}',
+		'ambiguity.default': 'Should {{label}} stay {{default}}, or is it one of {{candidates}}?',
 		'ambiguity.intent': 'Which domain and action did you mean?',
 		'ambiguity.confidence': 'Which did you mean? The intent was too weak to act on.',
 	}),
@@ -416,10 +575,58 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
 			unmet: 'is not met',
 			unread: 'cannot be decided',
 		}),
+		breaches: Object.freeze({
+			met: 'is triggered',
+			unmet: 'is not triggered',
+			unread: 'cannot be decided',
+		}),
 		verdicts: Object.freeze({
 			met: 'passes',
 			unmet: 'does not pass',
 			unread: 'cannot be decided',
+		}),
+		neighbors: Object.freeze({
+			before: '{{text}} was not read, because {{word}} precedes it',
+			after: '{{text}} was not read, because {{word}} follows it',
+		}),
+		prose: Object.freeze({
+			stop: '.',
+			because: 'because',
+			also: 'In addition,',
+			contrast: 'However,',
+			lead: 'Here,',
+			pair: 'and',
+			last: ', and',
+		}),
+		frames: Object.freeze({
+			'fact.required': '{{label}} is {{actual}}, but must be {{expected}}',
+			'fault.type': '{{label}} is {{received}}, but it must be {{expected}}',
+			'fault.constraint': '{{label}} is {{received}}, but it must be {{constraint}}',
+			'fault.length': '{{label}} must have {{constraint}}',
+			'refusal.unreadable': '{{text}} was not read because {{cause}}',
+			'refusal.field': '{{refusal}} while reading {{label}}',
+			'result.partial': 'No total for {{name}}',
+			'result.value': 'The result for {{name}} is {{value}}',
+			'worksheet.group': 'Group {{name}} contributes {{value}}',
+			'worksheet.factor': 'Factor {{name}} gives {{value}}',
+			'worksheet.applied': '{{name}} is applied',
+			'worksheet.unapplied': '{{name}} is not applied',
+			'worksheet.blocked': '{{name}} did not run because {{reasons}}',
+			'worksheet.empty': '{{name}} produced no value',
+			'worksheet.raw': 'Base value before adjustments is {{value}}',
+			'worksheet.base': 'Base of {{value}} added to the total',
+			'worksheet.weight': 'Weighted by {{value}}',
+			'worksheet.bounds': 'Bounded by {{bounds}}',
+			'worksheet.fallback': 'Fallback value of {{value}} used',
+			'source.static': 'Fixed at {{value}}',
+			'source.field': 'Read from {{label}}',
+			'source.lookup': 'Looked up by {{label}}',
+			'source.range': 'Matched by range on {{label}}',
+			'source.missed': 'No table entry matched {{label}}',
+			'source.fallback': 'Fallback used because no entry matched {{label}}',
+			'deduction.rule': '{{conclusion}}, because {{premises}}',
+			'deduction.confidence': 'Confidence {{confidence}}',
+			'prompt.ambiguities': '. Needed: {{questions}}',
 		}),
 	}),
 	concise: Object.freeze({
@@ -434,12 +641,50 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
 			unmet: 'unmet',
 			unread: 'undecided',
 		}),
+		breaches: Object.freeze({
+			met: 'triggered',
+			unmet: 'clear',
+			unread: 'undecided',
+		}),
 		verdicts: Object.freeze({
 			met: 'passed',
 			unmet: 'failed',
 			unread: 'undecided',
 		}),
+		neighbors: Object.freeze({
+			before: '{{text}}: rejected before {{word}}',
+			after: '{{text}}: rejected after {{word}}',
+		}),
+		prose: Object.freeze({
+			stop: '.',
+			because: 'because',
+			also: 'Also,',
+			contrast: 'However,',
+			lead: 'Here,',
+			pair: 'and',
+			last: ', and',
+		}),
 		joins: Object.freeze({ reasons: '; ', last: '; ', steps: '; ', terms: ', ' }),
+		frames: Object.freeze({
+			'fact.required': '{{label}}: {{actual}} (expected {{expected}})',
+			'fault.type': '{{label}}: {{received}} (expected {{expected}})',
+			'fault.constraint': '{{label}}: {{received}} (needs {{constraint}})',
+			'fault.length': '{{label}}: needs {{constraint}}',
+			'refusal.unreadable': '{{text}}: unreadable ({{cause}})',
+			'refusal.field': '{{refusal}} [{{label}}]',
+			'result.partial': '{{name}}: partial result',
+			'worksheet.applied': '{{name}}: applied',
+			'worksheet.unapplied': '{{name}}: skipped',
+			'worksheet.blocked': '{{name}}: blocked ({{reasons}})',
+			'worksheet.empty': '{{name}}: empty',
+			'worksheet.raw': 'Base: {{value}}',
+			'source.static': 'Fixed: {{value}}',
+			'source.missed': '{{label}}: no match',
+			'source.fallback': '{{label}}: fallback',
+			'deduction.rule': '{{conclusion}} <- {{premises}}',
+			'deduction.confidence': 'conf {{confidence}}',
+			'prompt.ambiguities': '; needed: {{questions}}',
+		}),
 	}),
 	clause: Object.freeze({
 		comparisons: Object.freeze({
@@ -453,10 +698,48 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
 			unmet: 'unsatisfied',
 			unread: 'undecided',
 		}),
+		breaches: Object.freeze({
+			met: 'triggered',
+			unmet: 'not triggered',
+			unread: 'undecided',
+		}),
 		verdicts: Object.freeze({
 			met: 'approved',
 			unmet: 'rejected',
 			unread: 'undecided',
+		}),
+		neighbors: Object.freeze({
+			before: '{{text}} could not be admitted given preceding token {{word}}',
+			after: '{{text}} could not be admitted given following token {{word}}',
+		}),
+		prose: Object.freeze({
+			stop: '.',
+			because: 'because',
+			also: 'Furthermore,',
+			contrast: 'However,',
+			lead: 'Specifically,',
+			pair: 'and',
+			last: ', and',
+		}),
+		frames: Object.freeze({
+			'fact.required': '{{label}} is recorded as {{actual}}, where {{expected}} is required',
+			'fault.type': '{{label}} was supplied as {{received}}, whereas {{expected}} is required',
+			'fault.constraint':
+				'{{label}} was supplied as {{received}}, whereas {{constraint}} is required',
+			'fault.length': '{{label}} requires {{constraint}}',
+			'refusal.unreadable': '{{text}} was declined because {{cause}}',
+			'refusal.field': '{{refusal}} for {{label}}',
+			'result.partial': 'No total was determined for {{name}}',
+			'worksheet.applied': '{{name}} applied in computation',
+			'worksheet.unapplied': '{{name}} did not apply in computation',
+			'worksheet.blocked': '{{name}} was blocked because {{reasons}}',
+			'worksheet.empty': '{{name}} yielded no computable value',
+			'source.static': 'fixed at {{value}}',
+			'source.missed': 'no schedule entry matched {{label}}',
+			'source.fallback': 'default fallback applied because no entry matched {{label}}',
+			'deduction.rule': '{{conclusion}}, on premise {{premises}}',
+			'deduction.confidence': 'stated at confidence {{confidence}}',
+			'prompt.ambiguities': '; still required: {{questions}}',
 		}),
 	}),
 })
@@ -467,7 +750,7 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
  *
  * @remarks
  * `standard` is empty, applying no rotation. Every variant retains every slot listed in
- * {@link FRAME_SLOTS} for its frame.
+ * {@link FRAME_SLOTS} for its frame and shares one punctuation class within its pool.
  *
  * @example
  * ```ts
@@ -479,56 +762,42 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
 export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FramePool>> = Object.freeze({
 	standard: Object.freeze({}),
 	plain: Object.freeze({
-		'fact.equal': Object.freeze([
-			'{{label}} is {{actual}}',
-			'{{label}} equals {{actual}}',
-			'{{label}} stands at {{actual}}',
-		]),
+		'fact.equal': Object.freeze(['{{label}} is {{actual}}']),
 		'fact.compared': Object.freeze([
 			'{{label}} is {{actual}}, which {{comparison}} {{expected}}',
 			'{{label}} equals {{actual}}, and that {{comparison}} {{expected}}',
-			'{{label}} is {{actual}}; it {{comparison}} {{expected}}',
 		]),
 		'fact.listed': Object.freeze([
 			'{{label}} is {{actual}}, which {{comparison}} the {{count}} listed',
-			'{{label}} equals {{actual}}; it {{comparison}} the {{count}} listed',
+			'{{label}} equals {{actual}}, which {{comparison}} the {{count}} listed',
 		]),
-		'rule.settled': Object.freeze(['{{name}} {{verdict}}', '{{name}} — {{verdict}}']),
+		'rule.settled': Object.freeze(['{{name}} {{verdict}}']),
 		'rule.because': Object.freeze([
 			'{{name}} {{verdict}}, because {{reasons}}',
 			'{{name}} {{verdict}}, as {{reasons}}',
 			'{{name}} {{verdict}}, given {{reasons}}',
 		]),
-		'result.outcome': Object.freeze(['{{name}}: {{outcome}}', '{{name}} is {{outcome}}']),
+		'result.outcome': Object.freeze(['{{name}} is {{outcome}}', '{{name}} stands {{outcome}}']),
 		'result.decided': Object.freeze([
-			'{{name}}: {{outcome}}, because {{reasons}}',
+			'{{name}} is {{outcome}}, because {{reasons}}',
 			'{{name}} is {{outcome}}, given {{reasons}}',
 		]),
-		'result.value': Object.freeze(['{{name}}: {{value}}', '{{name}} totals {{value}}']),
+		'result.value': Object.freeze([
+			'{{name}} comes to {{value}}',
+			'The result for {{name}} is {{value}}',
+		]),
 		'result.solution': Object.freeze(['{{label}} is {{value}}', '{{label}} equals {{value}}']),
 	}),
 	concise: Object.freeze({
-		'fact.equal': Object.freeze(['{{label}}: {{actual}}', '{{label}} = {{actual}}']),
-		'fact.compared': Object.freeze([
-			'{{label}}: {{actual}}, {{comparison}} {{expected}}',
-			'{{label}} = {{actual}}, {{comparison}} {{expected}}',
-		]),
-		'fact.listed': Object.freeze([
-			'{{label}}: {{actual}}, {{comparison}} {{count}} listed',
-			'{{label}} = {{actual}}, {{comparison}} {{count}} listed',
-		]),
-		'rule.settled': Object.freeze(['{{name}}: {{verdict}}', '{{name}} ({{verdict}})']),
-		'rule.because': Object.freeze([
-			'{{name}}: {{verdict}}, {{reasons}}',
-			'{{name}} ({{verdict}}): {{reasons}}',
-		]),
-		'result.outcome': Object.freeze(['{{name}}: {{outcome}}', '{{name}} — {{outcome}}']),
-		'result.decided': Object.freeze([
-			'{{name}}: {{outcome}}, {{reasons}}',
-			'{{name}} — {{outcome}}, {{reasons}}',
-		]),
-		'result.refused': Object.freeze(['{{name}}: no answer', '{{name}} — no answer']),
-		'result.solution': Object.freeze(['{{label}}: {{value}}', '{{label}} = {{value}}']),
+		'fact.equal': Object.freeze(['{{label}}: {{actual}}']),
+		'fact.compared': Object.freeze(['{{label}}: {{actual}}, {{comparison}} {{expected}}']),
+		'fact.listed': Object.freeze(['{{label}}: {{actual}}, {{comparison}} {{count}} listed']),
+		'rule.settled': Object.freeze(['{{name}}: {{verdict}}']),
+		'rule.because': Object.freeze(['{{name}}: {{verdict}}; {{reasons}}']),
+		'result.outcome': Object.freeze(['{{name}}: {{outcome}}']),
+		'result.decided': Object.freeze(['{{name}}: {{outcome}}; {{reasons}}']),
+		'result.refused': Object.freeze(['{{name}}: no answer']),
+		'result.solution': Object.freeze(['{{label}}: {{value}}']),
 	}),
 	clause: Object.freeze({
 		'fact.equal': Object.freeze([
@@ -545,42 +814,61 @@ export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FramePool>> = 
 			'{{label}} is recorded as {{actual}}, which {{comparison}} the {{count}} listed',
 			'{{label}} stands at {{actual}}, which {{comparison}} the {{count}} listed',
 		]),
-		'rule.settled': Object.freeze(['{{name}} is {{verdict}}', '{{name}} — {{verdict}}']),
+		'rule.settled': Object.freeze(['{{name}} is {{verdict}}']),
 		'rule.because': Object.freeze([
 			'Outcome under {{name}} is {{verdict}}, because {{reasons}}',
 			'{{name}} is {{verdict}}, because {{reasons}}',
 		]),
-		'reason.rule': Object.freeze([
-			'{{name}} is {{verdict}} ({{reasons}})',
-			'{{name}} — {{verdict}} ({{reasons}})',
-		]),
+		'reason.rule': Object.freeze(['{{name}} is {{verdict}} ({{reasons}})']),
 		'result.outcome': Object.freeze([
 			'Outcome for {{name}}: {{outcome}}',
-			'{{name}} is {{outcome}}',
+			'Result for {{name}}: {{outcome}}',
 		]),
 		'result.decided': Object.freeze([
 			'Outcome for {{name}}: {{outcome}}, because {{reasons}}',
-			'{{name}} is {{outcome}}, because {{reasons}}',
+			'Result for {{name}}: {{outcome}}, because {{reasons}}',
 		]),
-		'result.value': Object.freeze(['{{name}} amounts to {{value}}', '{{name}}: {{value}}']),
+		'result.value': Object.freeze(['{{name}} amounts to {{value}}', '{{name}} totals {{value}}']),
 		'result.solution': Object.freeze(['{{label}} resolves to {{value}}', '{{label}} is {{value}}']),
 	}),
 })
 
+/** Lists every `RuleSense` literal, frozen. */
+export const RULE_SENSES: readonly RuleSense[] = Object.freeze(['requirement', 'breach'])
+
+/** Lists every `ProseLayout` literal, frozen. */
+export const PROSE_LAYOUTS: readonly ProseLayout[] = Object.freeze(['sentence', 'paragraph'])
+
+/** Lists every `ProseKey` literal, frozen. */
+export const PROSE_KEYS: readonly ProseKey[] = Object.freeze([
+	'stop',
+	'because',
+	'also',
+	'contrast',
+	'lead',
+	'pair',
+	'last',
+])
+
 /** Lists the slots each framed word table of a `Lexicon` offers; a word naming any other is refused. */
 export const WORD_SLOTS: Readonly<
-	Record<'operations' | 'transforms' | 'constraints' | 'lengths' | 'refusals', readonly string[]>
+	Record<
+		'operations' | 'transforms' | 'constraints' | 'lengths' | 'refusals' | 'neighbors',
+		readonly string[]
+	>
 > = Object.freeze({
 	operations: Object.freeze(['left', 'right']),
 	transforms: Object.freeze(['operand']),
 	constraints: Object.freeze(['limit']),
 	lengths: Object.freeze(['limit']),
 	refusals: Object.freeze(['text']),
+	neighbors: Object.freeze(['text', 'word']),
 })
 
 /** Lists the slots each frame of a `Lexicon` offers; a frame naming any other slot is refused. */
 export const FRAME_SLOTS: Readonly<Record<FrameName, readonly string[]>> = Object.freeze({
 	'fact.equal': Object.freeze(['label', 'actual']),
+	'fact.required': Object.freeze(['label', 'actual', 'expected']),
 	'fact.compared': Object.freeze(['label', 'actual', 'comparison', 'expected']),
 	'fact.listed': Object.freeze(['label', 'actual', 'comparison', 'count']),
 	'fact.unread': Object.freeze(['label', 'missing']),
@@ -617,6 +905,7 @@ export const FRAME_SLOTS: Readonly<Record<FrameName, readonly string[]>> = Objec
 	'rule.because': Object.freeze(['name', 'verdict', 'reasons']),
 	'rule.condition': Object.freeze(['name', 'condition']),
 	'result.refused': Object.freeze(['name']),
+	'result.partial': Object.freeze(['name']),
 	'result.because': Object.freeze(['name', 'reasons']),
 	'result.count': Object.freeze(['name', 'met', 'total']),
 	'result.applied': Object.freeze(['name', 'met', 'total', 'rules']),
@@ -666,7 +955,9 @@ export const FRAME_SLOTS: Readonly<Record<FrameName, readonly string[]>> = Objec
 	'prompt.entities': Object.freeze(['fields']),
 	'prompt.defaults': Object.freeze(['fields']),
 	'prompt.ambiguities': Object.freeze(['questions']),
-	'ambiguity.entity': Object.freeze(['entity']),
+	'ambiguity.entity': Object.freeze(['entity', 'label']),
+	'ambiguity.fault': Object.freeze(['fault', 'question']),
+	'ambiguity.default': Object.freeze(['label', 'default', 'candidates']),
 	'ambiguity.intent': Object.freeze([]),
 	'ambiguity.confidence': Object.freeze([]),
 })
@@ -687,12 +978,87 @@ export const DEFAULT_FORMATS: Readonly<
 })
 
 /**
+ * Holds opt-in ECMA-402 number format presets that callers can spread into `glossary.formats`
+ * without altering the default `DEFAULT_FORMATS` unit gap baseline.
+ */
+export const COMMON_FORMATS: Readonly<
+	Record<
+		| 'usd'
+		| 'eur'
+		| 'gbp'
+		| 'cad'
+		| 'aud'
+		| 'chf'
+		| 'jpy'
+		| 'year'
+		| 'month'
+		| 'week'
+		| 'day'
+		| 'hour'
+		| 'minute'
+		| 'second'
+		| 'meter'
+		| 'kilometer'
+		| 'foot'
+		| 'mile'
+		| 'inch'
+		| 'kilogram'
+		| 'gram'
+		| 'pound'
+		| 'liter'
+		| 'gallon'
+		| 'celsius'
+		| 'fahrenheit'
+		| 'integer'
+		| 'decimal',
+		Readonly<Intl.NumberFormatOptions>
+	>
+> = Object.freeze({
+	usd: Object.freeze({ style: 'currency', currency: 'USD' }),
+	eur: Object.freeze({ style: 'currency', currency: 'EUR' }),
+	gbp: Object.freeze({ style: 'currency', currency: 'GBP' }),
+	cad: Object.freeze({ style: 'currency', currency: 'CAD' }),
+	aud: Object.freeze({ style: 'currency', currency: 'AUD' }),
+	chf: Object.freeze({ style: 'currency', currency: 'CHF' }),
+	jpy: Object.freeze({ style: 'currency', currency: 'JPY', maximumFractionDigits: 0 }),
+	year: Object.freeze({ style: 'unit', unit: 'year', unitDisplay: 'long' }),
+	month: Object.freeze({ style: 'unit', unit: 'month', unitDisplay: 'long' }),
+	week: Object.freeze({ style: 'unit', unit: 'week', unitDisplay: 'long' }),
+	day: Object.freeze({ style: 'unit', unit: 'day', unitDisplay: 'long' }),
+	hour: Object.freeze({ style: 'unit', unit: 'hour', unitDisplay: 'long' }),
+	minute: Object.freeze({ style: 'unit', unit: 'minute', unitDisplay: 'long' }),
+	second: Object.freeze({ style: 'unit', unit: 'second', unitDisplay: 'long' }),
+	meter: Object.freeze({ style: 'unit', unit: 'meter', unitDisplay: 'long' }),
+	kilometer: Object.freeze({ style: 'unit', unit: 'kilometer', unitDisplay: 'long' }),
+	foot: Object.freeze({ style: 'unit', unit: 'foot', unitDisplay: 'long' }),
+	mile: Object.freeze({ style: 'unit', unit: 'mile', unitDisplay: 'long' }),
+	inch: Object.freeze({ style: 'unit', unit: 'inch', unitDisplay: 'long' }),
+	kilogram: Object.freeze({ style: 'unit', unit: 'kilogram', unitDisplay: 'long' }),
+	gram: Object.freeze({ style: 'unit', unit: 'gram', unitDisplay: 'long' }),
+	pound: Object.freeze({ style: 'unit', unit: 'pound', unitDisplay: 'long' }),
+	liter: Object.freeze({ style: 'unit', unit: 'liter', unitDisplay: 'long' }),
+	gallon: Object.freeze({ style: 'unit', unit: 'gallon', unitDisplay: 'long' }),
+	celsius: Object.freeze({ style: 'unit', unit: 'celsius', unitDisplay: 'short' }),
+	fahrenheit: Object.freeze({ style: 'unit', unit: 'fahrenheit', unitDisplay: 'short' }),
+	integer: Object.freeze({ maximumFractionDigits: 0 }),
+	decimal: Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+})
+
+/**
  * Holds what ends a line of text: every Unicode line and paragraph break, as one run.
  *
  * @remarks
  * Carries no global flag, so a `test` call keeps no position.
  */
 export const TEXT_BREAK_PATTERN = /[\n\v\f\r\x85\p{Zl}\p{Zp}]+/u
+
+/**
+ * Holds the pattern matching terminal sentence punctuation (`.`, `!`, or `?`) at the end of a trimmed clause.
+ *
+ * @remarks
+ * Carries no global flag, so a `test` call keeps no position.
+ */
+export const SENTENCE_END_PATTERN = /[.!?]$/
 
 /** Lists every `AccountRole` literal, frozen. */
 export const ACCOUNT_ROLES: readonly AccountRole[] = Object.freeze([
@@ -721,22 +1087,6 @@ export const READBACK_NUMBER_DEPTH = 12
 
 /** Names the maximum word distance before a phrase where a predicate negation applies, 3. */
 export const READBACK_NEGATION_WINDOW = 3
-
-/** Holds the built-in negative contraction expansions applied during read-back verification. */
-export const READBACK_CONTRACTIONS: Readonly<Record<string, string>> = Object.freeze({
-	"doesn't": 'does not',
-	"didn't": 'did not',
-	"isn't": 'is not',
-	"aren't": 'are not',
-	"wasn't": 'was not',
-	"weren't": 'were not',
-	"hasn't": 'has not',
-	"haven't": 'have not',
-	"hadn't": 'had not',
-	"wouldn't": 'would not',
-	"couldn't": 'could not',
-	"shouldn't": 'should not',
-})
 
 /** Holds the currency symbol and code prefix pattern shared by read-back literal scanning. */
 export const READBACK_CURRENCY_PREFIX: string =
@@ -794,70 +1144,6 @@ export const READBACK_CONSTRAINT_GAP_PATTERN = /^\s*\bmust\s+(?:be|have)\b/i
  * Carries the global flag, so every call site builds a fresh `RegExp` from it.
  */
 export const READBACK_CLAUSE_SCOPE_PATTERN = /\b(?:because|since|as|given|when|where|if)\b/gi
-
-/** Holds the built-in logical verdict cue phrases shared by read-back polarity classification. */
-export const READBACK_LOGICAL_CUES: ReadonlyArray<{
-	readonly phrase: string
-	readonly bucket: CheckState
-}> = Object.freeze([
-	Object.freeze({ phrase: 'holds', bucket: 'met' }),
-	Object.freeze({ phrase: 'does not hold', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'did not hold', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'never holds', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'fails to hold', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'not hold', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'cannot be decided', bucket: 'unread' }),
-	Object.freeze({ phrase: 'gave no answer', bucket: 'unread' }),
-])
-
-/** Holds the fallback English verdict cue phrases scanned inside named logical verdict clauses. */
-export const READBACK_LOGICAL_FALLBACK_CUES: ReadonlyArray<{
-	readonly phrase: string
-	readonly bucket: CheckState
-}> = Object.freeze([
-	Object.freeze({ phrase: 'passed', bucket: 'met' }),
-	Object.freeze({ phrase: 'passes', bucket: 'met' }),
-	Object.freeze({ phrase: 'approved', bucket: 'met' }),
-	Object.freeze({ phrase: 'qualified', bucket: 'met' }),
-	Object.freeze({ phrase: 'eligible', bucket: 'met' }),
-	Object.freeze({ phrase: 'fails', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'failed', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'rejected', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'denied', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'ineligible', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'not eligible', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'unmet', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'not met', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'undecided', bucket: 'unread' }),
-])
-
-/** Holds the built-in subrule polarity cue phrases scanned for decisive subrule contradictions. */
-export const READBACK_SUBRULE_CUES: ReadonlyArray<{
-	readonly phrase: string
-	readonly bucket: 'met' | 'unmet'
-}> = Object.freeze([
-	Object.freeze({ phrase: 'applies', bucket: 'met' }),
-	Object.freeze({ phrase: 'applied', bucket: 'met' }),
-	Object.freeze({ phrase: 'passed', bucket: 'met' }),
-	Object.freeze({ phrase: 'passes', bucket: 'met' }),
-	Object.freeze({ phrase: 'approved', bucket: 'met' }),
-	Object.freeze({ phrase: 'satisfied', bucket: 'met' }),
-	Object.freeze({ phrase: 'accepted', bucket: 'met' }),
-	Object.freeze({ phrase: 'holds', bucket: 'met' }),
-	Object.freeze({ phrase: 'does not apply', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'did not apply', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'not apply', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'does not hold', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'did not hold', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'fails', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'failed', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'rejected', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'denied', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'declined', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'unsatisfied', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'not met', bucket: 'unmet' }),
-	Object.freeze({ phrase: 'unmet', bucket: 'unmet' }),
-])
 
 /** Lists every `word` a `GlossaryGap` names, frozen. */
 export const GAP_WORDS: ReadonlyArray<GlossaryGap['word']> = Object.freeze([
@@ -939,6 +1225,7 @@ export const INTERPRET_ERROR_CODES: readonly InterpretErrorCode[] = Object.freez
 	'INTERPRETATION',
 	'VERSION',
 	'AMENDMENT',
+	'OPTIONS',
 	'DESTROYED',
 ])
 

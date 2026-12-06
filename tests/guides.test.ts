@@ -889,7 +889,7 @@ await new GuideCommand({
 			expect(DEFAULT_CONTRACTIONS["can't"]).toBe('cannot')
 			expect(DEFAULT_LEXICON.frames['subject.empty']).toBe('with no fields')
 			expect(DEFAULT_LEXICON.frames['prompt.base']).toBe('{{verb}} {{name}}')
-			expect(DEFAULT_LEXICON.frames['ambiguity.entity']).toBe('What is your {{entity}}?')
+			expect(DEFAULT_LEXICON.frames['ambiguity.entity']).toBe('What is the value for {{label}}?')
 			expect(DEFAULT_LEXICON.comparisons.from).toEqual({
 				holds: 'is at least',
 				fails: 'is less than',
@@ -1541,7 +1541,7 @@ await new GuideCommand({
 				'Stay: not fully rated',
 				'  Authority: Large total could not read a value that the run itself supplies (outcome.total)',
 				'Entry: eligible',
-				'Prices gave no answer',
+				'No total for Prices',
 				'  Berth: 20',
 				'    fees: 20',
 				'      Pier: 20',
@@ -1974,7 +1974,7 @@ await new GuideCommand({
 				ambiguities: [
 					{
 						field: 'value',
-						question: 'What is your value?',
+						question: 'What is the value for value?',
 						candidates: [],
 						required: true,
 						fault: { reason: 'missing', path: ['value'], expected: 'number' },

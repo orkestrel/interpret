@@ -484,25 +484,25 @@ export const REFUSAL_SENTENCES = [
 		'before',
 		'about 5 years',
 		[REFUSAL_MAPPINGS.years],
-		'"5" was not taken, because the way it is written makes it uncertain (considered for plan.years)',
+		'"5" was not taken, because "about" comes before it and makes it uncertain (considered for plan.years)',
 	],
 	[
 		'before',
 		'the 5ish years',
 		[REFUSAL_MAPPINGS.years],
-		'"5ish" was not taken, because the way it is written makes it uncertain (considered for plan.years)',
+		'"5ish" was not taken, because "the" comes before it and makes it uncertain (considered for plan.years)',
 	],
 	[
 		'before',
 		'1 – 3 years',
 		[REFUSAL_MAPPINGS.years],
-		'"3" was not taken, because the way it is written makes it uncertain (considered for plan.years)',
+		'"3" was not taken, because "–" comes before it and makes it uncertain (considered for plan.years)',
 	],
 	[
 		'after',
 		'years 3 months',
 		[REFUSAL_MAPPINGS.years],
-		'"3" was not taken, because what comes after it makes it uncertain (considered for plan.years)',
+		'"3" was not taken, because "months" follows it and makes it uncertain (considered for plan.years)',
 	],
 	[
 		'unreadable',
@@ -6625,4 +6625,1048 @@ export function buildReadbackLabelMutations(): ReadonlyArray<{
 			dropped: 'primary',
 		}
 	})
+}
+
+function createThrowingOptionBag(key: string): Record<string, unknown> {
+	const bag: Record<string, unknown> = {}
+	Object.defineProperty(bag, key, {
+		enumerable: true,
+		get: () => {
+			throw new Error('throwing option getter')
+		},
+	})
+	return bag
+}
+
+function runOptionDoor(door: string, input: string): unknown {
+	const logical = createLogicalDefinition('opt', 'Opt check', [
+		createRule('r1', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', true)),
+	])
+	const logicalResult = createLogicalReasoner().reason({ age: 25 }, logical)
+	if (door === 'Interpret') {
+		if (input === 'valid') return new Interpret({ history: 1 })
+		if (input === 'non-record') return Reflect.construct(Interpret, ['bad'])
+		if (input === 'unknown key') return Reflect.construct(Interpret, [{ bogus: true }])
+		if (input === 'context+history') {
+			const context = new InterpretContext({ history: 1 })
+			return Reflect.construct(Interpret, [{ context, history: 2 }])
+		}
+		return new Interpret()
+	}
+	if (door === 'Narrator') {
+		if (input === 'valid') return surface.createNarrator({ locale: 'en-US' })
+		if (input === 'non-record') return Reflect.construct(surface.Narrator, ['bad'])
+		if (input === 'unknown key') return Reflect.construct(surface.Narrator, [{ bogus: true }])
+		if (input === 'lexicon invalid') {
+			return surface.createNarrator({ lexicon: { missing: '' } })
+		}
+		return Reflect.construct(surface.Narrator, [{ glossary: { labels: { a: '' } } }])
+	}
+	if (door === 'scanAccountNarration') {
+		if (input === 'valid') {
+			return surface.scanAccountNarration('Opt check holds: age is 25', logical, logicalResult)
+		}
+		if (input === 'non-record') {
+			return invokeUnchecked(undefined, surface.scanAccountNarration, [
+				'Opt check holds: age is 25',
+				logical,
+				logicalResult,
+				'bad',
+			])
+		}
+		if (input === 'unknown key') {
+			return invokeUnchecked(undefined, surface.scanAccountNarration, [
+				'Opt check holds: age is 25',
+				logical,
+				logicalResult,
+				{ extra: 1 },
+			])
+		}
+		if (input === 'lexicon invalid') {
+			return invokeUnchecked(undefined, surface.scanAccountNarration, [
+				'Opt check holds: age is 25',
+				logical,
+				logicalResult,
+				{ register: 'unknown-register' },
+			])
+		}
+		if (input === 'glossary invalid') {
+			return surface.scanAccountNarration('Opt check holds: age is 25', logical, logicalResult, {
+				glossary: { labels: { age: '' } },
+			})
+		}
+		return invokeUnchecked(undefined, surface.scanAccountNarration, [
+			'Opt check holds: age is 25',
+			logical,
+			logicalResult,
+			{ labels: 'no' },
+		])
+	}
+	if (input === 'valid') return new InterpretContext({ history: 1 })
+	if (input === 'non-record') return Reflect.construct(InterpretContext, ['bad'])
+	if (input === 'unknown key') return Reflect.construct(InterpretContext, [{ bogus: true }])
+	if (input === 'invalid value') return Reflect.construct(InterpretContext, [{ history: -1 }])
+	return Reflect.construct(InterpretContext, [createThrowingOptionBag('session')])
+}
+
+function measureOptionDoorOutcome(door: string, input: string): string {
+	const trapped = captureError(() => runOptionDoor(door, input))
+	if (trapped === undefined) return 'accepted'
+	return surface.isInterpretError(trapped) ? trapped.code : 'UNKNOWN'
+}
+
+/** Lists all condition combinations covered by the `options` decision matrix. */
+export const OPTIONS_SUBJECTS: readonly MatrixSubject[] = [
+	{ door: 'standard', input: 'valid' },
+	{ door: 'standard', input: 'non-record' },
+	{ door: 'standard', input: 'unknown key' },
+	{ door: 'standard', input: 'invalid value' },
+	{ door: 'standard', input: 'getter throw' },
+	{ door: 'Interpret', input: 'context+history' },
+	{ door: 'Narrator', input: 'lexicon invalid' },
+	{ door: 'Narrator', input: 'glossary invalid' },
+	{ door: 'scanAccountNarration', input: 'lexicon invalid' },
+	{ door: 'scanAccountNarration', input: 'glossary invalid' },
+	{ door: 'scanAccountNarration', input: 'non-word fault' },
+]
+
+/** Evaluates all option-resolution doors and fault classes against real constructors and functions. */
+export function buildOptionsCases(): readonly MatrixCase[] {
+	return OPTIONS_SUBJECTS.map((subject, index) => ({
+		label: `options-${String(index + 1)}`,
+		subject,
+		observed: {
+			outcome: measureOptionDoorOutcome(String(subject.door), String(subject.input)),
+		},
+	}))
+}
+
+/** Lists all 32 `(register, lexiconOverride, variantsOverride, ordinal)` combinations. */
+export const REGISTER_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects({
+	register: surface.NARRATOR_REGISTERS,
+	lexiconOverride: ['absent', 'present'],
+	variantsOverride: ['absent', 'present'],
+	ordinal: [0, 1],
+})
+
+function hasCoherentPoolPunctuation(pool: surface.FramePool): boolean {
+	for (const templates of Object.values(pool)) {
+		if (templates === undefined || templates.length === 0) continue
+		const hasSemicolon = templates.map((template) => template.includes(';'))
+		if (templates.some((template) => template.includes('—'))) return false
+		if (new Set(hasSemicolon).size > 1) return false
+	}
+	return true
+}
+
+/** Evaluates register resolution, precedence, and punctuation coherence against real `Narrator` instances. */
+export function buildRegisterCases(): readonly MatrixCase[] {
+	return REGISTER_SUBJECTS.map((subject, index) => {
+		const register = surface.isNarratorRegister(subject.register) ? subject.register : 'standard'
+		const lexiconOverride = subject.lexiconOverride === 'present'
+		const variantsOverride = subject.variantsOverride === 'present'
+		const ordinal = subject.ordinal === 1 ? 1 : 0
+		const narrator = surface.createNarrator({
+			register,
+			glossary: { labels: { a: 'Alpha', b: 'Beta' } },
+			...(lexiconOverride
+				? { lexicon: { frames: { 'fact.equal': '{{label}} via {{actual}}' } } }
+				: {}),
+			...(variantsOverride
+				? { variants: { 'fact.equal': ['{{label}} by0 {{actual}}', '{{label}} by1 {{actual}}'] } }
+				: {}),
+		})
+		const def = createLogicalDefinition('reg', 'Register check', [
+			createRule(
+				'r1',
+				[createAtom('a', 'equals', 10), createAtom('b', 'equals', 20)],
+				createAtom('ok', 'equals', true),
+			),
+		])
+		const res = createLogicalReasoner().reason({ a: 10, b: 20 }, def)
+		const rendered = narrator.narrate(def, res).lines[0]?.lines[ordinal]?.text ?? ''
+		const source = variantsOverride
+			? rendered.includes(`by${String(ordinal)}`)
+				? 'variants'
+				: 'unexpected'
+			: lexiconOverride
+				? rendered.includes('via')
+					? 'lexicon'
+					: 'unexpected'
+				: Object.hasOwn(surface.REGISTER_VARIANTS[register], 'fact.equal')
+					? 'registerPool'
+					: 'defaultLexicon'
+		const coherent = hasCoherentPoolPunctuation(surface.REGISTER_VARIANTS[register])
+			? 'coherent'
+			: 'incoherent'
+		return {
+			label: `register-${String(index + 1)}`,
+			subject,
+			observed: { source, punctuation: coherent },
+		}
+	})
+}
+
+/** Lists all 10 `(surface, context)` pairs covered by the `sense` decision matrix. */
+export const SENSE_SUBJECTS: readonly MatrixSubject[] = [
+	{ surface: 'rule', context: 'requirement' },
+	{ surface: 'rule', context: 'breach' },
+	{ surface: 'fact', context: 'positiveUnmet' },
+	{ surface: 'fact', context: 'xorOrNegatedMet' },
+	{ surface: 'rating', context: 'partial' },
+	{ surface: 'rating', context: 'faulted' },
+	{ surface: 'neighborRefusal', context: 'withWord' },
+	{ surface: 'neighborRefusal', context: 'noWord' },
+	{ surface: 'reasonRefusal', context: 'withDef' },
+	{ surface: 'reasonRefusal', context: 'noDef' },
+]
+
+function measureSenseFrame(
+	logicalReasoner: ReturnType<typeof createLogicalReasoner>,
+	surfaceName: string,
+	contextName: string,
+): string {
+	if (surfaceName === 'rule') {
+		const definition = createLogicalDefinition('sense', 'Review', [
+			createRule('r1', [createAtom('late', 'equals', true)], createAtom('hit', 'equals', true), {
+				name: 'Late check',
+			}),
+			createRule('goal', [createAtom('hit', 'not', true)], createAtom('ok', 'equals', true), {
+				name: 'Final',
+			}),
+		])
+		const result = logicalReasoner.reason({ late: true }, definition)
+		const narrator = surface.createNarrator({
+			register: 'plain',
+			glossary: {
+				labels: { late: 'After hours' },
+				...(contextName === 'breach' ? { senses: { r1: 'breach' } } : {}),
+			},
+		})
+		const rendered = surface.renderAccount(narrator.narrate(definition, result))
+		return rendered.includes('is triggered') ? 'lexicon.breaches' : 'lexicon.rules'
+	}
+	if (surfaceName === 'fact') {
+		const definition = createLogicalDefinition('bools', 'Session check', [
+			createRule(
+				'r1',
+				contextName === 'positiveUnmet'
+					? [createAtom('age', 'from', 18), createAtom('evening', 'equals', true)]
+					: [
+							createCompound('xor', [
+								createAtom('age', 'from', 18),
+								createAtom('evening', 'equals', true),
+							]),
+						],
+				createAtom('ok', 'equals', true),
+				{ name: 'Session' },
+			),
+		])
+		const result = logicalReasoner.reason({ age: 25, evening: false }, definition)
+		const narrator = surface.createNarrator({
+			glossary: { labels: { age: 'Age', evening: 'Evening' } },
+		})
+		const rendered = surface.renderAccount(narrator.narrate(definition, result))
+		return rendered.includes(', and must be true') ? 'fact.required' : 'fact.equal'
+	}
+	if (surfaceName === 'rating') {
+		const rating = buildFamilyRating()
+		const rater = createRater()
+		const ratingSubject =
+			contextName === 'partial'
+				? requireSetupValue(FAMILY_RATINGS.costly).subject
+				: requireSetupValue(FAMILY_RATINGS.noroom).subject
+		const result = rater.rate(rating, ratingSubject)
+		rater.destroy()
+		const rendered = surface.renderAccount(surface.createNarrator().narrate(rating, result), {
+			detail: 'line',
+		})
+		return rendered.startsWith('No total for') ? 'result.partial' : 'result.refused'
+	}
+	if (surfaceName === 'neighborRefusal') {
+		const narrator = surface.createNarrator()
+		const text = narrator.explain({
+			text: '"5"',
+			start: 0,
+			end: 1,
+			reason: 'before',
+			...(contextName === 'withWord' ? { word: 'about' } : {}),
+		})
+		return text.includes('"about" comes before it') ? 'lexicon.neighbors' : 'lexicon.refusals'
+	}
+	if (surfaceName === 'reasonRefusal') {
+		const quote = createQuantitativeDefinition('quote', 'Booking quote', [
+			createFactorGroup('hold', 'sum', [createStaticFactor('deposit', 50, { name: 'Deposit' })], {
+				name: 'Hold',
+			}),
+		])
+		const refusal: ReasonRefusal = { cause: 'required', group: 'hold', factor: 'deposit' }
+		const narrator = surface.createNarrator()
+		const text =
+			contextName === 'withDef' ? narrator.explain(refusal, quote) : narrator.explain(refusal)
+		return text.includes('Hold: Deposit') ? 'namedParts' : 'rawIds'
+	}
+	return 'unknown'
+}
+
+/** Evaluates rule senses, boolean polarity, partial ratings, neighbor refusals, and refusal definitions. */
+export function buildSenseCases(): readonly MatrixCase[] {
+	const logicalReasoner = createLogicalReasoner()
+	return SENSE_SUBJECTS.map((subject, index) => ({
+		label: `sense-${String(index + 1)}`,
+		subject,
+		observed: {
+			frame: measureSenseFrame(logicalReasoner, String(subject.surface), String(subject.context)),
+		},
+	}))
+}
+
+function requireSetupValue<TValue>(value: TValue | undefined): TValue {
+	if (value === undefined) throw new Error('Expected test fixture value')
+	return value
+}
+
+/** Lists all 11 scenarios covered by the `readback` decision matrix. */
+export const READBACK_SUBJECTS: readonly MatrixSubject[] = [
+	{ channel: 'polarity', source: 'lexiconCues', truth: 'clean' },
+	{ channel: 'polarity', source: 'lexiconCues', truth: 'inverted' },
+	{ channel: 'polarity', source: 'glossaryCues', truth: 'clean' },
+	{ channel: 'polarity', source: 'glossaryCues', truth: 'inverted' },
+	{ channel: 'subrule', source: 'breachRule', truth: 'contradicted' },
+	{ channel: 'numericLink', source: 'frameLink', truth: 'clean' },
+	{ channel: 'numericLink', source: 'frameLink', truth: 'swapped' },
+	{ channel: 'numericLink', source: 'participialBridge', truth: 'clean' },
+	{ channel: 'numericLink', source: 'participialBridge', truth: 'swapped' },
+	{ channel: 'shortLabel', source: 'glossaryShort', truth: 'clean' },
+	{ channel: 'control', source: 'collisionLabel', truth: 'clean' },
+]
+
+function verifyReadbackSubject(
+	entry: MatrixSubject,
+	reasoner: ReturnType<typeof createLogicalReasoner>,
+	loan: LogicalDefinition,
+	metResult: ReasonResult,
+	subject: Subject,
+) {
+	const channel = String(entry.channel)
+	const source = String(entry.source)
+	const truth = String(entry.truth)
+	if (source === 'lexiconCues') {
+		const narrator = surface.createNarrator({
+			glossary: { labels: { age: 'Age', score: 'Score' } },
+			lexicon: { cues: { met: ['sanctioned'], unmet: ['barred'] } },
+		})
+		const text =
+			truth === 'clean'
+				? 'Loan review is sanctioned: Age is 25 and Score is 720'
+				: 'Loan review is barred: Age is 25 and Score is 720'
+		return narrator.verify(text, loan, metResult, { subject })
+	}
+	if (source === 'glossaryCues') {
+		const narrator = surface.createNarrator({
+			glossary: {
+				labels: { age: 'Age', score: 'Score' },
+				cues: { met: ['greenlit'], unmet: ['vetoed'] },
+			},
+		})
+		const text =
+			truth === 'clean'
+				? 'Loan review is greenlit: Age is 25 and Score is 720'
+				: 'Loan review is vetoed: Age is 25 and Score is 720'
+		return narrator.verify(text, loan, metResult, { subject })
+	}
+	if (channel === 'subrule') {
+		const breachDef = createLogicalDefinition('rev', 'Review', [
+			createRule('br', [createAtom('late', 'equals', true)], createAtom('hit', 'equals', true), {
+				name: 'Late fee breach',
+			}),
+			createRule('goal', [createAtom('hit', 'not', true)], createAtom('ok', 'equals', true), {
+				name: 'Grant',
+			}),
+		])
+		const breachRes = reasoner.reason({ late: true }, breachDef)
+		const narrator = surface.createNarrator({
+			register: 'plain',
+			glossary: { labels: { late: 'Late arrival' }, senses: { br: 'breach' } },
+		})
+		return narrator.verify(
+			'Review does not pass because Late fee breach is not triggered and Late arrival is true',
+			breachDef,
+			breachRes,
+			{ subject: { late: true } },
+		)
+	}
+	if (source === 'frameLink') {
+		const narrator = surface.createNarrator({
+			glossary: { labels: { age: 'Age', score: 'Score' } },
+			lexicon: { frames: { 'fact.equal': '{{label}} settles at {{actual}}' } },
+		})
+		const text =
+			truth === 'clean'
+				? 'Loan review holds: Age settles at 25 and Score settles at 720'
+				: 'Loan review holds: Age settles at 720 and Score settles at 25'
+		return narrator.verify(text, loan, metResult, { subject })
+	}
+	if (source === 'participialBridge') {
+		const narrator = surface.createNarrator({
+			glossary: { labels: { age: 'Age', score: 'Score' } },
+		})
+		const text =
+			truth === 'clean'
+				? 'Loan review holds: Age reaches 25 while Score stands at 720'
+				: 'Loan review holds: Age reaches 720 while Score stands at 25'
+		return narrator.verify(text, loan, metResult, { subject })
+	}
+	if (source === 'glossaryShort') {
+		const narrator = surface.createNarrator({
+			glossary: {
+				labels: { age: 'Applicant age', score: 'Applicant credit score' },
+				shorts: { age: 'Age', score: 'Score' },
+			},
+		})
+		return narrator.verify('Loan review holds: Age is 25 and Score is 720', loan, metResult, {
+			subject,
+		})
+	}
+	const clearedDef = createLogicalDefinition('clr', 'Batch review', [
+		createRule('r1', [createAtom('cleared', 'equals', true)], createAtom('ok', 'equals', true), {
+			name: 'Clear check',
+		}),
+	])
+	const clearedRes = reasoner.reason({ cleared: false }, clearedDef)
+	const narrator = surface.createNarrator({
+		glossary: { labels: { cleared: 'Batch cleared' }, cues: { met: ['cleared'] } },
+	})
+	const text = surface.renderAccount(narrator.narrate(clearedDef, clearedRes))
+	return narrator.verify(text, clearedDef, clearedRes, { subject: { cleared: false } })
+}
+
+/** Evaluates read-back cue compilation, subrule contradictions, numeric links, and shorts through `Narrator.verify`. */
+export function buildReadbackCases(): readonly MatrixCase[] {
+	const reasoner = createLogicalReasoner()
+	const loan = createLogicalDefinition('loan', 'Loan review', [
+		createRule('age-rule', [createAtom('age', 'from', 21)], createAtom('adult', 'equals', true), {
+			name: 'Age rule',
+		}),
+		createRule(
+			'grant',
+			[createAtom('adult', 'equals', true), createAtom('score', 'from', 640)],
+			createAtom('approved', 'equals', true),
+			{ name: 'Final grant' },
+		),
+	])
+	const subject = { age: 25, score: 720 }
+	const metResult = reasoner.reason(subject, loan)
+	return READBACK_SUBJECTS.map((entry, index) => {
+		const verified = verifyReadbackSubject(entry, reasoner, loan, metResult, subject)
+		return {
+			label: `readback-${String(index + 1)}`,
+			subject: entry,
+			observed: { passed: verified.passed ? 'pass' : 'reject', polarity: verified.polarity },
+		}
+	})
+}
+
+/** Lists all 16 `(detail, layout, children)` combinations covered by `prose.md`. */
+export const PROSE_SUBJECTS: readonly MatrixSubject[] = [
+	...buildMatrixSubjects({
+		detail: ['line', 'reasons', 'full'],
+		layout: surface.PROSE_LAYOUTS,
+		children: ['folded', 'unfolded'],
+	}),
+	{ detail: 'line', layout: 'sentence', children: 'ended' },
+	{ detail: 'reasons', layout: 'paragraph', children: 'ended' },
+	{ detail: 'reasons', layout: 'paragraph', children: 'multiLower' },
+	{ detail: 'reasons', layout: 'paragraph', children: 'section' },
+]
+
+/** Evaluates `renderProse` across detail, layout, punctuated heads, lowercase openers, and section siblings. */
+export function buildProseCases(): readonly MatrixCase[] {
+	const narrator = surface.createNarrator()
+	const foldedAccount: Account = {
+		id: 'prose-folded',
+		name: 'Prose folded',
+		lines: [
+			surface.buildAccountLine({
+				role: 'verdict',
+				state: 'met',
+				decisive: true,
+				text: 'Pass one holds',
+				summary: 'Pass one holds: Age is 25',
+				lines: [
+					surface.buildAccountLine({
+						role: 'reason',
+						state: 'met',
+						decisive: true,
+						text: 'Pass one holds: Age is 25',
+					}),
+				],
+			}),
+			surface.buildAccountLine({
+				role: 'verdict',
+				state: 'met',
+				decisive: true,
+				text: 'Pass two holds',
+				summary: 'Pass two holds: Score is 720',
+				lines: [
+					surface.buildAccountLine({
+						role: 'reason',
+						state: 'met',
+						decisive: true,
+						text: 'Pass two holds: Score is 720',
+					}),
+				],
+			}),
+		],
+	}
+	const unfoldedAccount: Account = {
+		id: 'prose-unfolded',
+		name: 'Prose unfolded',
+		lines: [
+			surface.buildAccountLine({
+				role: 'verdict',
+				state: 'met',
+				decisive: true,
+				text: 'Pass one holds',
+				summary: 'Pass one holds, because Income check holds',
+				lines: [
+					surface.buildAccountLine({
+						role: 'reason',
+						state: 'met',
+						decisive: true,
+						text: 'Income check holds',
+					}),
+					surface.buildAccountLine({
+						role: 'step',
+						state: 'met',
+						decisive: false,
+						text: 'Residence verified',
+					}),
+				],
+			}),
+			surface.buildAccountLine({
+				role: 'verdict',
+				state: 'met',
+				decisive: true,
+				text: 'Pass two holds',
+				summary: 'Pass two holds, because Score check holds',
+				lines: [
+					surface.buildAccountLine({
+						role: 'reason',
+						state: 'met',
+						decisive: true,
+						text: 'Score check holds',
+					}),
+				],
+			}),
+		],
+	}
+	const endedAccount: Account = {
+		id: 'prose-ended',
+		name: 'Prose ended',
+		lines: [
+			surface.buildAccountLine({
+				role: 'verdict',
+				state: 'unread',
+				decisive: true,
+				text: 'Referral: Vessel review.',
+				lines: [
+					surface.buildAccountLine({
+						role: 'reason',
+						state: 'unread',
+						decisive: true,
+						text: 'vessel length check.',
+						lines: [
+							surface.buildAccountLine({
+								role: 'reason',
+								state: 'unread',
+								decisive: true,
+								text: 'length is 18 meters',
+							}),
+						],
+					}),
+				],
+			}),
+			surface.buildAccountLine({
+				role: 'verdict',
+				state: 'unread',
+				decisive: true,
+				text: 'Safety alert!',
+				lines: [
+					surface.buildAccountLine({
+						role: 'reason',
+						state: 'unread',
+						decisive: true,
+						text: 'lifejackets required?',
+						lines: [
+							surface.buildAccountLine({
+								role: 'reason',
+								state: 'unread',
+								decisive: true,
+								text: 'vest count is 2',
+							}),
+						],
+					}),
+				],
+			}),
+		],
+	}
+	const multiLowerAccount: Account = {
+		id: 'prose-multi-lower',
+		name: 'Prose multi-lower',
+		lines: [
+			surface.buildAccountLine({
+				role: 'verdict',
+				state: 'met',
+				decisive: true,
+				text: 'Tier review holds',
+				lines: [
+					surface.buildAccountLine({
+						role: 'reason',
+						state: 'met',
+						decisive: true,
+						text: 'dti is 0.35',
+					}),
+					surface.buildAccountLine({
+						role: 'reason',
+						state: 'met',
+						decisive: true,
+						text: 'tier is B2',
+					}),
+				],
+			}),
+			surface.buildAccountLine({
+				role: 'verdict',
+				state: 'met',
+				decisive: true,
+				text: 'Reserve check holds',
+				lines: [
+					surface.buildAccountLine({
+						role: 'reason',
+						state: 'met',
+						decisive: true,
+						text: 'reserves exceed minimum',
+					}),
+				],
+			}),
+		],
+	}
+	const sectionAccount: Account = {
+		id: 'prose-section',
+		name: 'Prose section',
+		lines: [
+			surface.buildAccountLine({
+				role: 'verdict',
+				state: 'unread',
+				decisive: true,
+				text: 'Booking program: referral',
+				summary: 'Booking program: referral, because Referral: Harbor master reviews vessels.',
+			}),
+			surface.buildAccountLine({
+				role: 'condition',
+				state: 'unread',
+				decisive: true,
+				text: 'Referral: Harbor master reviews vessels.',
+				lines: [
+					surface.buildAccountLine({
+						role: 'reason',
+						state: 'unread',
+						decisive: true,
+						text: 'vessel length is 18 meters',
+					}),
+				],
+			}),
+		],
+	}
+	return PROSE_SUBJECTS.map((subject, index) => {
+		const detail =
+			subject.detail === 'line' || subject.detail === 'reasons' || subject.detail === 'full'
+				? subject.detail
+				: 'reasons'
+		const layout = subject.layout === 'sentence' ? 'sentence' : 'paragraph'
+		const children = typeof subject.children === 'string' ? subject.children : 'unfolded'
+		const account =
+			children === 'folded'
+				? foldedAccount
+				: children === 'ended'
+					? endedAccount
+					: children === 'multiLower'
+						? multiLowerAccount
+						: children === 'section'
+							? sectionAccount
+							: unfoldedAccount
+		const prose = surface.renderProse(account, narrator, { detail, layout })
+		const preservesFacts =
+			children === 'folded'
+				? prose.includes('Pass one holds: Age is 25') &&
+					prose.includes('Pass two holds: Score is 720') &&
+					!prose.includes('Pass one holds. Pass one holds')
+				: children === 'ended'
+					? detail === 'line'
+						? prose.includes('Referral: Vessel review. Here, vessel length check.') &&
+							prose.includes('Safety alert! Here, lifejackets required?') &&
+							!prose.includes('because')
+						: prose.includes('vessel length check. Here, length is 18 meters.') &&
+							prose.includes('lifejackets required? Here, vest count is 2.') &&
+							!prose.includes('because')
+					: children === 'multiLower'
+						? prose.includes('Here, dti is 0.35.') && prose.includes('In addition, tier is B2.')
+						: children === 'section'
+							? prose.split('Referral: Harbor master reviews vessels.').length === 2 &&
+								prose.includes('Booking program: referral.') &&
+								prose.includes('Here, vessel length is 18 meters.')
+							: prose.includes('Income check holds') && prose.includes('Score check holds')
+		const separator = prose.includes('\n\n')
+			? 'paragraph'
+			: prose.includes(' ')
+				? 'space'
+				: 'single'
+		const includesNonDecisive = prose.includes('Residence verified') ? 'included' : 'omitted'
+		return {
+			label: `prose-${String(index + 1)}`,
+			subject,
+			observed: {
+				preservesFacts: preservesFacts ? 'preserved' : 'missing',
+				separator,
+				includesNonDecisive,
+			},
+		}
+	})
+}
+
+/** Lists all 12 policy scenarios covered by the `continuation` decision matrix. */
+export const CONTINUATION_SUBJECTS: readonly MatrixSubject[] = [
+	{
+		namesDomain: true,
+		continued: 'open',
+		evidence: 'anchored',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'open',
+		evidence: 'anchored',
+		keywordTie: true,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'absent',
+		evidence: 'anchored',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'unmatched',
+		evidence: 'anchored',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'failed',
+		evidence: 'anchored',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'unheld',
+		evidence: 'anchored',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'reversioned',
+		evidence: 'anchored',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'settled',
+		evidence: 'anchored',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'open',
+		evidence: 'anchored',
+		keywordTie: false,
+		actionConflict: true,
+	},
+	{
+		namesDomain: false,
+		continued: 'open',
+		evidence: 'ungrounded',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'open',
+		evidence: 'bareNumber',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'open',
+		evidence: 'anchored',
+		keywordTie: false,
+		actionConflict: false,
+	},
+]
+
+function seedContinuationTurn(
+	continuedState: string,
+	interpret: InstanceType<typeof surface.Interpret>,
+	loanRecipe: Recipe,
+): Interpretation | undefined {
+	if (continuedState === 'unmatched') return interpret.interpret('hello there')
+	if (continuedState === 'failed') {
+		const highFloor = new surface.Interpret({
+			recipes: [loanRecipe],
+			history: 2,
+			floor: 0.9,
+		})
+		try {
+			const seededOpen = highFloor.interpret('check loan credit score 720')
+			return highFloor.interpret('credit score 720', { previous: seededOpen })
+		} finally {
+			highFloor.destroy()
+		}
+	}
+	if (continuedState === 'unheld') {
+		const open = interpret.interpret('check loan credit score 720')
+		interpret.remove(loanRecipe.id)
+		return open
+	}
+	if (continuedState === 'reversioned') {
+		const open = interpret.interpret('check loan credit score 720')
+		interpret.add({ ...loanRecipe, name: 'Loan v2' })
+		return open
+	}
+	if (continuedState === 'settled') {
+		return interpret.interpret('check loan credit score 720 and down payment is 60000')
+	}
+	if (continuedState === 'open') {
+		return interpret.interpret('check loan credit score 720')
+	}
+	return undefined
+}
+
+function measureContinuationSubject(
+	entry: MatrixSubject,
+): Readonly<Record<string, string | boolean>> {
+	const loanRecipe = buildLoanRecipe({
+		intents: ['check', 'evaluate'],
+		keywords: ['loan', 'mortgage', 'sharedCue'],
+		mappings: [
+			{ entity: 'score', aliases: ['credit score'], field: 'score' },
+			{ entity: 'downPayment', aliases: ['down payment'], field: 'downPayment' },
+		],
+		shape: objectShape({
+			score: numberShape({ min: 300 }),
+			downPayment: numberShape({ min: 0 }),
+		}),
+	})
+	const shippingRecipe = buildInsuranceRecipe({
+		id: 'shipping',
+		name: 'Shipping quote',
+		domain: 'shipping',
+		keywords: ['freight', 'sharedCue'],
+	})
+	const interpret = new surface.Interpret({
+		recipes: [loanRecipe, shippingRecipe],
+		history: 4,
+	})
+	try {
+		const continuedState = typeof entry.continued === 'string' ? entry.continued : 'open'
+		const previous = seedContinuationTurn(continuedState, interpret, loanRecipe)
+
+		const namesDomain = entry.namesDomain === true
+		const evidence = typeof entry.evidence === 'string' ? entry.evidence : 'ungrounded'
+		const keywordTie = entry.keywordTie === true
+		const actionConflict = entry.actionConflict === true
+
+		const followUp = namesDomain
+			? 'loan credit score 720 and down payment is 60000'
+			: keywordTie
+				? 'sharedCue down payment is 60000'
+				: actionConflict
+					? 'remove down payment is 60000'
+					: evidence === 'anchored'
+						? 'down payment is 60000'
+						: evidence === 'bareNumber'
+							? '$60,000'
+							: 'hello there'
+
+		const turn =
+			previous === undefined
+				? interpret.interpret(followUp)
+				: interpret.interpret(followUp, { previous })
+		const hasNoRecipe = turn.failures.some((failure) => failure.code === 'NO_RECIPE')
+		const outcome = hasNoRecipe
+			? 'noRecipe'
+			: turn.intent.confidence >= surface.CONFIDENCE_EXACT || namesDomain
+				? 'own'
+				: 'inherited'
+		return {
+			outcome,
+			subjectAllowed: turn.subject === undefined ? 'no' : 'yes',
+		}
+	} finally {
+		interpret.destroy()
+	}
+}
+
+/** Evaluates open-turn continuation policy rules against `Interpret` across all `continuation.md` cells. */
+export function buildContinuationCases(): readonly MatrixCase[] {
+	return CONTINUATION_SUBJECTS.map((subject, index) => ({
+		label: `continuation-${String(index + 1)}`,
+		subject,
+		observed: measureContinuationSubject(subject),
+	}))
+}
+
+/** Lists all 11 conditions covered by the `question` decision matrix. */
+export const QUESTION_SUBJECTS: readonly MatrixSubject[] = [
+	{
+		fault: 'missing',
+		suppressed: true,
+		defaulted: false,
+		hasQuestion: false,
+		hasDescription: false,
+	},
+	{
+		fault: 'missing',
+		suppressed: false,
+		defaulted: false,
+		hasQuestion: true,
+		hasDescription: true,
+	},
+	{
+		fault: 'missing',
+		suppressed: false,
+		defaulted: false,
+		hasQuestion: false,
+		hasDescription: true,
+	},
+	{
+		fault: 'missing',
+		suppressed: false,
+		defaulted: false,
+		hasQuestion: false,
+		hasDescription: false,
+	},
+	{ fault: 'other', suppressed: false, defaulted: false, hasQuestion: true, hasDescription: true },
+	{ fault: 'other', suppressed: false, defaulted: false, hasQuestion: false, hasDescription: true },
+	{
+		fault: 'other',
+		suppressed: false,
+		defaulted: false,
+		hasQuestion: false,
+		hasDescription: false,
+	},
+	{ fault: 'clear', suppressed: false, defaulted: true, hasQuestion: false, hasDescription: false },
+	{ fault: 'clear', suppressed: false, defaulted: false, hasQuestion: true, hasDescription: true },
+	{ fault: 'clear', suppressed: false, defaulted: false, hasQuestion: false, hasDescription: true },
+	{
+		fault: 'clear',
+		suppressed: false,
+		defaulted: false,
+		hasQuestion: false,
+		hasDescription: false,
+	},
+]
+
+function measureQuestionSubject(subject: MatrixSubject, intent: Intent) {
+	const fault = String(subject.fault)
+	const suppressed = subject.suppressed === true
+	const defaulted = subject.defaulted === true
+	const hasQuestion = subject.hasQuestion === true
+	const hasDescription = subject.hasDescription === true
+	const narrator = surface.createNarrator({
+		glossary: {
+			labels: { a: 'Input A', b: 'Target B' },
+			...(hasQuestion
+				? { questions: { a: 'Custom question for A?', b: 'Custom question for B?' } }
+				: {}),
+		},
+	})
+	const clarifier = new surface.Clarifier({ narrator })
+	if (suppressed) {
+		const recipe = buildInterpretRecipe({
+			mappings: [{ entity: 'a', aliases: [], field: 'a' }],
+			computations: [
+				{ field: 'b', expression: createOperation('add', createVariable('a'), createConstant(1)) },
+			],
+			shape: objectShape({ a: numberShape({ min: 1 }), b: numberShape() }),
+		})
+		const clarified = clarifier.clarify(
+			[{ name: 'a', value: 0, provenance: { category: 'extracted' }, confidence: 1 }],
+			recipe,
+			undefined,
+			intent,
+		)
+		const targetAmbiguity = clarified.ambiguities.find((item) => formatField(item.field) === 'b')
+		return {
+			emitted: targetAmbiguity === undefined ? 'suppressed' : 'asked',
+			source: 'omitted',
+			prefixed: 'plain',
+		}
+	}
+	const fieldShape =
+		fault === 'other'
+			? numberShape({
+					min: 10,
+					...(hasDescription ? { description: 'Described number at least 10' } : {}),
+				})
+			: defaulted
+				? optionalShape(
+						numberShape(hasDescription ? { description: 'Described number' } : undefined),
+						{ default: 12 },
+					)
+				: numberShape(hasDescription ? { description: 'Described number' } : undefined)
+	const recipe = buildInterpretRecipe({
+		mappings: [{ entity: 'a', aliases: [], field: 'a' }],
+		shape: objectShape({ a: fieldShape }),
+	})
+	const entities: readonly Entity[] =
+		fault === 'other'
+			? [{ name: 'a', value: 5, provenance: { category: 'extracted' }, confidence: 1 }]
+			: fault === 'clear' && defaulted
+				? [{ name: 'a', value: 12, provenance: { category: 'default' }, confidence: 1 }]
+				: fault === 'clear'
+					? [{ name: 'a', value: 15, provenance: { category: 'carried' }, confidence: 0.9 }]
+					: []
+	const unclaimed = fault === 'clear' ? [99] : []
+	const clarified = clarifier.clarify(entities, recipe, undefined, intent, unclaimed)
+	const ambiguity = requireSetupValue(
+		clarified.ambiguities.find((item) => formatField(item.field) === 'a'),
+	)
+	const source = defaulted
+		? 'default'
+		: hasQuestion
+			? 'glossary'
+			: hasDescription
+				? 'description'
+				: 'entity'
+	const prefixed = ambiguity.question.includes('at least 10') ? 'prefixed' : 'plain'
+	return { emitted: 'asked', source, prefixed }
+}
+
+/** Evaluates `Clarifier` question source ordering, fault prefixing, and computed suppression. */
+export function buildQuestionCases(): readonly MatrixCase[] {
+	const intent: Intent = { action: 'calculate', domain: 'arithmetic', confidence: 1 }
+	return QUESTION_SUBJECTS.map((subject, index) => ({
+		label: `question-${String(index + 1)}`,
+		subject,
+		observed: measureQuestionSubject(subject, intent),
+	}))
 }

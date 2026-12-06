@@ -14,18 +14,15 @@ import type {
 } from '../types.js'
 import { isArray, isFiniteNumber } from '@orkestrel/contract'
 import { createSubjectDoor, formatField } from '@orkestrel/reason'
-import {
-	CONFIDENCE_CARRIED,
-	CONFIDENCE_COMPUTED,
-	CONFIDENCE_DEFAULT,
-	DEFAULT_INTERPRET_FLOOR,
-} from '../constants.js'
+import { CONFIDENCE_CARRIED, CONFIDENCE_COMPUTED, CONFIDENCE_DEFAULT } from '../constants.js'
 import { InterpretError } from '../errors.js'
 import {
 	buildSubject,
 	collectShapeDefaults,
+	filterComputedFaults,
 	findEntityField,
 	findFieldDescription,
+	resolveClarifierOptions,
 	resolveExpression,
 	settleEntities,
 	variablesOf,
@@ -95,8 +92,9 @@ export class Clarifier implements ClarifierInterface {
 	readonly #door: SubjectDoorInterface = createSubjectDoor()
 
 	constructor(options?: ClarifierOptions) {
-		this.#floor = options?.floor ?? DEFAULT_INTERPRET_FLOOR
-		this.#narrator = options?.narrator ?? new Narrator()
+		const resolved = resolveClarifierOptions(options)
+		this.#floor = resolved.floor
+		this.#narrator = resolved.narrator ?? new Narrator()
 	}
 
 	clarify(
@@ -128,10 +126,17 @@ export class Clarifier implements ClarifierInterface {
 			)
 		}
 		const settled = settleEntities(resolved, recipe.mappings, admission)
+		const faults = filterComputedFaults(admission.faults, recipe.computations)
+		const defaults = new Map(
+			collectShapeDefaults(recipe.shape, subject).map((entry) => [
+				formatField(entry.field),
+				entry.value,
+			]),
+		)
 
 		return {
 			entities: settled,
-			ambiguities: this.#collectAmbiguities(recipe, settled, admission.faults, unclaimed),
+			ambiguities: this.#collectAmbiguities(recipe, settled, faults, unclaimed, defaults),
 			repairs: admission.repairs,
 			defaulted: admission.defaulted,
 		}
@@ -307,11 +312,13 @@ export class Clarifier implements ClarifierInterface {
 		resolved: readonly Entity[],
 		faults: readonly AuditFault[],
 		unclaimed: ReadonlyArray<number | string>,
+		defaults: ReadonlyMap<string, unknown>,
 	): readonly Ambiguity[] {
 		const candidates = unclaimed.map(String)
 		const refused = new Set(faults.map((fault) => formatField(fault.path)))
 		const doubted = recipe.mappings.flatMap((mapping) => {
-			if (refused.has(formatField(mapping.field))) return []
+			const key = formatField(mapping.field)
+			if (refused.has(key)) return []
 			const entity = resolved.find((candidate) => candidate.name === mapping.entity)
 			if (entity !== undefined && entity.confidence < this.#floor) {
 				return [this.#ask(recipe, mapping.field, [])]
@@ -320,7 +327,26 @@ export class Clarifier implements ClarifierInterface {
 				entity?.provenance.category === 'extracted' ||
 				entity?.provenance.category === 'proposed' ||
 				entity?.provenance.category === 'computed'
-			return stated || unclaimed.length === 0 ? [] : [this.#ask(recipe, mapping.field, candidates)]
+			if (stated || unclaimed.length === 0) return []
+			if (
+				entity?.provenance.category === 'default' ||
+				(entity === undefined && defaults.has(key))
+			) {
+				const defaultValue = entity === undefined ? defaults.get(key) : entity.value
+				return [
+					{
+						field: mapping.field,
+						question: this.#narrator.line('ambiguity.default', {
+							label: this.#narrator.label(mapping.field),
+							default: this.#narrator.value(mapping.field, defaultValue),
+							candidates: candidates.join(' or '),
+						}),
+						candidates,
+						required: true,
+					},
+				]
+			}
+			return [this.#ask(recipe, mapping.field, candidates)]
 		})
 		return [
 			...faults.map((fault) =>
@@ -330,7 +356,8 @@ export class Clarifier implements ClarifierInterface {
 		]
 	}
 
-	// Words a question from the shape's description, or the narrator's line when it has none.
+	// Words a question from glossary.questions, the shape's description, or the narrator's line,
+	// prefixing non-missing faults through ambiguity.fault.
 	#ask(
 		recipe: Recipe,
 		field: FieldPath,
@@ -339,11 +366,26 @@ export class Clarifier implements ClarifierInterface {
 	): Ambiguity {
 		const key = formatField(field)
 		const mapping = recipe.mappings.find((candidate) => formatField(candidate.field) === key)
+		const target = mapping?.field ?? field
+		const name = mapping?.entity ?? key
+		const custom = this.#narrator.phrase('questions', key, '')
+		const baseQuestion =
+			custom !== ''
+				? custom
+				: (findFieldDescription(recipe.shape, field) ??
+					this.#narrator.line('ambiguity.entity', {
+						entity: name,
+						label: this.#narrator.label(target),
+					}))
 		const question =
-			findFieldDescription(recipe.shape, field) ??
-			this.#narrator.line('ambiguity.entity', { entity: mapping?.entity ?? key })
+			fault !== undefined && fault.reason !== 'missing'
+				? this.#narrator.line('ambiguity.fault', {
+						fault: this.#narrator.explain(fault),
+						question: baseQuestion,
+					})
+				: baseQuestion
 		return {
-			field: mapping?.field ?? field,
+			field: target,
 			question,
 			candidates,
 			required: true,

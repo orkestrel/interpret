@@ -36,8 +36,12 @@ import type {
 	NarratorRegister,
 	NumberRefusal,
 	NumberRefusals,
+	ProseKey,
+	ProseLayout,
+	ProseOptions,
 	Provenance,
 	ReadbackResult,
+	RuleSense,
 	StageFailure,
 	StageRecord,
 	Recipe,
@@ -77,8 +81,11 @@ import {
 	INTERPRET_ERROR_CODES,
 	INTERPRET_STAGES,
 	NARRATOR_REGISTERS,
+	PROSE_KEYS,
+	PROSE_LAYOUTS,
 	PROVENANCE_CATEGORIES,
 	READBACK_POLARITIES,
+	RULE_SENSES,
 	NUMBER_REFUSAL_LIMIT,
 	NUMBER_REFUSAL_REASONS,
 	NUMBER_UNREADABLE_REASONS,
@@ -182,16 +189,20 @@ export function isComputedField(value: unknown): value is ComputedField {
  * ```
  */
 export function isRecipe(value: unknown): value is Recipe {
-	return recordOf({
-		id: isString,
-		name: isString,
-		domain: isString,
-		intents: arrayOf(isString),
-		mappings: arrayOf(isEntityRule),
-		computations: arrayOf(isComputedField),
-		definition: isDefinition,
-		shape: isContractShape,
-	})(value)
+	return recordOf(
+		{
+			id: isString,
+			name: isString,
+			domain: isString,
+			intents: arrayOf(isString),
+			keywords: arrayOf(isString),
+			mappings: arrayOf(isEntityRule),
+			computations: arrayOf(isComputedField),
+			definition: isDefinition,
+			shape: isContractShape,
+		},
+		['keywords'],
+	)(value)
 }
 
 /**
@@ -539,6 +550,52 @@ export function isLexiconInput(value: unknown): value is LexiconInput {
  */
 export function isNarratorRegister(value: unknown): value is NarratorRegister {
 	return literalOf(NARRATOR_REGISTERS)(value)
+}
+
+/**
+ * Determines whether a value is a {@link RuleSense} literal (`'requirement'` or `'breach'`).
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link RuleSense}; false otherwise
+ */
+export function isRuleSense(value: unknown): value is RuleSense {
+	return literalOf(RULE_SENSES)(value)
+}
+
+/**
+ * Determines whether a value is a {@link ProseLayout} literal (`'sentence'` or `'paragraph'`).
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link ProseLayout}; false otherwise
+ */
+export function isProseLayout(value: unknown): value is ProseLayout {
+	return literalOf(PROSE_LAYOUTS)(value)
+}
+
+/**
+ * Determines whether a value is a {@link ProseKey} literal.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link ProseKey}; false otherwise
+ */
+export function isProseKey(value: unknown): value is ProseKey {
+	return literalOf(PROSE_KEYS)(value)
+}
+
+/**
+ * Determines whether a value is a well-formed {@link ProseOptions} record.
+ *
+ * @param value - The value to test
+ * @returns True if `value` conforms to {@link ProseOptions}; false otherwise
+ */
+export function isProseOptions(value: unknown): value is ProseOptions {
+	return recordOf(
+		{
+			detail: literalOf(['line', 'reasons', 'full']),
+			layout: isProseLayout,
+		},
+		['detail', 'layout'],
+	)(value)
 }
 
 /**

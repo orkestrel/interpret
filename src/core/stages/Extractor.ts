@@ -1,5 +1,6 @@
 import type { ExtractorInterface, ExtractorOptions, ExtractResult } from '../types.js'
-import { classifyIntent } from '../helpers.js'
+import { DEFAULT_ACTIONS } from '../constants.js'
+import { classifyIntent, resolveExtractorOptions } from '../helpers.js'
 import { scanNumbers } from '../compilers.js'
 
 /**
@@ -34,8 +35,17 @@ export class Extractor implements ExtractorInterface {
 	readonly #domains: Readonly<Record<string, readonly string[]>>
 
 	constructor(options?: ExtractorOptions) {
-		this.#actions = { ...options?.actions }
-		this.#domains = { ...options?.domains }
+		const resolved = resolveExtractorOptions(options)
+		const domainWords = new Set(
+			Object.values(resolved.domains ?? {})
+				.flat()
+				.map((keyword) => keyword.toLowerCase()),
+		)
+		const defaultActions = resolved.defaults
+			? Object.fromEntries(Object.entries(DEFAULT_ACTIONS).filter(([key]) => !domainWords.has(key)))
+			: {}
+		this.#actions = { ...defaultActions, ...resolved.actions }
+		this.#domains = { ...resolved.domains }
 	}
 
 	extract(text: string): ExtractResult {

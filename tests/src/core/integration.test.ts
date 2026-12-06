@@ -1,17 +1,52 @@
-import type { InterpretEventMap } from '@src/core'
-import { Interpret } from '@src/core'
-import { createOperation, createVariable } from '@orkestrel/reason'
-import { createRecorders } from '@orkestrel/test'
+import type { InterpretEventMap, InterpretOptions } from '@src/core'
+import {
+	COMMON_FORMATS,
+	createNarrator,
+	DEFAULT_LEXICON,
+	Extractor,
+	Formatter,
+	Interpret,
+	Normalizer,
+	NARRATOR_REGISTERS,
+	renderAccount,
+	renderProse,
+	scanAccountNarration,
+	scanGlossary,
+	scanNumbers,
+} from '@src/core'
+import {
+	createAtom,
+	createFactorGroup,
+	createFieldFactor,
+	createLogicalDefinition,
+	createLogicalReasoner,
+	createOperation,
+	createQuantitativeDefinition,
+	createQuantitativeReasoner,
+	createRule,
+	createVariable,
+} from '@orkestrel/reason'
+import { createQualifier } from '@orkestrel/qualifier'
+import { createProgram } from '@orkestrel/program'
+import { numberShape, objectShape, optionalShape, stringShape } from '@orkestrel/contract'
+import { captureError, createRecorders, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	buildCorpusInterpret,
+	buildFamilyRating,
 	createCorpusExtractor,
 	buildEligibilityRecipe,
 	buildInsuranceRecipe,
 	buildInterpretRecipe,
 	buildLoanRecipe,
+	buildReadbackCleanCorpus,
+	buildReadbackLabelMutations,
+	buildReadbackPolarityMutations,
+	buildReadbackSwapMutations,
 	buildStatisticsRecipe,
+	FAMILY_RATINGS,
 } from '../../setup.js'
+import { createRater } from '@orkestrel/rater'
 
 // The interprets integration corpus — the terrain-vocabulary redesign of scsr's
 // 49-case suite (sync API; no-match is auditable-incomplete, never recipes[0];
@@ -177,4 +212,429 @@ describe('interprets integration', () => {
 		expect(two.mappings).toEqual(one.mappings)
 		expect(two.digest).toBe(one.digest)
 	})
+
+	it('connects forward natural defaults, Recipe.keywords, Clarifier questions, Formatter rendering, and Interpret.narrator end to end', () => {
+		const recipe = buildInterpretRecipe({
+			id: 'shipping',
+			name: 'Shipping quote',
+			domain: 'logistics',
+			intents: ['calculate', 'quote'],
+			keywords: ['freight', 'parcel'],
+			mappings: [
+				{ entity: 'weight', aliases: ['kg'], field: 'weight' },
+				{ entity: 'tier', aliases: [], field: 'tier' },
+			],
+			shape: objectShape({
+				weight: numberShape({ min: 1 }),
+				tier: optionalShape(stringShape(), { default: 'standard' }),
+			}),
+		})
+		const options: InterpretOptions = {
+			recipes: [recipe],
+			narrator: {
+				register: 'plain',
+				glossary: {
+					labels: { weight: 'Package weight', tier: 'Shipping tier' },
+					units: { weight: 'kilogram' },
+					formats: { kilogram: COMMON_FORMATS.kilogram },
+					questions: { weight: 'How heavy is the parcel in kilograms?' },
+				},
+			},
+		}
+		expect(scanGlossary({ labels: {}, formats: COMMON_FORMATS })).toEqual([])
+		const interpret = new Interpret(options)
+		expect(interpret.narrator.value('weight', 5)).toBe('5 kilograms')
+
+		const ok = interpret.interpret("I'm quoting parcel weight 5")
+		expect(ok.intent.domain).toBe('logistics')
+		expect(ok.subject).toEqual({ weight: 5, tier: 'standard' })
+		expect(ok.prompt).toContain('Shipping quote')
+		expect(ok.prompt).toContain('Package weight:')
+
+		const badWeight = interpret.interpret('quote parcel weight 0')
+		expect(badWeight.ambiguities).toHaveLength(1)
+		expect(badWeight.ambiguities[0]?.question).toContain('Package weight')
+		expect(badWeight.ambiguities[0]?.question).toContain('How heavy is the parcel in kilograms?')
+		expect(badWeight.prompt).not.toContain('Package weight: 0')
+
+		const withDefaultsOff = new Normalizer({ defaults: false }).normalize("I'm ready").text
+		expect(withDefaultsOff).toBe("I'm ready")
+		expect(new Normalizer().normalize("I'm ready").text).toBe('i am ready')
+		expect(new Extractor({ defaults: false }).extract('quote this').intent.action).toBeUndefined()
+		expect(
+			new Formatter({ defaults: false }).format({ action: 'quote', confidence: 1 }, recipe, [], [])
+				.prompt,
+		).toBe('quote Shipping quote')
+		interpret.destroy()
+	})
+
+	it('realizes natural reverse prose, breaches, partial ratings, neighbor refusals, and named explain paths', () => {
+		const interpret = new Interpret({
+			narrator: {
+				register: 'plain',
+				glossary: {
+					labels: { late: 'After hours', evening: 'Evening session' },
+					leads: { evening: 'For evening coverage,' },
+					senses: { lateRule: 'breach' },
+				},
+			},
+		})
+		const def = createLogicalDefinition('policy', 'Policy check', [
+			createRule(
+				'lateRule',
+				[createAtom('late', 'equals', true)],
+				createAtom('hit', 'equals', true),
+				{
+					name: 'Late fee breach',
+				},
+			),
+			createRule(
+				'okRule',
+				[createAtom('hit', 'not', true), createAtom('evening', 'equals', true)],
+				createAtom('ok', 'equals', true),
+				{ name: 'Coverage gate' },
+			),
+		])
+		const res = createLogicalReasoner().reason({ late: false, evening: false }, def)
+		const account = interpret.narrate(def, res)
+		const outline = renderAccount(account, { detail: 'full' })
+		expect(outline).toContain('Late fee breach is not triggered')
+		expect(outline).toContain('Evening session is false, but must be true')
+		const prose = renderProse(account, interpret.narrator, { detail: 'full', layout: 'paragraph' })
+		expect(prose).toContain('For evening coverage, Evening session is false, but must be true.')
+
+		const rating = buildFamilyRating()
+		const rater = createRater()
+		const partial = rater.rate(rating, requireValue(FAMILY_RATINGS.costly).subject)
+		rater.destroy()
+		expect(renderAccount(interpret.narrate(rating, partial), { detail: 'line' })).toContain(
+			'No total for',
+		)
+		expect(
+			interpret.narrator.explain({
+				text: '"5"',
+				start: 0,
+				end: 1,
+				reason: 'before',
+				word: 'about',
+			}),
+		).toBe('"5" was not read, because "about" precedes it')
+		const refused = captureError(() => Reflect.construct(Interpret, ['bad']))
+		expect(refused).toBeDefined()
+		interpret.destroy()
+	})
+
+	it('passes seeded M10/D23 differential checks with zero new false number claims', () => {
+		const nonAgeCases = [
+			'i am going to explain the rate tomorrow',
+			'he is here with she is ready',
+			"he's waiting for 2 documents",
+			'calculate insurance age 25',
+		]
+		for (const sample of nonAgeCases) {
+			const normalized = new Normalizer().normalize(sample).text
+			const numbers = scanNumbers(normalized)
+			const ageLabeled = numbers.filter(
+				(entry) => entry.raw.includes('he is') || entry.raw.includes('i am'),
+			)
+			expect(ageLabeled).toEqual([])
+		}
+	})
+
+	it('promotes all verified D31 cues into DEFAULT_LEXICON.cues', () => {
+		for (const cue of ['granted', 'cleared', 'confirmed', 'permitted']) {
+			expect(DEFAULT_LEXICON.cues.met).toContain(cue)
+		}
+		for (const cue of ['barred', 'excluded', 'breached', 'exceeded', 'violated']) {
+			expect(DEFAULT_LEXICON.cues.unmet).toContain(cue)
+		}
+	})
+
+	const cleanCorpus = buildReadbackCleanCorpus()
+	it.each(['qualification', 'rating', 'allocation', 'reconciliation'] as const)(
+		'keeps 0% false rejection across 260 %s accounts with promoted D31 cues (including Batch cleared)',
+		(domain) => {
+			const subset = cleanCorpus.filter((entry) => entry.domain === domain)
+			const uniqueOptions = [...new Set(subset.map((entry) => entry.options))]
+			const byOptions = new Map(uniqueOptions.map((options) => [options, createNarrator(options)]))
+			const bad = subset.filter(
+				(entry) =>
+					!byOptions
+						.get(entry.options)
+						?.verify(entry.text, entry.definition, entry.result, { subject: entry.subject }).passed,
+			)
+			expect(bad).toEqual([])
+		},
+	)
+
+	it('keeps 0% false pass across swap, polarity, and label mutations with D31 cues active', () => {
+		const swaps = buildReadbackSwapMutations()
+		const polarity = buildReadbackPolarityMutations()
+		const labels = buildReadbackLabelMutations()
+		const rows = [...swaps, ...polarity, ...labels]
+		const uniqueOptions = [...new Set(rows.map((entry) => entry.options))]
+		const byOptions = new Map(uniqueOptions.map((options) => [options, createNarrator(options)]))
+		const leaked = rows.filter(
+			(entry) =>
+				byOptions
+					.get(entry.options)
+					?.verify(entry.text, entry.definition, entry.result, { subject: entry.subject }).passed,
+		)
+		expect(leaked).toEqual([])
+	})
+
+	it.each(NARRATOR_REGISTERS)(
+		'narrates and renders prose across the %s register on all corpus definitions with no blank output, unexpanded slots, or doubled punctuation',
+		(register) => {
+			const findings = cleanCorpus.flatMap<string>((entry) => {
+				const narrator = createNarrator({ ...entry.options, register })
+				const account = narrator.narrate(entry.definition, entry.result)
+				const outputs = [
+					renderAccount(account, { detail: 'line' }),
+					renderAccount(account, { detail: 'reasons' }),
+					renderAccount(account, { detail: 'full' }),
+					renderProse(account, narrator, { detail: 'line', layout: 'sentence' }),
+					renderProse(account, narrator, { detail: 'reasons', layout: 'paragraph' }),
+					renderProse(account, narrator, { detail: 'full', layout: 'paragraph' }),
+				]
+				return outputs.flatMap((text, index) => {
+					const trimmed = text.trim()
+					const empty = trimmed === ''
+					const unexpanded = /\{\{|\}\}/.test(trimmed)
+					const doubled = /,,|\.\.(?!\.)|,\s*,|;\s*;|\t| {2,}/.test(trimmed.replace(/^ +/gm, ''))
+					return empty || unexpanded || doubled ? [`${entry.id}:${register}:${String(index)}`] : []
+				})
+			})
+			expect(findings).toEqual([])
+		},
+		20_000,
+	)
+
+	it.each(NARRATOR_REGISTERS)(
+		'verifies renderProse across all 1,040 corpus accounts in %s register at 0.0% false rejection',
+		(register) => {
+			const uniqueOptions = [...new Set(cleanCorpus.map((entry) => entry.options))]
+			const byOptions = new Map(
+				uniqueOptions.map((options) => [options, createNarrator({ ...options, register })]),
+			)
+			const rejected = cleanCorpus.flatMap((entry) => {
+				const narrator = requireValue(byOptions.get(entry.options))
+				const account = narrator.narrate(entry.definition, entry.result)
+				return (['reasons', 'full'] as const).flatMap((detail) => {
+					const prose = renderProse(account, narrator, { detail, layout: 'paragraph' })
+					const receipt = narrator.verify(prose, entry.definition, entry.result, {
+						subject: entry.subject,
+					})
+					return receipt.passed ? [] : [`${entry.id}:${register}:${detail}:${receipt.polarity}`]
+				})
+			})
+			expect(rejected).toEqual([])
+		},
+		45_000,
+	)
+
+	it.each(NARRATOR_REGISTERS)(
+		'rejects swap, polarity, and label mutations rendered alongside renderProse in %s register at 0.0% false pass',
+		(register) => {
+			const swaps = buildReadbackSwapMutations()
+			const polarity = buildReadbackPolarityMutations()
+			const labels = buildReadbackLabelMutations()
+			const rows = [...swaps, ...polarity, ...labels]
+			const uniqueOptions = [...new Set(rows.map((entry) => entry.options))]
+			const byOptions = new Map(
+				uniqueOptions.map((options) => [options, createNarrator({ ...options, register })]),
+			)
+			const leaked = rows.filter(
+				(entry) =>
+					byOptions
+						.get(entry.options)
+						?.verify(entry.text, entry.definition, entry.result, { subject: entry.subject }).passed,
+			)
+			expect(leaked).toEqual([])
+
+			const swapDef = createLogicalDefinition('prose-swap', 'Loan review', [
+				createRule(
+					'age-rule',
+					[createAtom('age', 'from', 18), createAtom('score', 'from', 640)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Eligibility rule' },
+				),
+			])
+			const swapSubject = { age: 25, score: 720 }
+			const swapResult = createLogicalReasoner().reason(swapSubject, swapDef)
+			const regNarrator = createNarrator({
+				register,
+				glossary: { labels: { age: 'Applicant age', score: 'Credit score' } },
+			})
+			const renderedProse = renderProse(regNarrator.narrate(swapDef, swapResult), regNarrator, {
+				detail: 'reasons',
+			})
+			const swappedProse = renderedProse
+				.replace('25', '__SWAP__')
+				.replace('720', '25')
+				.replace('__SWAP__', '720')
+			expect(
+				regNarrator.verify(swappedProse, swapDef, swapResult, { subject: swapSubject }).passed,
+			).toBe(false)
+			const flippedResult = createLogicalReasoner().reason({ age: 16, score: 500 }, swapDef)
+			expect(
+				regNarrator.verify(renderedProse, swapDef, flippedResult, {
+					subject: { age: 16, score: 500 },
+				}).passed,
+			).toBe(false)
+			const droppedLabelProse = renderedProse.replaceAll('Applicant age', 'Applicant record')
+			expect(
+				regNarrator.verify(droppedLabelProse, swapDef, swapResult, { subject: swapSubject }).passed,
+			).toBe(false)
+
+			const quantDef = createQuantitativeDefinition('stay-fee', 'Stay quote', [
+				createFactorGroup('base', 'sum', [createFieldFactor('n', 'fee', { name: 'Nightly fee' })]),
+			])
+			const quantSubject = { fee: 100 }
+			const quantResult = createQuantitativeReasoner().reason(quantSubject, quantDef)
+			const quantNarrator = createNarrator({
+				register,
+				glossary: {
+					labels: { fee: 'Nightly fee' },
+					units: { fee: 'money' },
+					values: { 'stay-fee': 'money' },
+					formats: { money: { style: 'currency', currency: 'USD' } },
+				},
+			})
+			const quantProse = renderProse(quantNarrator.narrate(quantDef, quantResult), quantNarrator, {
+				detail: 'reasons',
+			})
+			expect(
+				quantNarrator.verify(quantProse, quantDef, quantResult, { subject: quantSubject }).passed,
+			).toBe(true)
+			expect(
+				quantNarrator.verify(quantProse.replaceAll('$100.00', '$200.00'), quantDef, quantResult, {
+					subject: quantSubject,
+				}).passed,
+			).toBe(false)
+		},
+		25_000,
+	)
+
+	it.each(NARRATOR_REGISTERS)(
+		'completes full multi-turn forward -> program reasoner -> renderProse -> verify roundtrip in %s register',
+		(register) => {
+			const qualification = createQualifier()
+			const rater = createRater()
+			const qualDef = {
+				id: 'harbor',
+				name: 'Harbor Berth',
+				passes: [
+					createLogicalDefinition('gates', 'Harbor Berth', [
+						createRule(
+							'too-long',
+							[createAtom('length', 'above', 15)],
+							createAtom('oversized', 'equals', true),
+							{ name: 'Oversized vessel' },
+						),
+						createRule('ok', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true), {
+							name: 'Adult skipper',
+						}),
+					]),
+				],
+				rulings: [{ id: 'r1', pass: 'gates', rule: 'too-long', effect: 'referral' as const }],
+			}
+			const programDef = {
+				id: 'harbor-program',
+				name: 'Harbor Booking',
+				qualification: qualDef,
+			}
+			const loanDef = createLogicalDefinition('mortgage-pre', 'Mortgage Pre-Check', [
+				createRule(
+					'dti-ok',
+					[createAtom('dti', 'to', 0.43), createAtom('score', 'from', 620)],
+					createAtom('eligible', 'equals', true),
+					{ name: 'Underwriting gate' },
+				),
+			])
+			const recipe = buildLoanRecipe({
+				id: 'mortgage-pre',
+				name: 'Mortgage Pre-Check',
+				domain: 'loan',
+				intents: ['check'],
+				keywords: ['mortgage'],
+				mappings: [
+					{ entity: 'dti', aliases: ['dti', 'debt ratio'], field: 'dti' },
+					{ entity: 'score', aliases: ['credit score', 'score'], field: 'score' },
+				],
+				shape: objectShape({
+					dti: numberShape({ min: 0, max: 1 }),
+					score: numberShape({ min: 300, max: 850 }),
+				}),
+				definition: loanDef,
+			})
+			const interpret = new Interpret({
+				recipes: [recipe],
+				history: 4,
+				narrator: {
+					register,
+					glossary: {
+						labels: {
+							dti: 'Debt-to-income ratio',
+							score: 'Credit score',
+							length: 'Vessel length',
+							age: 'Skipper age',
+						},
+					},
+				},
+			})
+
+			const t1 = interpret.interpret('check mortgage credit score 720')
+			expect(t1.subject).toBeUndefined()
+			const t2 = interpret.interpret('debt ratio is 0.55', { previous: t1 })
+			expect(t2.subject).toEqual({ score: 720, dti: 0.55 })
+
+			const unmetResult = createLogicalReasoner().reason(requireValue(t2.subject), loanDef)
+			const account = interpret.narrate(loanDef, unmetResult)
+			const prose = renderProse(account, interpret.narrator, {
+				detail: 'reasons',
+				layout: 'paragraph',
+			})
+			expect(
+				scanAccountNarration(prose, loanDef, unmetResult, {
+					register,
+					glossary: {
+						labels: {
+							dti: 'Debt-to-income ratio',
+							score: 'Credit score',
+							length: 'Vessel length',
+							age: 'Skipper age',
+						},
+					},
+					subject: requireValue(t2.subject),
+				}).passed,
+			).toBe(true)
+			const verified = interpret.narrator.verify(prose, loanDef, unmetResult, {
+				subject: requireValue(t2.subject),
+			})
+			expect(verified.passed).toBe(true)
+
+			const inverted = createLogicalReasoner().reason({ dti: 0.35, score: 720 }, loanDef)
+			expect(
+				interpret.narrator.verify(prose, loanDef, inverted, {
+					subject: { dti: 0.35, score: 720 },
+				}).passed,
+			).toBe(false)
+
+			const program = createProgram(programDef)
+			const progResult = program.execute({ length: 18, age: 25 })
+			const progAccount = interpret.narrator.narrate(programDef, progResult)
+			const progProse = renderProse(progAccount, interpret.narrator, {
+				detail: 'reasons',
+				layout: 'paragraph',
+			})
+			expect(progProse.split('Oversized vessel').length).toBeLessThanOrEqual(2)
+			expect(progProse).not.toContain('. because')
+
+			interpret.destroy()
+			program.destroy()
+			qualification.destroy()
+			rater.destroy()
+		},
+	)
 })

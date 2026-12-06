@@ -78,6 +78,7 @@ import {
 	NUMBER_REFUSAL_REASONS,
 	NUMBER_UNREADABLE_REASONS,
 	renderAccount,
+	renderProse,
 	renderSubject,
 	scanNumbers,
 } from '@src/core'
@@ -86,6 +87,7 @@ import {
 	ABSENT_OPERAND_READINGS,
 	buildBandTables,
 	buildExpressionTrees,
+	buildFamilyRating,
 	buildGatedQuote,
 	buildRefusedQuote,
 	buildRefusedRuns,
@@ -1560,7 +1562,7 @@ describe('Narrator', () => {
 				REASON.reason({ paid: false, owner: null }, definition),
 			)
 			expect(account.lines[0]?.summary).toBe(
-				'D does not hold, because paid is false; and owner is none',
+				'D does not hold, because paid is false, and must be true; and owner is none',
 			)
 		})
 
@@ -2658,18 +2660,23 @@ describe('Narrator', () => {
 			const a = createAtom('a', 'equals', true)
 			const b = createAtom('b', 'equals', true)
 			const cases = [
-				['and', [a, b], { a: false, b: false }, ['a is false']],
-				['and', [a, b], { a: true, b: false }, ['b is false']],
+				['and', [a, b], { a: false, b: false }, ['a is false, and must be true']],
+				['and', [a, b], { a: true, b: false }, ['b is false, and must be true']],
 				['and', [a, b], { a: true, b: true }, ['a is true', 'b is true']],
-				['and', [a, b], { b: false }, ['b is false']],
+				['and', [a, b], { b: false }, ['b is false, and must be true']],
 				['or', [a, b], { a: true, b: true }, ['a is true']],
 				['or', [a, b], { a: false, b: true }, ['b is true']],
-				['or', [a, b], { a: false, b: false }, ['a is false', 'b is false']],
+				[
+					'or',
+					[a, b],
+					{ a: false, b: false },
+					['a is false, and must be true', 'b is false, and must be true'],
+				],
 				['or', [a, b], { b: true }, ['b is true']],
 				['not', [a], { a: false }, ['a is false']],
 				['implies', [a, b], { a: false, b: false }, ['a is false']],
 				['implies', [a, b], { a: true, b: true }, ['b is true']],
-				['implies', [a, b], { a: true, b: false }, ['a is true', 'b is false']],
+				['implies', [a, b], { a: true, b: false }, ['a is true', 'b is false, and must be true']],
 				['implies', [a, b], { b: true }, ['b is true']],
 				['xor', [a, b], { a: true, b: false }, ['a is true', 'b is false']],
 				['xor', [a, b], { a: true, b: true }, ['a is true', 'b is true']],
@@ -6608,7 +6615,7 @@ describe('Narrator', () => {
 					'Credit review: passed',
 					'  Age rule: met',
 					'    Applicant age: 25, meets 21',
-					'  Credit score = 720, meets 640',
+					'  Credit score: 720, meets 640',
 				].join('\n'),
 				clause: [
 					'Credit review is approved',
@@ -6651,6 +6658,435 @@ describe('Narrator', () => {
 				true,
 			)
 			expect(subjectReads).toEqual(['subject'])
+		})
+	})
+
+	describe('natural-language surface, options, and dynamic read-back', () => {
+		it('exposes short labels and resolves shorts, leads, questions, guides, breaches, neighbors, and prose through phrase()', () => {
+			const narrator = new Narrator({
+				lexicon: {
+					breaches: { met: 'is triggered', unmet: 'is clear' },
+					neighbors: { before: '{{text}} before "{{word}}"' },
+				},
+				glossary: {
+					labels: { age: 'Applicant age', score: 'Credit score' },
+					shorts: { age: 'Age' },
+					leads: { age: 'For age,' },
+					questions: { age: 'How old is the applicant?' },
+					guides: { adult: 'Checks minimum age.' },
+				},
+			})
+			expect(narrator.short('age')).toBe('Age')
+			expect(narrator.short('score')).toBe('Credit score')
+			expect(narrator.short('missing')).toBe('missing')
+			expect(narrator.phrase('shorts', 'age')).toBe('Age')
+			expect(narrator.phrase('leads', 'age')).toBe('For age,')
+			expect(narrator.phrase('questions', 'age')).toBe('How old is the applicant?')
+			expect(narrator.phrase('guides', 'adult')).toBe('Checks minimum age.')
+			expect(narrator.phrase('breaches', 'met')).toBe('is triggered')
+			expect(narrator.phrase('neighbors', 'before')).toBe('{{text}} before "{{word}}"')
+			expect(narrator.phrase('prose', 'because')).toBe('because')
+		})
+
+		it('uses lexicon.breaches for breach-sense rules and preserves fact.equal on negated or xor met checks', () => {
+			const narrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { age: 'Applicant age', late: 'After hours', evening: 'Evening session' },
+					senses: { breachRule: 'breach' },
+				},
+			})
+			const definition = createLogicalDefinition('review', 'Review', [
+				createRule(
+					'breachRule',
+					[createAtom('late', 'equals', true)],
+					createAtom('breached', 'equals', true),
+					{ name: 'Late fee breach' },
+				),
+				createRule(
+					'sessionRule',
+					[
+						createCompound('xor', [
+							createAtom('age', 'from', 18),
+							createAtom('evening', 'equals', true),
+						]),
+					],
+					createAtom('ok', 'equals', true),
+					{ name: 'Session gate' },
+				),
+				createRule(
+					'goal',
+					[createAtom('breached', 'not', true), createAtom('ok', 'equals', true)],
+					createAtom('grant', 'equals', true),
+					{ name: 'Final grant' },
+				),
+			])
+			const metBreach = REASON.reason({ age: 25, late: true, evening: false }, definition)
+			const lines = renderAccount(narrator.narrate(definition, metBreach), {
+				detail: 'full',
+			}).split('\n')
+			expect(lines).toContain('  Late fee breach is triggered')
+			expect(lines).toContain('Session gate is met')
+			expect(lines).toContain('  Evening session is false')
+
+			const contradiction = narrator.verify(
+				'Review does not pass. Late fee breach is not triggered. Applicant age is 25 and Evening session is false.',
+				definition,
+				metBreach,
+				{ subject: { age: 25, late: true, evening: false } },
+			)
+			expect(contradiction.passed).toBe(false)
+			expect(contradiction.polarity).toBe('ambiguous')
+		})
+
+		it('renders neighbor words on before/after number refusals and resolves ReasonRefusal part names via definition', () => {
+			const narrator = new Narrator({
+				glossary: { labels: { rate: 'the RATE' } },
+			})
+			expect(
+				narrator.explain({
+					text: '"5"',
+					start: 6,
+					end: 7,
+					reason: 'before',
+					word: 'about',
+					field: 'rate',
+				}),
+			).toBe(
+				'"5" was not taken, because "about" comes before it and makes it uncertain (considered for the RATE)',
+			)
+			expect(
+				narrator.explain({
+					text: '"3"',
+					start: 0,
+					end: 1,
+					reason: 'after',
+					word: 'ish',
+				}),
+			).toBe('"3" was not taken, because "ish" follows it and makes it uncertain')
+			expect(
+				narrator.explain({
+					text: '"5"',
+					start: 0,
+					end: 1,
+					reason: 'before',
+				}),
+			).toBe('"5" was not taken, because the way it is written makes it uncertain')
+
+			const quote = createQuantitativeDefinition('quote', 'Booking quote', [
+				createFactorGroup('hold', 'sum', [createStaticFactor('deposit', 50, { name: 'Deposit' })], {
+					name: 'Hold',
+				}),
+			])
+			const refusal = { cause: 'required', group: 'hold', factor: 'deposit' } as const
+			expect(narrator.explain(refusal)).toBe('hold: deposit had to apply and did not')
+			expect(narrator.explain(refusal, quote)).toBe('Hold: Deposit had to apply and did not')
+
+			const rating = buildFamilyRating()
+			expect(
+				narrator.explain(
+					{ cause: 'required', path: ['deposit'], group: 'hold', factor: 'deposit' },
+					rating,
+				),
+			).toBe('Deposit, Hold: Deposit had to apply and did not')
+		})
+
+		it('rejects unknown keys and non-records with OPTIONS while preserving LEXICON and GLOSSARY on Narrator', () => {
+			const unknownErr = captureError(() => {
+				Reflect.construct(Narrator, [{ bogus: true }])
+			})
+			expect(isInterpretError(unknownErr) && unknownErr.code).toBe('OPTIONS')
+
+			const badBagErr = captureError(() => {
+				Reflect.construct(Narrator, ['not-a-record'])
+			})
+			expect(isInterpretError(badBagErr) && badBagErr.code).toBe('OPTIONS')
+
+			const badLexiconErr = captureError(() => new Narrator({ lexicon: { missing: '' } }))
+			expect(isInterpretError(badLexiconErr) && badLexiconErr.code).toBe('LEXICON')
+
+			const badGlossaryErr = captureError(
+				() => new Narrator({ glossary: { labels: { cost: '' } } }),
+			)
+			expect(isInterpretError(badGlossaryErr) && badGlossaryErr.code).toBe('GLOSSARY')
+
+			const narrator = new Narrator()
+			const definition = createLogicalDefinition('d', 'D', [
+				createRule('r', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', true)),
+			])
+			const result = REASON.reason({ age: 25 }, definition)
+			const verifyUnknownErr = captureError(() => {
+				Reflect.apply(narrator.verify, narrator, [
+					'D holds: age is 25',
+					definition,
+					result,
+					{ extra: 1 },
+				])
+			})
+			expect(isInterpretError(verifyUnknownErr) && verifyUnknownErr.code).toBe('OPTIONS')
+
+			const verifyLabelsErr = captureError(() => {
+				Reflect.apply(narrator.verify, narrator, [
+					'D holds: age is 25',
+					definition,
+					result,
+					{ labels: 'no' },
+				])
+			})
+			expect(isInterpretError(verifyLabelsErr) && verifyLabelsErr.code).toBe('OPTIONS')
+
+			for (const badFormatters of [42, ['acre']]) {
+				const badFormattersErr = captureError(() => {
+					Reflect.construct(Narrator, [{ formatters: badFormatters }])
+				})
+				expect(isInterpretError(badFormattersErr) && badFormattersErr.code).toBe('GLOSSARY')
+			}
+
+			const badVerifySubjectErr = captureError(() => {
+				Reflect.apply(narrator.verify, narrator, [
+					'D holds: age is 25',
+					definition,
+					result,
+					{ subject: 42 },
+				])
+			})
+			expect(isInterpretError(badVerifySubjectErr) && badVerifySubjectErr.code).toBe('OPTIONS')
+
+			const throwingSubject = {}
+			Object.defineProperty(throwingSubject, 'subject', {
+				enumerable: true,
+				get: () => {
+					throw new Error('boom')
+				},
+			})
+			const throwSubjectErr = captureError(() => {
+				Reflect.apply(narrator.verify, narrator, [
+					'D holds: age is 25',
+					definition,
+					result,
+					throwingSubject,
+				])
+			})
+			expect(isInterpretError(throwSubjectErr) && throwSubjectErr.code).toBe('OPTIONS')
+		})
+
+		it('compiles verify cues, frame links, participial bridges, and short labels dynamically', () => {
+			const definition = createLogicalDefinition('loan', 'Loan review', [
+				createRule(
+					'grant',
+					[createAtom('age', 'from', 21), createAtom('score', 'from', 640)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Final grant' },
+				),
+			])
+			const subject = { age: 25, score: 720 }
+			const result = REASON.reason(subject, definition)
+
+			const glossaryCues = new Narrator({
+				glossary: {
+					labels: { age: 'Applicant age', score: 'Credit score' },
+					shorts: { age: 'Age', score: 'Score' },
+					cues: { met: ['greenlit'], unmet: ['vetoed'] },
+				},
+			})
+			expect(
+				glossaryCues.verify(
+					'Loan review greenlit: Age is 25 and Score is 720',
+					definition,
+					result,
+					{ subject },
+				),
+			).toEqual({
+				passed: true,
+				polarity: 'matched',
+				values: { missing: [], swaps: [], unexpected: [] },
+				labels: [],
+			})
+			const vetoed = glossaryCues.verify(
+				'Loan review vetoed: Age is 25 and Score is 720',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(vetoed.passed).toBe(false)
+			expect(vetoed.polarity).toBe('inverted')
+
+			const customLinks = new Narrator({
+				lexicon: {
+					cues: { met: ['cleared'], unmet: ['blocked'] },
+					frames: { 'fact.equal': '{{label}} => {{actual}}' },
+				},
+				glossary: {
+					labels: { age: 'Applicant age', score: 'Credit score' },
+				},
+			})
+			expect(
+				customLinks.verify(
+					'Loan review cleared: Applicant age => 25 and Credit score => 720',
+					definition,
+					result,
+					{ subject },
+				).passed,
+			).toBe(true)
+			const swappedLink = customLinks.verify(
+				'Loan review cleared: Applicant age => 720 and Credit score => 25',
+				definition,
+				result,
+				{ subject },
+			)
+			expect(swappedLink.passed).toBe(false)
+			expect(swappedLink.values.swaps.map((entry) => [entry.field, entry.peer])).toEqual([
+				['age', 'score'],
+				['score', 'age'],
+			])
+
+			const bridged = new Narrator({
+				glossary: { labels: { age: 'Applicant age', score: 'Credit score' } },
+			})
+			expect(
+				bridged.verify(
+					'Loan review holds: Applicant age stands at 25 and Credit score measured at 720',
+					definition,
+					result,
+					{ subject },
+				).passed,
+			).toBe(true)
+
+			const plainQuant = createQuantitativeDefinition('stay-total', 'Stay quote', [
+				createFactorGroup('base', 'sum', [createFieldFactor('n1', 'fee', { name: 'Nightly fee' })]),
+			])
+			const plainQuantResult = createQuantitativeReasoner().reason({ fee: 100 }, plainQuant)
+			const plainNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { fee: 'Nightly fee' },
+					units: { fee: 'money' },
+					formats: { money: { style: 'currency', currency: 'USD' } },
+					values: { 'stay-total': 'money' },
+				},
+			})
+			const plainProse = renderProse(
+				plainNarrator.narrate(plainQuant, plainQuantResult),
+				plainNarrator,
+				{
+					detail: 'reasons',
+				},
+			)
+			expect(plainProse).toContain('Stay quote comes to $100.00')
+			expect(
+				plainNarrator.verify(plainProse, plainQuant, plainQuantResult, { subject: { fee: 100 } })
+					.passed,
+			).toBe(true)
+			expect(
+				plainNarrator.verify(
+					plainProse.replace('$100.00', '$200.00'),
+					plainQuant,
+					plainQuantResult,
+					{ subject: { fee: 100 } },
+				).passed,
+			).toBe(false)
+
+			const conciseNarrator = new Narrator({
+				register: 'concise',
+				glossary: { labels: { age: 'Applicant age', score: 'Credit score' } },
+			})
+			const conciseOrDef = createLogicalDefinition('concise-or', 'Eligibility', [
+				createRule('age-rule', [createAtom('age', 'from', 21)], createAtom('a', 'equals', true), {
+					name: 'Age rule',
+				}),
+				createRule(
+					'score-rule',
+					[createAtom('score', 'from', 640)],
+					createAtom('b', 'equals', true),
+					{ name: 'Score rule' },
+				),
+				createRule(
+					'goal',
+					[
+						createCompound('or', [
+							createAtom('a', 'equals', true),
+							createAtom('b', 'equals', true),
+						]),
+					],
+					createAtom('approved', 'equals', true),
+					{ name: 'Final approval' },
+				),
+			])
+			const conciseOrSubject = { age: 17, score: 720 }
+			const conciseOrRes = createLogicalReasoner().reason(conciseOrSubject, conciseOrDef)
+			const conciseOrProse = renderProse(
+				conciseNarrator.narrate(conciseOrDef, conciseOrRes),
+				conciseNarrator,
+				{
+					detail: 'full',
+				},
+			)
+			expect(
+				conciseNarrator.verify(conciseOrProse, conciseOrDef, conciseOrRes, {
+					subject: conciseOrSubject,
+				}).passed,
+			).toBe(true)
+			expect(
+				conciseNarrator.verify(
+					'Eligibility: passed because Age rule: met because Applicant age: 17',
+					conciseOrDef,
+					conciseOrRes,
+					{ subject: conciseOrSubject },
+				).passed,
+			).toBe(false)
+			expect(
+				conciseNarrator.verify(
+					'Eligibility: passed because Age rule (applicant): met because Applicant age: 17',
+					conciseOrDef,
+					conciseOrRes,
+					{ subject: conciseOrSubject },
+				).passed,
+			).toBe(false)
+
+			const repeatFieldVerify = new Narrator({
+				glossary: { labels: { age: 'Applicant age', score: 'Credit score' } },
+			})
+			expect(
+				repeatFieldVerify.verify(
+					'Loan review holds: Applicant age is 25 with Applicant age totaled 720 with Credit score totaled 25',
+					definition,
+					result,
+					{ subject },
+				).passed,
+			).toBe(false)
+
+			const overlappedDef = createLogicalDefinition('credit-review', 'Credit review', [
+				createRule(
+					'credit-part',
+					[createAtom('age', 'from', 18)],
+					createAtom('ok', 'equals', true),
+					{
+						name: 'Credit',
+					},
+				),
+			])
+			const overlappedRes = createLogicalReasoner().reason({ age: 16 }, overlappedDef)
+			const overlappedNarrator = new Narrator({
+				glossary: { labels: { age: 'Applicant age' } },
+			})
+			expect(
+				overlappedNarrator.verify(
+					'Credit review does not hold because Applicant age is 16',
+					overlappedDef,
+					overlappedRes,
+					{
+						subject: { age: 16 },
+					},
+				).passed,
+			).toBe(true)
+			expect(
+				overlappedNarrator.verify(
+					'Credit review holds. Credit review does not hold because Applicant age is 16.',
+					overlappedDef,
+					overlappedRes,
+					{ subject: { age: 16 } },
+				).passed,
+			).toBe(false)
 		})
 	})
 })

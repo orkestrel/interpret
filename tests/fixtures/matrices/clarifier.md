@@ -7,6 +7,7 @@ Whether a mapped field raises an ambiguity question and attaches unclaimed numbe
 - A row fires when `fault`, `underFloor`, `stated`, and `hasUnclaimed` match the field admission and entity state.
 - `asks` is `asked` when `Clarifier` emits an ambiguity for the field and `quiet` when it raises no question.
 - `candidates` is `unclaimed` when unclaimed numbers attach to the question and `empty` otherwise.
+- Non-missing faulted entities (`fault: other`) stay on `ClarifyResult.entities` so `T29`/`T32` carry-over holds while retaining `asks: asked` and being omitted from `Formatter`'s settled summaries; computed targets suppressed by faulted inputs follow `question.md`.
 
 ## Axes
 

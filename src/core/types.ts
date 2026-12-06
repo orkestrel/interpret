@@ -89,7 +89,8 @@ export type InterpretStage = 'normalize' | 'extract' | 'clarify' | 'format' | 'g
  * or its locale is not one the host reads. `GLOSSARY` — a {@link Glossary} is malformed.
  * `INTERPRETATION` — a value handed back as an {@link Interpretation} is none. `VERSION` — an
  * interpretation names no recipe version the registry holds. `AMENDMENT` — an {@link Amendment}
- * is malformed, or it names one entity twice.
+ * is malformed, or it names one entity twice. `OPTIONS` — an options bag, value, or combination
+ * is malformed.
  * `DESTROYED` — any use of a destroyed entity.
  * `TEXT_LIMIT` — raw text exceeds {@link INTERPRET_TEXT_LIMIT} UTF-16 units.
  */
@@ -108,6 +109,7 @@ export type InterpretErrorCode =
 	| 'INTERPRETATION'
 	| 'VERSION'
 	| 'AMENDMENT'
+	| 'OPTIONS'
 	| 'DESTROYED'
 
 // === Recipe data model — pure JSON-serializable, versionable, diffable, hashable
@@ -163,7 +165,8 @@ export interface ComputedField {
  * vocabulary (`reasoning` / `Check` / `terms` / `form` / `origin`). A
  * `Recipe` and its `Definition` are one authored record, and their ids stay
  * independent: nothing requires `recipe.id` to equal `definition.id`.
- * `intents` lists the `Intent.action` values this recipe answers. `shape` is the generated
+ * `intents` lists the `Intent.action` values this recipe answers, and `keywords` lists optional
+ * domain terms used when resolving an incomplete intent. `shape` is the generated
  * subject's shape, read at the door after clarify and computations: it says which fields are
  * required, which are optional, and what an optional one defaults to.
  */
@@ -172,6 +175,7 @@ export interface Recipe {
 	readonly name: string
 	readonly domain: string
 	readonly intents: readonly string[]
+	readonly keywords?: readonly string[]
 	readonly mappings: readonly EntityRule[]
 	readonly computations: readonly ComputedField[]
 	readonly definition: Definition
@@ -628,8 +632,8 @@ export interface Interpretation {
  * Represents the options for one `interpret()` call.
  *
  * @remarks
- * `previous` is the turn this one continues: carry-over reads it alone, in place of the context's
- * history and whatever the `history` option says.
+ * `previous` is the turn this one continues: carry-over and open-turn continuation read it alone,
+ * in place of the context's history and whatever the `history` option says.
  */
 export interface InterpretTurnOptions {
 	readonly previous?: Interpretation
@@ -783,6 +787,7 @@ export interface ComparisonPhrase {
  */
 export type FrameName =
 	| 'fact.equal'
+	| 'fact.required'
 	| 'fact.compared'
 	| 'fact.listed'
 	| 'fact.unread'
@@ -819,6 +824,7 @@ export type FrameName =
 	| 'rule.because'
 	| 'rule.condition'
 	| 'result.refused'
+	| 'result.partial'
 	| 'result.because'
 	| 'result.count'
 	| 'result.applied'
@@ -869,6 +875,8 @@ export type FrameName =
 	| 'prompt.defaults'
 	| 'prompt.ambiguities'
 	| 'ambiguity.entity'
+	| 'ambiguity.fault'
+	| 'ambiguity.default'
 	| 'ambiguity.intent'
 	| 'ambiguity.confidence'
 
@@ -896,6 +904,15 @@ export type StatusKey =
 /** Names a disposition a {@link Lexicon} words, mirroring `Disposition` of `@orkestrel/program`. */
 export type DispositionKey = 'approved' | 'denied' | 'submitted'
 
+/** Names whether a logical rule expresses a positive requirement or a breach condition. */
+export type RuleSense = 'requirement' | 'breach'
+
+/** Names the prose rendering layout for {@link renderProse}. */
+export type ProseLayout = 'sentence' | 'paragraph'
+
+/** Names each discourse connective key in {@link Lexicon#prose}. */
+export type ProseKey = 'stop' | 'because' | 'also' | 'contrast' | 'lead' | 'pair' | 'last'
+
 /**
  * Represents the general words of one language, complete.
  *
@@ -921,6 +938,7 @@ export interface Lexicon {
 	readonly comparisons: Readonly<Record<Comparison, ComparisonPhrase>>
 	readonly checks: Readonly<Record<CheckState, string>>
 	readonly rules: Readonly<Record<CheckState, string>>
+	readonly breaches: Readonly<Record<CheckState, string>>
 	readonly verdicts: Readonly<Record<CheckState, string>>
 	readonly aggregations: Readonly<Record<Aggregation, string>>
 	readonly faults: Readonly<Record<AuditFault['reason'], string>>
@@ -931,6 +949,7 @@ export interface Lexicon {
 	readonly operations: Readonly<Record<MathOperation, string>>
 	readonly transforms: Readonly<Record<MathOperation, string>>
 	readonly refusals: Readonly<Record<NumberRefusalReason, string>>
+	readonly neighbors: Readonly<Record<'before' | 'after', string>>
 	readonly unreadables: Readonly<Record<NumberUnreadable, string>>
 	readonly causes: Readonly<Record<ReasonRefusalCause, string>>
 	readonly eligibilities: Readonly<Record<EligibilityKey, string>>
@@ -939,6 +958,8 @@ export interface Lexicon {
 	readonly dispositions: Readonly<Record<DispositionKey, string>>
 	readonly values: { readonly true: string; readonly false: string; readonly null: string }
 	readonly joins: Readonly<Record<'reasons' | 'last' | 'steps' | 'terms', string>>
+	readonly prose: Readonly<Record<ProseKey, string>>
+	readonly cues: Readonly<Record<CheckState, readonly string[]>>
 	readonly frames: Readonly<Record<FrameName, string>>
 	readonly limits: { readonly list: number; readonly reasons: number }
 	readonly missing: string
@@ -949,6 +970,7 @@ export interface LexiconInput {
 	readonly comparisons?: Readonly<Partial<Record<Comparison, Readonly<Partial<ComparisonPhrase>>>>>
 	readonly checks?: Readonly<Partial<Lexicon['checks']>>
 	readonly rules?: Readonly<Partial<Lexicon['rules']>>
+	readonly breaches?: Readonly<Partial<Lexicon['breaches']>>
 	readonly verdicts?: Readonly<Partial<Lexicon['verdicts']>>
 	readonly aggregations?: Readonly<Partial<Lexicon['aggregations']>>
 	readonly faults?: Readonly<Partial<Lexicon['faults']>>
@@ -959,6 +981,7 @@ export interface LexiconInput {
 	readonly operations?: Readonly<Partial<Lexicon['operations']>>
 	readonly transforms?: Readonly<Partial<Lexicon['transforms']>>
 	readonly refusals?: Readonly<Partial<Lexicon['refusals']>>
+	readonly neighbors?: Readonly<Partial<Lexicon['neighbors']>>
 	readonly unreadables?: Readonly<Partial<Lexicon['unreadables']>>
 	readonly causes?: Readonly<Partial<Lexicon['causes']>>
 	readonly eligibilities?: Readonly<Partial<Lexicon['eligibilities']>>
@@ -967,6 +990,8 @@ export interface LexiconInput {
 	readonly dispositions?: Readonly<Partial<Lexicon['dispositions']>>
 	readonly values?: Readonly<Partial<Lexicon['values']>>
 	readonly joins?: Readonly<Partial<Lexicon['joins']>>
+	readonly prose?: Readonly<Partial<Lexicon['prose']>>
+	readonly cues?: Readonly<Partial<Lexicon['cues']>>
 	readonly frames?: Readonly<Partial<Lexicon['frames']>>
 	readonly limits?: Readonly<Partial<Lexicon['limits']>>
 	readonly missing?: string
@@ -982,10 +1007,18 @@ export interface LexiconInput {
  * a fact's sentence by its predicate, a template whose slots are `{{1}}`, `{{2}}`, and so on by
  * the term's position, and `{{terms}}`. `scopes` names a scope by its id, where no rating line of
  * that id supplies one. `phrases` and `templates` are the consumer's own tables and lines, under
- * names the lexicon does not own.
+ * names the lexicon does not own. `shorts`, `leads`, `questions`, `guides`, `senses`, and
+ * `cues` hold optional domain overrides for short labels, prose leads, field questions,
+ * slot-free guides, rule senses, and read-back polarity cues.
  */
 export interface Glossary {
 	readonly labels: Readonly<Record<string, string>>
+	readonly shorts?: Readonly<Record<string, string>>
+	readonly leads?: Readonly<Record<string, string>>
+	readonly questions?: Readonly<Record<string, string>>
+	readonly guides?: Readonly<Record<string, string>>
+	readonly senses?: Readonly<Record<string, RuleSense>>
+	readonly cues?: Readonly<Partial<Record<CheckState, readonly string[]>>>
 	readonly units?: Readonly<Record<string, string>>
 	readonly values?: Readonly<Record<string, string>>
 	readonly formats?: Readonly<Record<string, Intl.NumberFormatOptions>>
@@ -1158,6 +1191,12 @@ export interface Account {
 /** Represents the options for `renderAccount`; `detail` defaults to `'reasons'`. */
 export interface AccountOptions {
 	readonly detail?: AccountDetail
+}
+
+/** Represents the options for `renderProse`; `detail` defaults to `'reasons'` and `layout` defaults to `'paragraph'`. */
+export interface ProseOptions {
+	readonly detail?: AccountDetail
+	readonly layout?: ProseLayout
 }
 
 /**
@@ -1565,7 +1604,7 @@ export interface FamilyNarratorOptions {
  *
  * @remarks
  * The maps apply in order — contractions → abbreviations → corrections —
- * before whitespace collapse. `contractions` merges over
+ * before whitespace collapse. When `defaults` is not `false`, `contractions` merges over
  * `DEFAULT_CONTRACTIONS`; `abbreviations` and `corrections` carry no built-in
  * vocabulary, because an abbreviation or a misspelling set is domain worldview
  * rather than mechanism.
@@ -1574,19 +1613,21 @@ export interface NormalizerOptions {
 	readonly contractions?: Readonly<Record<string, string>>
 	readonly abbreviations?: Readonly<Record<string, string>>
 	readonly corrections?: Readonly<Record<string, string>>
+	readonly defaults?: boolean
 }
 
 /**
  * Represents the options for `createExtractor` and the `Extractor` constructor.
  *
  * @remarks
- * `actions` / `domains` are the caller's intent vocabulary — there is no
- * built-in worldview. The confidence floor gate is the orchestrator's
- * `matchRecipe` step, never the classifier itself.
+ * `actions` and `domains` extend shipped defaults (`DEFAULT_ACTIONS`) when `defaults` is not
+ * `false`. Passing `defaults: false` disables built-in action verbs. The confidence floor gate is
+ * the orchestrator's `matchRecipe` step, never the classifier itself.
  */
 export interface ExtractorOptions {
 	readonly actions?: Readonly<Record<string, string>>
 	readonly domains?: Readonly<Record<string, readonly string[]>>
+	readonly defaults?: boolean
 }
 
 /**
@@ -1609,15 +1650,16 @@ export interface ClarifierOptions {
  * Represents the options for `createFormatter` and the `Formatter` constructor.
  *
  * @remarks
- * `verbs` maps an `Intent.action` to its display verb. `narrator` supplies the
- * rest of the wording seam: every prompt clause renders through
- * `narrator.line('prompt.…', …)`, so a caller rewords the clause assembly by
- * overriding those frames in a {@link LexiconInput}. A fresh `Narrator` over
+ * `verbs` maps an `Intent.action` to its display verb, merging over `DEFAULT_VERBS` when
+ * `defaults` is not `false`. `narrator` supplies the rest of the wording seam: every prompt
+ * clause renders through `narrator.line('prompt.…', …)`, so a caller rewords the clause assembly
+ * by overriding those frames in a {@link LexiconInput}. A fresh `Narrator` over
  * `DEFAULT_LEXICON` is constructed when omitted.
  */
 export interface FormatterOptions {
 	readonly verbs?: Readonly<Record<string, string>>
 	readonly narrator?: NarratorInterface
+	readonly defaults?: boolean
 }
 
 /** Represents the options for `createRecipeManager` and the `RecipeManager` constructor — the initial seed collection. */
@@ -1945,6 +1987,13 @@ export interface NarratorInterface {
 	 */
 	label(field: FieldPath): string
 	/**
+	 * Returns a field's short label from the glossary, falling back to {@link NarratorInterface#label}.
+	 *
+	 * @param field - The field path to label
+	 * @returns The field's short label
+	 */
+	short(field: FieldPath): string
+	/**
 	 * Renders a value of a field, a number in the field's unit.
 	 *
 	 * @remarks
@@ -2027,8 +2076,8 @@ export interface NarratorInterface {
 	explain(fault: AuditFault): string
 	// A number refusal, as `Interpretation.refusals` holds one.
 	explain(refusal: NumberRefusal): string
-	// A run's refusal, as a result's `refusals` holds one.
-	explain(refusal: ReasonRefusal): string
+	// A run's refusal, as a result's `refusals` holds one; pass `definition` to name parts from domain words.
+	explain(refusal: ReasonRefusal, definition?: AccountDefinition): string
 	/**
 	 * Lists every domain word the definitions need and the supplied words lack.
 	 *
@@ -2314,8 +2363,8 @@ export interface InterpretContextInterface {
  * it minted. `remove` carries the same batch overloads as that delegate, so
  * the shared verb promises no form the orchestrator lacks. `describe` /
  * `narrate` are the reverse direction: a definition and a result, written in
- * words from their evidence. After `destroy()` every
- * method except the `emitter` getter and `destroy` itself throws
+ * words from their evidence. After `destroy()` every method and getter
+ * except `emitter` and `destroy` itself throws
  * `InterpretError('DESTROYED', …)`; `destroy()` is idempotent, tears down the
  * recipe registry and the context it constructed itself — never a `context`
  * the caller supplied, which outlives this orchestrator — and tears the
@@ -2323,6 +2372,7 @@ export interface InterpretContextInterface {
  */
 export interface InterpretInterface {
 	readonly emitter: EmitterInterface<InterpretEventMap>
+	readonly narrator: NarratorInterface
 	/**
 	 * Runs the `[normalize, extract, clarify, format, generate]` pipeline over raw text,
 	 * returning a complete or a visibly incomplete result.

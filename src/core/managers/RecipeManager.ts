@@ -7,7 +7,8 @@ import type {
 	RecipeManagerOptions,
 	RecipeRecord,
 } from '../types.js'
-import { isString } from '@orkestrel/contract'
+import { isString, pickDefined } from '@orkestrel/contract'
+import { resolveRecipeManagerOptions, resolveRecordOptions } from '../helpers.js'
 import { RecordManager } from './RecordManager.js'
 
 /**
@@ -52,12 +53,15 @@ export class RecipeManager implements RecipeManagerInterface {
 	readonly #records: RecordManager<Recipe, RecipeRecord>
 
 	constructor(options?: RecipeManagerOptions) {
+		const resolved = resolveRecipeManagerOptions(options)
 		this.#records = new RecordManager<Recipe, RecipeRecord>({
 			entity: 'Recipe',
-			...(options?.on === undefined ? {} : { on: options.on }),
-			...(options?.error === undefined ? {} : { error: options.error }),
+			...pickDefined({
+				on: resolved.on,
+				error: resolved.error,
+			}),
 		})
-		for (const recipe of options?.recipes ?? []) this.add(recipe)
+		for (const recipe of resolved.recipes ?? []) this.add(recipe)
 	}
 
 	get emitter(): EmitterInterface<RecipeManagerEventMap> {
@@ -81,7 +85,8 @@ export class RecipeManager implements RecipeManagerInterface {
 	}
 
 	add(recipe: Recipe, options?: RecordOptions): RecipeRecord {
-		return this.#records.add(options?.id ?? recipe.id, recipe, (stamp, value) => ({
+		const resolved = resolveRecordOptions(options)
+		return this.#records.add(resolved.id ?? recipe.id, recipe, (stamp, value) => ({
 			id: stamp.id,
 			recipe: value,
 			version: stamp.version,

@@ -137,4 +137,77 @@ describe('InterpretContext', () => {
 			expect(isInterpretError(error) && error.code === 'DESTROYED').toBe(true)
 		})
 	})
+
+	describe('option hygiene', () => {
+		it('refuses unknown keys, non-records, throwing getters, and invalid history with OPTIONS', () => {
+			const unknown = captureError(() => {
+				Reflect.construct(InterpretContext, [{ unknown: true }])
+			})
+			expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+			for (const bad of ['invalid', null, 42, ['a']]) {
+				const nonRecord = captureError(() => {
+					Reflect.construct(InterpretContext, [bad])
+				})
+				expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+			}
+
+			const throwing = captureError(
+				() =>
+					new InterpretContext(
+						new Proxy(
+							{ history: 2 },
+							{
+								get: (_target, key) => {
+									if (key === 'history') throw new Error('boom')
+									return undefined
+								},
+							},
+						),
+					),
+			)
+			expect(isInterpretError(throwing) && throwing.code === 'OPTIONS').toBe(true)
+
+			for (const history of [Number.NaN, -1, 1.5]) {
+				const invalid = captureError(() => new InterpretContext({ history }))
+				expect(isInterpretError(invalid) && invalid.code === 'OPTIONS').toBe(true)
+			}
+		})
+
+		it('reads each option property at most once through a getter proxy', () => {
+			const reads = { session: 0, history: 0, on: 0, error: 0 }
+			const on = {}
+			const options = new Proxy(
+				{ session: 's1', history: 2, on, error: (): void => {} },
+				{
+					get: (target, key) => {
+						if (key === 'session') {
+							reads.session += 1
+							return target.session
+						}
+						if (key === 'history') {
+							reads.history += 1
+							return target.history
+						}
+						if (key === 'on') {
+							reads.on += 1
+							return target.on
+						}
+						if (key === 'error') {
+							reads.error += 1
+							return target.error
+						}
+						return undefined
+					},
+				},
+			)
+			const context = new InterpretContext(options)
+			expect(reads).toEqual({ session: 1, history: 1, on: 1, error: 1 })
+			expect(context.session).toBe('s1')
+			context.add(buildInterpretation({ text: 'a' }))
+			context.add(buildInterpretation({ text: 'b' }))
+			context.add(buildInterpretation({ text: 'c' }))
+			expect(context.previous().map((entry) => entry.text)).toEqual(['b', 'c'])
+		})
+	})
 })

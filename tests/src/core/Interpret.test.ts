@@ -56,6 +56,7 @@ import {
 	REFUSAL_READINGS,
 	REVIEWER_LOAN_READINGS,
 	buildInterpretRecipe,
+	buildLoanRecipe,
 	createCorpusExtractor,
 	asRecord,
 	createWeakInterpretExtractor,
@@ -848,6 +849,77 @@ describe('Interpret', () => {
 			)
 			expect(isInterpretError(error) && error.code).toBe('GLOSSARY')
 		})
+
+		it('exposes the shared narrator getter and refuses it after destroy', () => {
+			const interpret = new Interpret({
+				narrator: { glossary: { labels: { age: 'applicant age' } } },
+			})
+			expect(interpret.narrator.label('age')).toBe('applicant age')
+			interpret.destroy()
+			const error = captureError(() => interpret.narrator)
+			expect(isInterpretError(error) && error.code).toBe('DESTROYED')
+		})
+
+		it('resolves missing domain from Recipe.keywords on a unique match without inventing action and leaves ambiguous hits unresolved', () => {
+			const shipping = buildInterpretRecipe({
+				id: 'shipping',
+				domain: 'logistics',
+				intents: ['dispatch'],
+				keywords: ['parcel', 'freight'],
+				mappings: [{ entity: 'weight', aliases: ['weight'], field: 'weight' }],
+				shape: objectShape({ weight: numberShape() }),
+			})
+			const tariff = buildInterpretRecipe({
+				id: 'tariff',
+				domain: 'customs',
+				intents: ['assess'],
+				keywords: ['freight', 'duty'],
+				mappings: [{ entity: 'weight', aliases: ['weight'], field: 'weight' }],
+				shape: objectShape({ weight: numberShape() }),
+			})
+			const interpret = new Interpret({ recipes: [shipping, tariff] })
+			const matched = interpret.interpret('dispatch parcel weight 5')
+			expect(matched.recipe).toBe('shipping')
+			expect(matched.intent.domain).toBe('logistics')
+			expect(matched.intent.action).toBeUndefined()
+			expect(matched.subject).toEqual({ weight: 5 })
+
+			const ambiguous = interpret.interpret('freight weight 5')
+			expect(ambiguous.recipe).toBeUndefined()
+			expect(ambiguous.failures.some((item) => item.code === 'NO_RECIPE')).toBe(true)
+
+			const missed = interpret.interpret('hello weight 5')
+			expect(missed.recipe).toBeUndefined()
+			expect(missed.failures.some((item) => item.code === 'NO_RECIPE')).toBe(true)
+			interpret.destroy()
+		})
+
+		it('refuses malformed constructor and turn option bags with OPTIONS', () => {
+			const context = new InterpretContext()
+			for (const bad of [
+				{ extra: true },
+				'bad',
+				{ floor: 2 },
+				{ floor: -0.1 },
+				{ history: -1 },
+				{ history: Number.NaN },
+				{ history: 1.5 },
+				{ context, history: 4 },
+			]) {
+				const refused = captureError(() => Reflect.construct(Interpret, [bad]))
+				expect(isInterpretError(refused) && refused.code).toBe('OPTIONS')
+			}
+			context.destroy()
+
+			const interpret = new Interpret()
+			for (const bad of [{ extra: true }, 'bad']) {
+				const refused = captureError(() =>
+					invokeUnchecked(interpret, interpret.interpret, ['hello', bad]),
+				)
+				expect(isInterpretError(refused) && refused.code).toBe('OPTIONS')
+			}
+			interpret.destroy()
+		})
 	})
 
 	describe('teardown', () => {
@@ -1177,14 +1249,14 @@ describe('Interpret — a number no anchor claimed', () => {
 		expect(result.ambiguities).toEqual([
 			{
 				field: 'age',
-				question: 'What is your age?',
+				question: 'What is the value for age?',
 				candidates: ['3'],
 				required: true,
 				fault: { reason: 'missing', path: ['age'], expected: 'number' },
 			},
 			{
 				field: 'accidents',
-				question: 'What is your accidents?',
+				question: 'Should accidents stay 0, or is it one of 3?',
 				candidates: ['3'],
 				required: true,
 			},
@@ -1877,6 +1949,96 @@ describe('T32: a value supplied on a turn carried to the next', () => {
 			deductible: 1200,
 			monthly: 100,
 		})
+		interpret.destroy()
+	})
+
+	it('continues open turns with anchored entities or standalone open scalar replies while enforcing C10 guards', () => {
+		const mortgage = buildLoanRecipe({
+			id: 'mortgage',
+			name: 'Mortgage Reserve Check',
+			domain: 'loan',
+			intents: ['check', 'evaluate'],
+			keywords: ['mortgage', 'sharedTerm'],
+			mappings: [
+				{ entity: 'income', aliases: ['annual income'], field: 'income' },
+				{ entity: 'dti', aliases: ['debt ratio'], field: 'dti' },
+				{ entity: 'downPayment', aliases: ['down payment'], field: 'downPayment' },
+			],
+			shape: objectShape({
+				income: numberShape({ min: 0 }),
+				dti: numberShape({ min: 0, max: 1 }),
+				downPayment: numberShape({ min: 0 }),
+			}),
+		})
+		const shipping = buildInsuranceRecipe({
+			id: 'shipping',
+			name: 'Shipping Quote',
+			domain: 'shipping',
+			intents: ['quote'],
+			keywords: ['freight', 'sharedTerm'],
+		})
+		const interpret = new Interpret({
+			recipes: [mortgage, shipping],
+			history: 6,
+		})
+
+		const t1 = interpret.interpret('check mortgage annual income is $120,000')
+		expect(t1.subject).toBeUndefined()
+
+		const t2 = interpret.interpret('debt ratio is 0.35', { previous: t1 })
+		expect(t2.recipe).toBe('mortgage')
+		expect(t2.subject).toBeUndefined()
+		expect(t2.intent).toEqual({ action: 'check', domain: 'loan', confidence: 0.7 })
+
+		const t3 = interpret.interpret('down payment is $60,000', { previous: t2 })
+		expect(t3.subject).toEqual({ income: 120000, dti: 0.35, downPayment: 60000 })
+		expect(t3.prompt).toBe(
+			'Check Mortgage Reserve Check with downPayment: 60000, income: 120000, dti: 0.35',
+		)
+
+		const bare = interpret.interpret('$60,000', { previous: t2 })
+		expect(bare.recipe).toBe('mortgage')
+		expect(bare.subject).toBeUndefined()
+		expect(bare.ambiguities[0]?.candidates).toEqual(['60000'])
+		const amendedFromBare = interpret.amend(bare, {
+			entities: [{ name: 'downPayment', value: 60000 }],
+		})
+		expect(amendedFromBare.subject).toEqual({ income: 120000, dti: 0.35, downPayment: 60000 })
+
+		const stored: unknown = JSON.parse(JSON.stringify(projectInterpretation(t2)))
+		if (!isInterpretation(stored)) throw new Error('The stored turn is no interpretation')
+		const fromStored = interpret.interpret('down payment is $60,000', { previous: stored })
+		expect(fromStored.subject).toEqual(t3.subject)
+		expect(fromStored.digest).toBe(t3.digest)
+
+		expect(interpret.interpret('freight age 25', { previous: t1 }).recipe).toBe('shipping')
+		expect(
+			interpret.interpret('sharedTerm down payment is $60,000', { previous: t2 }).failures[0]?.code,
+		).toBe('NO_RECIPE')
+		expect(
+			interpret.interpret('quote down payment is $60,000', { previous: t2 }).failures[0]?.code,
+		).toBe('NO_RECIPE')
+		expect(interpret.interpret('hello there', { previous: t2 }).failures[0]?.code).toBe('NO_RECIPE')
+		expect(interpret.interpret('down payment is $80,000', { previous: t3 }).failures[0]?.code).toBe(
+			'NO_RECIPE',
+		)
+
+		const highFloor = new Interpret({ recipes: [mortgage], floor: 0.8 })
+		const openLowFloor = highFloor.interpret('check mortgage annual income is $120,000')
+		const gated = highFloor.interpret('down payment is $60,000', { previous: openLowFloor })
+		expect(gated.recipe).toBe('mortgage')
+		expect(gated.failures[0]?.code).toBe('LOW_CONFIDENCE')
+		highFloor.destroy()
+
+		interpret.add({ ...mortgage, name: 'Mortgage v2' })
+		expect(interpret.interpret('down payment is $60,000', { previous: t2 }).failures[0]?.code).toBe(
+			'NO_RECIPE',
+		)
+
+		interpret.remove('mortgage')
+		expect(interpret.interpret('down payment is $60,000', { previous: t2 }).failures[0]?.code).toBe(
+			'NO_RECIPE',
+		)
 		interpret.destroy()
 	})
 

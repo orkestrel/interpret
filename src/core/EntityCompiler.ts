@@ -107,7 +107,7 @@ export class EntityCompiler {
 				if (!adjacent && comma !== null && !numberStarts.has(number.end + comma[0].length))
 					return false
 				if (heads.test(tail)) return false
-				const link = /^\s*(?:is|of|at|to|a|an|the|and|with)\s+(?:(?:a|an|the)\s+)?/i.exec(tail)
+				const link = /^\s*(?:is|are|of|at|to|a|an|the|and|with)\s+(?:(?:a|an|the)\s+)?/i.exec(tail)
 				const start = number.end + (link?.[0].length ?? 0)
 				if (link !== null && heads.test(text.slice(start))) return false
 				followingWords.set(number, word)

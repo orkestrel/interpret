@@ -91,4 +91,116 @@ describe('DefinitionManager', () => {
 			expect(isInterpretError(error) && error.code === 'DESTROYED').toBe(true)
 		})
 	})
+
+	describe('option hygiene', () => {
+		it('refuses unknown keys, non-records, and throwing getters on construction with OPTIONS', () => {
+			const unknown = captureError(() => {
+				Reflect.construct(DefinitionManager, [{ unknown: true }])
+			})
+			expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+			for (const bad of ['invalid', null, 42, ['a']]) {
+				const nonRecord = captureError(() => {
+					Reflect.construct(DefinitionManager, [bad])
+				})
+				expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+			}
+
+			const throwing = captureError(
+				() =>
+					new DefinitionManager(
+						new Proxy(
+							{ definitions: [] },
+							{
+								get: (_target, key) => {
+									if (key === 'definitions') throw new Error('boom')
+									return undefined
+								},
+							},
+						),
+					),
+			)
+			expect(isInterpretError(throwing) && throwing.code === 'OPTIONS').toBe(true)
+		})
+
+		it('reads constructor options at most once through a getter proxy', () => {
+			const reads = { definitions: 0, on: 0, error: 0 }
+			const on = {}
+			const options = new Proxy(
+				{ definitions: [createSymbolicDefinition('a', 'A', [])], on, error: (): void => {} },
+				{
+					get: (target, key) => {
+						if (key === 'definitions') {
+							reads.definitions += 1
+							return target.definitions
+						}
+						if (key === 'on') {
+							reads.on += 1
+							return target.on
+						}
+						if (key === 'error') {
+							reads.error += 1
+							return target.error
+						}
+						return undefined
+					},
+				},
+			)
+			const manager = new DefinitionManager(options)
+			expect(reads).toEqual({ definitions: 1, on: 1, error: 1 })
+			expect(manager.count).toBe(1)
+		})
+
+		it('validates add record options with OPTIONS and single-read semantics', () => {
+			const manager = new DefinitionManager()
+			const definition = createSymbolicDefinition('a', 'A', [])
+
+			const unknown = captureError(() => {
+				Reflect.apply(manager.add, manager, [definition, { unknown: true }])
+			})
+			expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+			for (const bad of ['invalid', null, 42, ['a']]) {
+				const nonRecord = captureError(() => {
+					Reflect.apply(manager.add, manager, [definition, bad])
+				})
+				expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+			}
+
+			const throwing = captureError(() =>
+				manager.add(
+					definition,
+					new Proxy(
+						{ id: 'x' },
+						{
+							get: (_target, key) => {
+								if (key === 'id') throw new Error('boom')
+								return undefined
+							},
+						},
+					),
+				),
+			)
+			expect(isInterpretError(throwing) && throwing.code === 'OPTIONS').toBe(true)
+
+			const reads = { id: 0 }
+			const record = manager.add(
+				definition,
+				new Proxy(
+					{ id: 'custom-definition' },
+					{
+						get: (target, key) => {
+							if (key === 'id') {
+								reads.id += 1
+								return target.id
+							}
+							return undefined
+						},
+					},
+				),
+			)
+			expect(reads.id).toBe(1)
+			expect(record.id).toBe('custom-definition')
+		})
+	})
 })

@@ -8,10 +8,12 @@
 > result of each, as a worded `Account`, and a `Subject` as one line, through a `Narrator`
 > over its own general words and your domain's `Glossary`.
 
-Install the package, wire an orchestrator with the action and domain vocabularies your
-domain speaks, add the recipes it answers, and call `interpret()` on each turn of raw
-text. Environment-agnostic — no I/O, and no browser or server assumptions. Part of the
-`@orkestrel` line.
+Install the package, add the recipes your domain answers, and call `interpret()` on each turn of raw
+text. Built-in defaults cover common contractions (`DEFAULT_CONTRACTIONS`), action verbs
+(`DEFAULT_ACTIONS`), prompt verbs (`DEFAULT_VERBS`), and unambiguous recipe `keywords`, while
+callers can disable or extend any map per stage. Environment-agnostic — no I/O, and no browser or
+server assumptions. Malformed option bags and invalid option values throw `InterpretError('OPTIONS', ...)`.
+Part of the `@orkestrel` line.
 
 When assignment refuses a number, `result.refusals` carries bounded evidence of its
 text, position in `result.normalized`, and the decision that refused it. Compositions
@@ -86,8 +88,13 @@ interpret.destroy()
 non-match, and a thrown stage, each yield a visible incomplete result rather than an arbitrary
 fallback.
 
-The reverse direction writes a result in words. A `Narrator` takes the domain's words and writes,
-for example, a program of `@orkestrel/program` with its result:
+The reverse direction writes a result in words — as structured indented accounts (`renderAccount`)
+or natural multi-sentence prose (`renderProse`). Pick a discourse `register` (`'standard'`,
+`'plain'`, `'concise'`, `'clause'`), supply deterministic `variants` pools, and tailor domain wording
+through `Glossary` (`labels`, `shorts`, `leads`, `questions`, `guides`, `senses`, `cues`, `units`,
+and `COMMON_FORMATS` formats). Read-back verification (`Narrator.verify` and `scanAccountNarration`)
+checks polarity, values, swaps, and labels against the underlying definition and result.
+For example, rendering a program of `@orkestrel/program` with its result:
 
 ```ts
 import { createNarrator, renderAccount } from '@orkestrel/interpret'

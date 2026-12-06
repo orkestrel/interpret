@@ -10,6 +10,8 @@ import type {
 	ReadbackOptions,
 	ReadbackResult,
 } from './types.js'
+import { pickDefined } from '@orkestrel/contract'
+import { resolveReadbackOptions } from './helpers.js'
 import { EntityCompiler } from './EntityCompiler.js'
 import { Narrator } from './Narrator.js'
 import { NumberReader } from './NumberReader.js'
@@ -183,24 +185,19 @@ export function scanAccountNarration(
 	result: ReasonResult | FamilyResult,
 	options?: ReadbackOptions,
 ): ReadbackResult {
-	const lexicon = options?.lexicon
-	const glossary = options?.glossary
-	const formatters = options?.formatters
-	const locale = options?.locale
-	const register = options?.register
-	const variants = options?.variants
-	const subject = options?.subject
-	const labels = options?.labels
-	const narrator = new Narrator({
-		...(lexicon === undefined ? {} : { lexicon }),
-		...(glossary === undefined ? {} : { glossary }),
-		...(formatters === undefined ? {} : { formatters }),
-		...(locale === undefined ? {} : { locale }),
-		...(register === undefined ? {} : { register }),
-		...(variants === undefined ? {} : { variants }),
+	const resolved = resolveReadbackOptions(options)
+	const narratorOptions = pickDefined({
+		lexicon: resolved.lexicon,
+		glossary: resolved.glossary,
+		formatters: resolved.formatters,
+		locale: resolved.locale,
+		register: resolved.register,
+		variants: resolved.variants,
 	})
-	return narrator.verify(text, definition, result, {
-		...(subject === undefined ? {} : { subject }),
-		...(labels === undefined ? {} : { labels }),
+	const verifyOptions = pickDefined({
+		subject: resolved.subject,
+		labels: resolved.labels,
 	})
+	const narrator = new Narrator(narratorOptions)
+	return narrator.verify(text, definition, result, verifyOptions)
 }

@@ -41,7 +41,6 @@ import type {
 } from './types.js'
 import { attempt, isFiniteNumber, isNumber, isString, isSuccess } from '@orkestrel/contract'
 import { formatField, isDefinition } from '@orkestrel/reason'
-import { DEFAULT_LOCALE } from '@orkestrel/template'
 import { DEFAULT_FORMATS, DEFAULT_LEXICON } from './constants.js'
 import {
 	buildAccountLine,
@@ -61,6 +60,7 @@ import {
 	renderCitedReasons,
 	renderName,
 	renderRefusal,
+	resolveFamilyNarratorOptions,
 	settleOperands,
 } from './helpers.js'
 
@@ -91,11 +91,12 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 	readonly #plain: Intl.NumberFormat
 
 	constructor(narrator: NarratorInterface, options?: FamilyNarratorOptions) {
+		const resolved = resolveFamilyNarratorOptions(options)
 		this.#narrator = narrator
-		this.#lexicon = options?.lexicon ?? DEFAULT_LEXICON
-		this.#glossary = options?.glossary ?? { labels: {} }
-		this.#units = options?.units ?? new Set(Object.keys(DEFAULT_FORMATS))
-		this.#plain = new Intl.NumberFormat(options?.locale ?? DEFAULT_LOCALE, DEFAULT_FORMATS.plain)
+		this.#lexicon = resolved.lexicon ?? DEFAULT_LEXICON
+		this.#glossary = resolved.glossary ?? { labels: {} }
+		this.#units = resolved.units ?? new Set(Object.keys(DEFAULT_FORMATS))
+		this.#plain = new Intl.NumberFormat(resolved.locale, DEFAULT_FORMATS.plain)
 	}
 
 	describe(definition: FamilyDefinition): Account {
@@ -217,12 +218,19 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 		return { text, gaps }
 	}
 
+	#ruleVerdict(finding: FamilyFinding): string {
+		const id = finding.rule ?? finding.id
+		return findWord(this.#glossary.senses, id) === 'breach'
+			? this.#lexicon.breaches[finding.state]
+			: this.#lexicon.rules[finding.state]
+	}
+
 	// A finding's outcome: its message, or its rule's name and state.
 	#writeFinding(finding: FamilyFinding, rule: Rule | undefined): AccountText {
 		const message = this.#writeMessage(finding)
 		if (message !== undefined) return message
 		const named = this.#writeRuleName(finding, rule)
-		const verdict = this.#lexicon.rules[finding.state]
+		const verdict = this.#ruleVerdict(finding)
 		return {
 			text: this.#narrator.line('rule.settled', { name: named.text, verdict }),
 			gaps: named.gaps,
@@ -242,7 +250,7 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 			return this.#writeScoped(this.#writeFinding(finding, rule), finding.scope, lines)
 		}
 		const named = this.#writeRuleName(finding, rule)
-		const verdict = this.#lexicon.rules[finding.state]
+		const verdict = this.#ruleVerdict(finding)
 		const cited = this.#writeCited(facts)
 		const text = this.#narrator.line('reason.rule', {
 			name: named.text,
@@ -253,6 +261,27 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 	}
 
 	// === What the documents share
+
+	#partialLine(
+		named: { readonly id: string; readonly name: string },
+		reasons: readonly AccountText[],
+	): AccountLine {
+		const written = this.#writeName('definition', named)
+		const cited = this.#writeCited(reasons)
+		const text = this.#narrator.line('result.partial', { name: written.text })
+		return buildAccountLine({
+			role: 'verdict',
+			state: 'unread',
+			decisive: true,
+			text,
+			summary:
+				reasons.length === 0
+					? text
+					: `${text}, ${this.#narrator.phrase('prose', 'because', this.#lexicon.prose.because)} ${cited.text}`,
+			gaps: [...written.gaps, ...cited.gaps],
+			lines: [],
+		})
+	}
 
 	// A run that gave no answer, with its causes.
 	#refusedLine(
@@ -412,11 +441,12 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 	}
 
 	#titleLine(definition: FamilyDefinition): AccountLine {
+		const guide = findWord(this.#glossary.guides, definition.id)
 		return buildAccountLine({
 			role: 'verdict',
 			decisive: true,
 			...this.#writeName('definition', definition),
-			lines: this.#descriptionLines(definition.description),
+			lines: this.#descriptionLines(guide ?? definition.description),
 		})
 	}
 
@@ -431,6 +461,11 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 		return /\{\{[^}]+\}\}/.test(text)
 	}
 
+	#applyGuide<T extends { readonly id: string; readonly description?: string }>(part: T): T {
+		const guide = findWord(this.#glossary.guides, part.id)
+		return this.#dropSlot(guide === undefined ? part : { ...part, description: guide })
+	}
+
 	#dropSlot<T extends { readonly description?: string }>(part: T): T {
 		const { description } = part
 		return description === undefined || !this.#matchesSlot(description)
@@ -439,15 +474,18 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 	}
 
 	#describeRules(definition: LogicalDefinition): readonly AccountLine[] {
-		const rules = definition.rules.map((rule) => this.#dropSlot(rule))
-		return this.#narrator.describe(this.#dropSlot({ ...definition, rules })).lines
+		const rules = definition.rules.map((rule) => this.#applyGuide(rule))
+		return this.#narrator.describe(this.#applyGuide({ ...definition, rules })).lines
 	}
 
 	#describeWorksheet(definition: QuantitativeDefinition): readonly AccountLine[] {
 		const groups = definition.groups.map((group) =>
-			this.#dropSlot({ ...group, factors: group.factors.map((factor) => this.#dropSlot(factor)) }),
+			this.#applyGuide({
+				...group,
+				factors: group.factors.map((factor) => this.#applyGuide(factor)),
+			}),
 		)
-		return this.#narrator.describe(this.#dropSlot({ ...definition, groups })).lines
+		return this.#narrator.describe(this.#applyGuide({ ...definition, groups })).lines
 	}
 
 	#findRule(definition: FamilyQualification, pass: string, rule: string): Rule | undefined {
@@ -747,6 +785,7 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 			lines,
 		)
 		const nested = guide?.lines ?? []
+		const note = findWord(this.#glossary.guides, id) ?? message
 		return buildAccountLine({
 			role: 'condition',
 			decisive: true,
@@ -755,7 +794,7 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 			source: { finding: id, pass, rule, ...(scope === undefined ? {} : { scope }) },
 			lines: [
 				...nested.filter((line) => line.source.rule === undefined),
-				...(message === undefined ? [] : this.#descriptionLines(message)),
+				...(note === undefined ? [] : this.#descriptionLines(note)),
 				...nested.filter((line) => line.source.rule !== undefined),
 			],
 		})
@@ -803,6 +842,10 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 					refusal !== undefined && matchesNestedRefusal(refusal, id, worksheet.refusals),
 			)
 		})
+		const pricedCount = result.lines.filter((entry) => this.#readAmount(entry) !== undefined).length
+		if (!result.success && result.faults.length === 0 && rest.length === 0 && pricedCount > 0) {
+			return [this.#partialLine(definition, reasons), ...lines]
+		}
 		return [this.#refusedLine(definition, reasons, rest), ...lines]
 	}
 
@@ -916,7 +959,7 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 					this.#writeName('line', line),
 					true,
 					{ line: line.id },
-					this.#descriptionLines(line.description),
+					this.#descriptionLines(findWord(this.#glossary.guides, line.id) ?? line.description),
 					line.rate,
 				),
 			),
@@ -1059,6 +1102,10 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 		return [
 			this.#titleLine(definition),
 			...(definition.notices ?? [])
+				.map((notice) => ({
+					...notice,
+					message: findWord(this.#glossary.guides, notice.id) ?? notice.message,
+				}))
 				.filter(({ message }) => message.trim() !== '' && !this.#matchesSlot(message))
 				.map((notice) => this.#noticeGuide(notice, lines)),
 			...(definition.authority === undefined

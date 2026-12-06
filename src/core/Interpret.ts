@@ -45,11 +45,12 @@ import {
 	errorToMessage,
 	isError,
 	isString,
+	pickDefined,
 	preview,
 } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
 import { compileEntities, scanNumbers } from './compilers.js'
-import { DEFAULT_INTERPRET_FLOOR, INTERPRET_STAGES } from './constants.js'
+import { INTERPRET_STAGES } from './constants.js'
 import { amendmentContract } from './contracts.js'
 import { InterpretError, isInterpretError } from './errors.js'
 import {
@@ -57,9 +58,14 @@ import {
 	assertInterpretation,
 	assertRecipe,
 	collectClaims,
+	collectKeywordDomains,
 	digestValue,
 	findUnclaimedNumbers,
+	inheritIntent,
 	matchRecipe,
+	resolveIntent,
+	resolveInterpretOptions,
+	resolveInterpretTurnOptions,
 } from './helpers.js'
 import { InterpretContext } from './InterpretContext.js'
 import { RecipeManager } from './managers/RecipeManager.js'
@@ -142,37 +148,38 @@ export class Interpret implements InterpretInterface {
 	#destroyed = false
 
 	constructor(options?: InterpretOptions) {
-		for (const recipe of options?.recipes ?? []) assertRecipe(recipe)
-		this.#floor = options?.floor ?? DEFAULT_INTERPRET_FLOOR
-		this.#recipes = new RecipeManager({
-			...(options?.recipes === undefined ? {} : { recipes: options.recipes }),
-		})
-		this.#ownsContext = options?.context === undefined
+		const resolved = resolveInterpretOptions(options)
+		for (const recipe of resolved.recipes ?? []) assertRecipe(recipe)
+		this.#floor = resolved.floor
+		this.#recipes = new RecipeManager(pickDefined({ recipes: resolved.recipes }))
+		this.#ownsContext = resolved.context === undefined
 		this.#context =
-			options?.context ??
-			new InterpretContext(
-				options?.history === undefined ? undefined : { history: options.history },
-			)
-		this.#narrator = new Narrator(options?.narrator)
-		this.#normalizer = options?.normalizer ?? new Normalizer()
-		this.#extractor = options?.extractor ?? new Extractor()
+			resolved.context ?? new InterpretContext(pickDefined({ history: resolved.history }))
+		this.#narrator = new Narrator(resolved.narrator)
+		this.#normalizer = resolved.normalizer ?? new Normalizer()
+		this.#extractor = resolved.extractor ?? new Extractor()
 		this.#clarifier =
-			options?.clarifier ?? new Clarifier({ floor: this.#floor, narrator: this.#narrator })
-		this.#formatter = options?.formatter ?? new Formatter({ narrator: this.#narrator })
-		this.#generator = options?.generator ?? new Generator()
-		this.#emitter = new Emitter<InterpretEventMap>({
-			...(options?.on === undefined ? {} : { on: options.on }),
-			...(options?.error === undefined ? {} : { error: options.error }),
-		})
+			resolved.clarifier ?? new Clarifier({ floor: this.#floor, narrator: this.#narrator })
+		this.#formatter = resolved.formatter ?? new Formatter({ narrator: this.#narrator })
+		this.#generator = resolved.generator ?? new Generator()
+		this.#emitter = new Emitter<InterpretEventMap>(
+			pickDefined({ on: resolved.on, error: resolved.error }),
+		)
 	}
 
 	get emitter(): EmitterInterface<InterpretEventMap> {
 		return this.#emitter
 	}
 
+	get narrator(): NarratorInterface {
+		this.#ensureAlive()
+		return this.#narrator
+	}
+
 	interpret(text: string, options?: InterpretTurnOptions): Interpretation {
 		this.#ensureAlive()
-		const previous = options?.previous
+		const resolved = resolveInterpretTurnOptions(options)
+		const previous = resolved.previous
 		if (previous !== undefined) assertInterpretation(previous)
 		const result = this.#read(text, previous === undefined ? this.#context : this.#seed(previous))
 		if (result.subject !== undefined) this.#context.subjects.add(result.subject)
@@ -380,16 +387,34 @@ export class Interpret implements InterpretInterface {
 		const extract: ExtractResult = extractResult.value
 		stages.push({ stage: 'extract', input: normalized.text, output: extract, failed: false })
 
-		const intent = extract.intent
 		const recipes = this.#recipes.recipes().map((record) => record.recipe)
-		const matched = matchRecipe(intent, recipes, this.#floor)
-		const record = matched === undefined ? undefined : this.#recipes.recipe(matched.id)
+		const resolved = resolveIntent(extract.intent, normalized.text, recipes)
+		const matched = matchRecipe(resolved, recipes, this.#floor)
+		const primary = matched === undefined ? undefined : this.#recipes.recipe(matched.id)
 
-		if (record === undefined) {
+		if (primary !== undefined) {
+			const numbers = scanNumbers(normalized.text)
+			const { mappings, shape } = primary.recipe
+			const compiled = compileEntities(numbers, mappings, normalized.text, shape)
+			return this.#settle(
+				text,
+				normalized.text,
+				resolved,
+				primary,
+				compiled.entities,
+				findUnclaimedNumbers(numbers, compiled.entities),
+				context,
+				stages,
+				compiled.refusals,
+			)
+		}
+
+		const continued = this.#continue(normalized.text, resolved, recipes, context)
+		if (continued === undefined) {
 			return this.#gate(
 				text,
 				normalized.text,
-				intent,
+				resolved,
 				[],
 				stages,
 				'NO_RECIPE',
@@ -398,20 +423,87 @@ export class Interpret implements InterpretInterface {
 			)
 		}
 
-		const numbers = scanNumbers(normalized.text)
-		const { mappings, shape } = record.recipe
-		const compiled = compileEntities(numbers, mappings, normalized.text, shape)
 		return this.#settle(
 			text,
 			normalized.text,
-			intent,
-			record,
-			compiled.entities,
-			findUnclaimedNumbers(numbers, compiled.entities),
+			continued.intent,
+			continued.record,
+			continued.entities,
+			continued.unclaimed,
 			context,
 			stages,
-			compiled.refusals,
+			continued.refusals,
 		)
+	}
+
+	// Open-turn continuation when no fresh domain matched: inherits only onto a still-open held
+	// recipe when the follow-up states a mapped entity of that recipe or a standalone scalar
+	// reply for an open question.
+	#continue(
+		normalized: string,
+		resolved: Intent,
+		recipes: readonly Recipe[],
+		context: InterpretContextInterface,
+	):
+		| {
+				readonly intent: Intent
+				readonly record: RecipeRecord
+				readonly entities: readonly Entity[]
+				readonly unclaimed: ReadonlyArray<number | string>
+				readonly refusals: NumberRefusals | undefined
+		  }
+		| undefined {
+		if (resolved.domain !== undefined) return undefined
+		if (collectKeywordDomains(normalized, recipes).length > 1) return undefined
+		const latest = context.previous().at(-1)
+		if (
+			latest === undefined ||
+			latest.recipe === undefined ||
+			latest.failures.length > 0 ||
+			latest.subject !== undefined ||
+			latest.intent.domain === undefined
+		) {
+			return undefined
+		}
+		const candidate = this.#recipes.recipe(latest.recipe)
+		if (
+			candidate === undefined ||
+			candidate.version !== latest.version ||
+			candidate.recipe.domain.toLowerCase() !== latest.intent.domain.toLowerCase()
+		) {
+			return undefined
+		}
+		if (
+			resolved.action !== undefined &&
+			candidate.recipe.intents.length > 0 &&
+			!candidate.recipe.intents.some(
+				(action) => action.toLowerCase() === resolved.action?.toLowerCase(),
+			)
+		) {
+			return undefined
+		}
+		const numbers = scanNumbers(normalized)
+		const { mappings, shape } = candidate.recipe
+		const compiled = compileEntities(numbers, mappings, normalized, shape)
+		const soleNumber = numbers.length === 1 ? numbers[0] : undefined
+		const openScalarReply =
+			latest.ambiguities.length > 0 &&
+			soleNumber !== undefined &&
+			soleNumber.value !== undefined &&
+			soleNumber.unreadable === undefined &&
+			soleNumber.foreign === undefined &&
+			normalized.slice(0, soleNumber.start).trim() === '' &&
+			/^[.,!?]*$/.test(normalized.slice(soleNumber.end).trim())
+		if (compiled.entities.length === 0 && !openScalarReply) return undefined
+		const inherited = inheritIntent(resolved, latest)
+		if (matchRecipe(inherited, recipes, 0)?.id !== candidate.recipe.id) return undefined
+		return {
+			intent: inherited,
+			record: candidate,
+			entities: compiled.entities,
+			unclaimed: findUnclaimedNumbers(numbers, compiled.entities),
+			refusals: compiled.refusals,
+		}
 	}
 
 	// The pipeline from the confidence gate on, over what a text or an amendment states. The one

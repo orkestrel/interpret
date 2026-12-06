@@ -72,4 +72,39 @@ describe('Normalizer', () => {
 		const text = "can't teh stop"
 		expect(normalizer.normalize(text)).toEqual(normalizer.normalize(text))
 	})
+
+	it('expands the shipped neutral English contractions by default and skips them when defaults is false', () => {
+		const defaulted = new Normalizer()
+		expect(defaulted.normalize("I'm sure they're ready and couldn't wait, let's go").text).toBe(
+			'i am sure they are ready and could not wait, let us go',
+		)
+		const disabled = new Normalizer({ defaults: false, contractions: { "can't": 'can not' } })
+		expect(disabled.normalize("I'm sure can't").text).toBe("I'm sure can not")
+		expect(new Normalizer({ defaults: false }).normalize("can't stop")).toEqual({
+			text: "can't stop",
+			changes: [],
+		})
+	})
+
+	it('expands typographic right single quotes identically to ASCII apostrophes and expands modal contractions', () => {
+		const normalizer = new Normalizer()
+		expect(normalizer.normalize('I’m 29 and can’t wait')).toEqual({
+			text: 'i am 29 and cannot wait',
+			changes: [
+				{ from: "can't", to: 'cannot' },
+				{ from: "i'm", to: 'i am' },
+			],
+		})
+		expect(
+			normalizer.normalize("that'll help, there'll be news, who'll go, what'll happen, shan't wait")
+				.text,
+		).toBe('that will help, there will be news, who will go, what will happen, shall not wait')
+	})
+
+	it('refuses unknown keys and non-record option bags with OPTIONS', () => {
+		for (const bad of [{ extra: true }, 'bad', { defaults: 'yes' }, { contractions: { a: 1 } }]) {
+			const refused = captureError(() => Reflect.construct(Normalizer, [bad]))
+			expect(isInterpretError(refused) && refused.code).toBe('OPTIONS')
+		}
+	})
 })

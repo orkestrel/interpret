@@ -7,7 +7,8 @@ import type {
 	DefinitionRecord,
 	RecordOptions,
 } from '../types.js'
-import { isString } from '@orkestrel/contract'
+import { isString, pickDefined } from '@orkestrel/contract'
+import { resolveDefinitionManagerOptions, resolveRecordOptions } from '../helpers.js'
 import { RecordManager } from './RecordManager.js'
 
 /**
@@ -38,12 +39,15 @@ export class DefinitionManager implements DefinitionManagerInterface {
 	readonly #records: RecordManager<Definition, DefinitionRecord>
 
 	constructor(options?: DefinitionManagerOptions) {
+		const resolved = resolveDefinitionManagerOptions(options)
 		this.#records = new RecordManager<Definition, DefinitionRecord>({
 			entity: 'Definition',
-			...(options?.on === undefined ? {} : { on: options.on }),
-			...(options?.error === undefined ? {} : { error: options.error }),
+			...pickDefined({
+				on: resolved.on,
+				error: resolved.error,
+			}),
 		})
-		for (const definition of options?.definitions ?? []) this.add(definition)
+		for (const definition of resolved.definitions ?? []) this.add(definition)
 	}
 
 	get emitter(): EmitterInterface<DefinitionManagerEventMap> {
@@ -67,7 +71,8 @@ export class DefinitionManager implements DefinitionManagerInterface {
 	}
 
 	add(definition: Definition, options?: RecordOptions): DefinitionRecord {
-		return this.#records.add(options?.id ?? definition.id, definition, (stamp, value) => ({
+		const resolved = resolveRecordOptions(options)
+		return this.#records.add(resolved.id ?? definition.id, definition, (stamp, value) => ({
 			id: stamp.id,
 			definition: value,
 			version: stamp.version,

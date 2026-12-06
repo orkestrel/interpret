@@ -119,4 +119,117 @@ describe('RecipeManager', () => {
 			expect(isInterpretError(error) && error.message).toBe('Recipe manager has been destroyed')
 		})
 	})
+
+	describe('option hygiene', () => {
+		it('refuses unknown keys, non-records, and throwing getters on construction with OPTIONS', () => {
+			const unknown = captureError(() => {
+				Reflect.construct(RecipeManager, [{ unknown: true }])
+			})
+			expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+			for (const bad of ['invalid', null, 42, ['a']]) {
+				const nonRecord = captureError(() => {
+					Reflect.construct(RecipeManager, [bad])
+				})
+				expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+			}
+
+			const throwing = captureError(
+				() =>
+					new RecipeManager(
+						new Proxy(
+							{ recipes: [] },
+							{
+								get: (_target, key) => {
+									if (key === 'recipes') throw new Error('boom')
+									return undefined
+								},
+							},
+						),
+					),
+			)
+			expect(isInterpretError(throwing) && throwing.code === 'OPTIONS').toBe(true)
+		})
+
+		it('reads constructor options at most once through a getter proxy', () => {
+			const reads = { recipes: 0, on: 0, error: 0 }
+			const recipe = buildInterpretRecipe()
+			const on = {}
+			const options = new Proxy(
+				{ recipes: [recipe], on, error: (): void => {} },
+				{
+					get: (target, key) => {
+						if (key === 'recipes') {
+							reads.recipes += 1
+							return target.recipes
+						}
+						if (key === 'on') {
+							reads.on += 1
+							return target.on
+						}
+						if (key === 'error') {
+							reads.error += 1
+							return target.error
+						}
+						return undefined
+					},
+				},
+			)
+			const manager = new RecipeManager(options)
+			expect(reads).toEqual({ recipes: 1, on: 1, error: 1 })
+			expect(manager.count).toBe(1)
+		})
+
+		it('validates add record options with OPTIONS and single-read semantics', () => {
+			const manager = new RecipeManager()
+			const recipe = buildInterpretRecipe()
+
+			const unknown = captureError(() => {
+				Reflect.apply(manager.add, manager, [recipe, { unknown: true }])
+			})
+			expect(isInterpretError(unknown) && unknown.code === 'OPTIONS').toBe(true)
+
+			for (const bad of ['invalid', null, 42, ['a']]) {
+				const nonRecord = captureError(() => {
+					Reflect.apply(manager.add, manager, [recipe, bad])
+				})
+				expect(isInterpretError(nonRecord) && nonRecord.code === 'OPTIONS').toBe(true)
+			}
+
+			const throwing = captureError(() =>
+				manager.add(
+					recipe,
+					new Proxy(
+						{ id: 'x' },
+						{
+							get: (_target, key) => {
+								if (key === 'id') throw new Error('boom')
+								return undefined
+							},
+						},
+					),
+				),
+			)
+			expect(isInterpretError(throwing) && throwing.code === 'OPTIONS').toBe(true)
+
+			const reads = { id: 0 }
+			const record = manager.add(
+				recipe,
+				new Proxy(
+					{ id: 'custom-slot' },
+					{
+						get: (target, key) => {
+							if (key === 'id') {
+								reads.id += 1
+								return target.id
+							}
+							return undefined
+						},
+					},
+				),
+			)
+			expect(reads.id).toBe(1)
+			expect(record.id).toBe('custom-slot')
+		})
+	})
 })

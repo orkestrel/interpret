@@ -1354,6 +1354,54 @@ describe('scanAccountNarration', () => {
 		])
 	})
 
+	it('preserves register variant pools across lexicon overrides and maps throwing getters accurately', () => {
+		const definition = createLogicalDefinition('age-gate', 'Age gate', [
+			createRule('ok', [createAtom('age', 'from', 18)], createAtom('approved', 'equals', true)),
+		])
+		const subject = { age: 25 }
+		const result = createLogicalReasoner().reason(subject, definition)
+		const plainText = renderAccount(
+			createNarrator({ register: 'plain', lexicon: { missing: 'not supplied' } }).narrate(
+				definition,
+				result,
+			),
+		)
+		expect(
+			scanAccountNarration(plainText, definition, result, {
+				register: 'plain',
+				lexicon: { missing: 'not supplied' },
+			}).passed,
+		).toBe(true)
+
+		for (const [key, code] of [
+			['subject', 'OPTIONS'],
+			['labels', 'OPTIONS'],
+			['glossary', 'GLOSSARY'],
+			['formatters', 'GLOSSARY'],
+			['lexicon', 'LEXICON'],
+		] as const) {
+			const bag: Record<string, unknown> = {}
+			Object.defineProperty(bag, key, {
+				enumerable: true,
+				get: () => {
+					throw new Error('boom')
+				},
+			})
+			const err = captureError(() => scanAccountNarration(plainText, definition, result, bag))
+			expect(isInterpretError(err) && err.code).toBe(code)
+		}
+
+		const badFmt = captureError(() =>
+			Reflect.apply(scanAccountNarration, undefined, [
+				plainText,
+				definition,
+				result,
+				{ formatters: 42 },
+			]),
+		)
+		expect(isInterpretError(badFmt) && badFmt.code).toBe('GLOSSARY')
+	})
+
 	it.each(NARRATOR_REGISTERS)(
 		'passes all 1,040 clean corpus accounts generated under the %s register with zero false rejections',
 		(register) => {

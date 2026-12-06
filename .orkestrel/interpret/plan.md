@@ -6,31 +6,45 @@
 
 ## Exit criterion
 
-1. `Narrator` writes three documents from `reason`'s own types: a verdict with its reasons, the worksheet of one number, and the guide to a definition's rules.
-2. Every truth rule in `designs/writing.md` § Truth holds under its named proof, each with a mutation probe on its deciding line.
-3. A missing domain word is reported by `audit`, and at run time prints the field's path or the part's id and travels as data, never blank and never a throw.
-4. One word of the general lexicon can be replaced without restating its table.
-5. The package's gates are green, and an independent review passes on numbered claims.
-
-The completion before the release adds:
-
-6. Every closed vocabulary a document prints, and every one an application shows through `phrase`, has a shipped word (`designs/writing.md` § The completion before the release).
-7. All four reasonings are written whole, as far as their results hold it, and the guide says how every number is set.
-8. A fault and a number refusal each have a sentence, in an account and on their own.
-9. A qualification, a rating, and a program are each written as a guide and a result, with no runtime dependency on the packages that produce them (`designs/family.md`).
+1. `Narrator` writes three documents from `reason`'s own types: a verdict with its reasons, the worksheet of one number, and the guide to a definition's rules (`0.0.27`, met).
+2. Every truth rule in `designs/writing.md` § Truth holds under its named proof, each with a mutation probe on its deciding line (`0.0.27`, met).
+3. A missing domain word is reported by `audit`, and at run time prints the field's path or the part's id and travels as data, never blank and never a throw (`0.0.27`, met).
+4. One word of the general lexicon can be replaced without restating its table (`0.0.27`, met).
+5. The package's gates are green, and an independent review passes on numbered claims (`0.0.27`, met).
+6. Every closed vocabulary a document prints, and every one an application shows through `phrase`, has a shipped word (`designs/writing.md`, `0.0.27`, met).
+7. All four reasonings are written whole, as far as their results hold it, and the guide says how every number is set (`0.0.27`, met).
+8. A fault and a number refusal each have a sentence, in an account and on their own (`0.0.27`, met).
+9. A qualification, a rating, and a program are each written as a guide and a result, with no runtime dependency on the packages that produce them (`designs/family.md`, `0.0.27`, met).
+10. `renderProse` turns any `Account` into natural sentences and paragraphs alongside the line tree, while `'plain'`, `'concise'`, and `'clause'` registers are complete across all frame families without violating `T1`–`T32` (`designs/natural.md`).
+11. Shipped defaults (`DEFAULT_CONTRACTIONS`, `DEFAULT_ACTIONS`, `DEFAULT_VERBS`, `COMMON_FORMATS`, and `defaults?: boolean`) make zero-configuration forward and reverse workflows idiomatic out of the box and easy to extend, change, or replace without domain guesswork.
+12. All option doors validate through `resolveOptions` and `pickDefined` (`InterpretError('OPTIONS')` / `'LEXICON'` / `'GLOSSARY'`), `Clarifier` and `Formatter` delegate wording and values to `Narrator`, and `Narrator.verify` compiles cues dynamically at `0.0%` false rejection and `<= 0.5%` false pass.
 
 ## Repositories
 
-- **`@orkestrel/interpret`** (`https://github.com/orkestrel/interpret`): this campaign's changes.
-- **`@orkestrel/reason`**, **`@orkestrel/qualifier`**, **`@orkestrel/rater`**, **`@orkestrel/program`**, and **`@orkestrel/brief`**: read only, until the later campaign § Deferred names.
+- **`@orkestrel/interpret`** (`https://github.com/orkestrel/interpret`): this campaign's changes (`0.0.33`).
+- **`@orkestrel/reason`**, **`@orkestrel/qualifier`**, **`@orkestrel/rater`**, **`@orkestrel/program`**, **`@orkestrel/brief`**, **`@orkestrel/infer`**, and **`@orkestrel/train`**: read-only reference consumers; zero runtime dependencies added.
 
 ## Governing skills
 
-`orkestrel-scout` before a brief, `orkestrel-harden` (a capability selection) for the package units, `orkestrel-dispatch` and `orkestrel-parallel` for the lanes, `orkestrel-falsify` for a repair round, and `orkestrel-publish` for the release.
+`orkestrel-scout` before a brief, `orkestrel-harden` (capability selection) for package units, `orkestrel-matrix` for decision matrices under `tests/fixtures/matrices/`, `orkestrel-dispatch` and `orkestrel-parallel` for multi-lane coordination, `orkestrel-falsify` for blind verification, and `orkestrel-publish` for scaffold adoption and release.
 
 ## Claims and release bar
 
-The claims are the truth rules and the exit criterion. The bar for this campaign: no claim broken, every gate green, and no finding of the review left open that a reader of the account could meet. Wording taste is not a finding.
+Claims `T1`–`T32` stand beside `0.0.33` claims `C0`–`C10` (`designs/natural.md` and `tests/tree.test.ts`):
+
+- **C0.** Under default options, every `0.0.32` reverse `'standard'` line is byte-identical except `D17` (`fact.required`), `D18` (`result.partial`), and `D20` (`lexicon.neighbors`).
+- **C1.** Every engine-written line and prose output contains zero blanks (`BLANK_TEXT`), zero unfilled `{{...}}` slots, and zero doubled engine punctuation across all four registers (`T5`; `FamilyNarrator.test.ts:699` preserves a caller-supplied `.;` sentence under `C0`).
+- **C2.** `Narrator.verify` holds `0.0%` false rejection across all four registers and both renderers, `<= 0.5%` false pass overall, and `0.0%` false pass on single-clause swaps, polarity inversions, and subrule contradictions.
+- **C3.** `renderProse` loses no field value or label present in its account at the chosen detail, and passes `Narrator.verify`.
+- **C4.** Every option door validates through `resolveOptions`, throws `InterpretError('OPTIONS', ...)` on unknown keys or invalid bounds (and `'LEXICON'`/`'GLOSSARY'` where preserved by `D5`), reads each own key at most once, and refuses `context` paired with `history`.
+- **C5.** No `Clarifier` question prints a raw identifier when `glossary.questions` or schema `description` exists, computed targets whose inputs fault are suppressed, and no incomplete result ends with zero ambiguities.
+- **C6.** `matchRecipe` returns the exact `0.0.32` recipe for every input and floor; `resolveIntent` fills missing domains only on unambiguous `Recipe.keywords` hits.
+- **C7.** Expanded `DEFAULT_CONTRACTIONS` and `NumberReader.#flagForeign` parity add zero false claims on the seeded differential against `0.0.32`.
+- **C8.** Runtime `dependencies` remain `@orkestrel/contract`, `@orkestrel/emitter`, `@orkestrel/reason`, and `@orkestrel/template` (`package.json:74-77`).
+- **C9.** `GAP_WORDS` and `DEFAULT_FORMATS` remain unchanged, `Narrator.audit` output is identical on every existing fixture, and `@orkestrel/train` fits on zero held strings under `D33`.
+- **C10.** No subject is built from a text that names neither a domain nor a value of the recipe it is read under.
+
+Release bar for `0.0.33`: `M1`–`M11` (`designs/natural.md`) pass in `tests/tree.test.ts`, `C0`–`C10` survive blind `orkestrel-falsify` lanes, `@orkestrel/scaffold` tree-wide gates pass once (`scaffold surface` clean), `guides/interpret.md` and `README.md` pass `tests/guides.test.ts`, consumer simulations (`lloyds`, `terrain`, `brief`, `train`) build and pass against the packed build, and the wording provenance hold stands recorded here.
 
 ## Rulings
 
@@ -39,59 +53,71 @@ The claims are the truth rules and the exit criterion. The bar for this campaign
 - **2026-11-25, the user:** proceed with stages 1 and 2 as recommended, the refusal repair included; plan the family's removal after them, the sentence writers before the result strings, with three limits (a thrown error's message stays, `contract`'s fault text stays, validation text and `trace` leave later); a word missing at run time prints the path and reports it.
 - **The repair** is part of the account's first unit: the old one-line `narrate` is replaced, so it isn't repaired on its own first.
 - **2026-11-25, the user:** "We can go ahead and publish now but just make sure it has all the general words that it needs and we made sure it is thoroughly done and useful." Publishing 0.0.27 is authorized on that condition; the completeness check found it unmet, so § Sequence's completion comes first.
-- **2026-11-25, the user:** "Interpret may use use qualifier, rater, and program in its tests only. Are the words needed before the family's results? If not then no real need to do two publishes." The words are built first, and nothing needs them published first, so 0.0.27 holds both. Interpret comes before other work, in parallel where the files allow, with the host's lane.
+- **2026-11-25, the user:** "Interpret may use qualifier, rater, and program in its tests only. Are the words needed before the family's results? If not then no real need to do two publishes." The words are built first, and nothing needs them published first, so 0.0.27 holds both. Interpret comes before other work, in parallel where the files allow, with the host's lane.
+- **2026-12-06, the user:** Keep `interpret` mechanical (not a model replacement), equip it with a full, natural default configuration that is straightforward to start from, extend, add, change, and replace, update to `@orkestrel/scaffold` `0.0.158`, and delegate campaign planning, design, and architectural decisions to the two planning planners while away from the keyboard until completion gates pass.
+- **2026-12-06, wording provenance hold (`D33`):** All strings added or changed in `0.0.33` (`plain`, `concise`, and `clause` frames, `fact.required`, `result.partial`, `ambiguity.*`, `prompt.*`, and `renderProse` connectives) are authored under delegated design authority and remain unapproved as training corpus content. `@orkestrel/train` stays pinned to `'standard'` outline output through `renderAccount` and must not fit on any held string until the user records dated approval here; nothing else lifts this hold. Flipping `resolveRegister()`'s default from `'standard'` to `'plain'` additionally requires clearing all four consumers (`lloyds`, `terrain`, `brief`, `train`) and re-baselining `C0` in that release.
+- **2026-12-06, fleet name ownership (`PROSE_KEYS` and `ProseOptions`):** Under `.claude/rules/names.md` § Fleet name ownership Rule 2, `PROSE_KEYS` (`ProseKey`) and `ProseOptions` stay with `@orkestrel/interpret` because `@orkestrel/interpret` owns prose realization (`renderProse`, `Lexicon.prose`) while `@orkestrel/probe` (`PROBE_KEYS`, `ProbeOptions`) owns runtime probe inspection; renaming either name to silence 1-edit advisories breaks `{Table}Key`/`{Entity}Options` bijections without changing any contract.
 
 ## Stops
 
 | Seam | Stop | What reopens it |
 | --- | --- | --- |
-| Wording taste | The first wording that states the evidence truly | A reader misled by it, quoted |
-| The sufficiency rule | One repair round, then a design question | A cited set that doesn't fix the state |
-| Grammar | The platform's `Intl` and frames that need no number agreement | A shipped frame no override can make grammatical in a named language |
+| Wording taste | The first wording that states the evidence truly (`D14`–`D16`) | A quoted reader misled by it |
+| The sufficiency rule | One repair round, then a design question | A cited set that cannot fix the state |
+| Grammar | Platform `Intl` (`COMMON_FORMATS`) and agreement-free frames (`D12`) | A shipped frame no override can make grammatical |
+| `.orkestrel/limits.md` stops | Rows `D18`, `D19` ambiguity, `D22`, `D24`, `D25`, and Law G stay untouched outside explicit `designs/natural.md` retirements | A dedicated corpus differential |
+| Default register | `'standard'` remains default | `'plain'` clearing all four consumer suites and the user lifting the provenance hold |
 
 ## Deferred
 
 | Item | Trigger | Owner |
 | --- | --- | --- |
-| The family's wording leaves, part one: `qualifier`'s `renderComparison`, `renderValue`, `renderPremise`, and `interpolateMessage`; the `labels` options; `Premise` and `Evidence` as one type in `reason`; `rater`'s `Step.expression`; the family's rows narrated by shape | After this campaign closes, on the user's ruling of 2026-11-25; its own campaign, across packages | the user |
-| Part two: every result's `errors` becomes typed refusals, and each package's ownership proof | After part one | the user |
-| Validation text and `trace` as typed data | A tool or a screen shows one to a person | the user |
-
-| The read-back check: a reworded text still holds an account's values | `@orkestrel/train`'s rewording task | interpret |
-| A backward proof's nested facts | `reason`'s `ProofNode` carries the fact it proved | `reason` |
-| An equation's input values | `reason`'s `SymbolicResult` carries its bindings | `reason` |
-| Lines for `repairs` and `defaulted` | An application shows a person what the subject door changed | interpret |
-| A batch's tallies | An application writes a batch summary through interpret | interpret |
-| The detail of a `variant` or `oneOf` fault | A person is shown one and can't act on it | interpret |
-| A refusal that only `errors` words names no cause, and a worksheet can't name the value a lookup read | Part two, and a `reason` result that carries them | the user |
+| The family's wording removal (`0.0.28` shipped) | Closed in `0.0.28` (`reason` `.orkestrel/plan.md`) | closed |
+| Default register flip to `'plain'` | `'plain'` clears all four consumers and user lifts `D33` hold | the user |
+| Action-mismatch recipe gating above domain floor | A consumer report where an action mismatch misroutes a recipe | interpret |
+| `findUnclaimedNumbers` foreign age loosening | A consumer report on unpunctuated age phrasing | interpret |
+| `was` / `were` / `are` link admission | Closed for `are` (promoted symmetrically after 0-false-claim Round 2 differential); `was`/`were` remain refused (`T1`) | closed / interpret |
+| `clause` verdict vs disposition overlap (`approved`/`rejected`) | A definition whose met state is unfavorable renders with `approved`/`rejected` | interpret |
+| `'guide'` gap kind, fifth register, `'d` contractions, article agreement | A concrete consumer report naming the gap | interpret |
+| Mined frame variants, worded account diff, and optional `Recipe.definition` | Wave 3A corpus parity or application requirement | the user |
+| Backward proof nested facts, equation input values, `repairs` and `defaulted` lines | Upstream `@orkestrel/reason` result fields or app screen need | `reason` / interpret |
 
 ## Sequence
 
-Stages 1 and 2 are done. The completion before the release is live, over one checkout whose writers own disjoint files:
+Work runs over file-disjoint units after shared contract and foundation files settle:
 
-1. **Words** (`wrt-words`): the tables, their keys, the merge and the scans, `phrase`, the counts, the fault sentences, `explain`, and the number refusals (T8, T11 to T14).
-2. **Declarations** (`wrt-numbers`, turn one): the types and frames of every later step, in one commit the next two build on.
-3. **Beside each other:**
-   - **Numbers and reasonings** (`wrt-numbers`, turn two): the guide's entries, bands, and settings, the worksheet's changes, equations, predicates, facts, confidence, and the inference guide (T15 to T18);
-   - **The family's results** (`wrt-family`, over `wrt-family-fixture`'s fixtures): `designs/family.md` (T19 to T24);
-   - **The first review,** on step 1's commit.
-4. **Acceptance:** the second review on T15 to T24, the real consumer over an application's full results, the repairs and one closure check, the guide pass, and the gates.
-5. **The release visit** of 0.0.27, with `ROADMAP.md` item 2.
-
-Part one of the family's removal is the next chunk; § Deferred holds it and part two.
+1. **Contracts and foundations (`U1` → `U2a` → `U2b`):**
+   - **`U1` (`nat-types`):** Edit `src/core/types.ts`, verify `scaffold surface` stays collision-free, and pass **Checkpoint A** with an independent reviewer that did not author the design.
+   - **`U2a` (`nat-constants`):** Own `src/core/constants.ts`, `src/core/errors.ts`, `src/core/validators.ts`, `src/core/contracts.ts`, `src/core/shapers.ts`, `src/core/parsers.ts`, `src/core/compilers.ts`, and `tests/src/core/validators.test.ts` (defaults, cohesive `REGISTER_*` pools, `'OPTIONS'` error code, `scanAccountNarration` option hygiene).
+   - **`U2b` (`nat-helpers`):** Own `src/core/helpers.ts`, `src/core/factories.ts`, and `tests/src/core/helpers.test.ts` (all `resolve*Options` helpers, `mergeLexicon`, `mergeGlossary`, `scanLexicon`, `scanGlossary`, `renderProse`, `resolveIntent`).
+2. **Parallel writers (`U3`, `U4`, `U5`, strictly disjoint files):**
+   - **`U3` (`nat-reverse`):** `src/core/Narrator.ts`, `src/core/FamilyNarrator.ts`, mirrored tests, plus `tests/fixtures/matrices/{register,sense,readback}.md` (and `options.md` patch).
+   - **`U4` (`nat-forward`):** `src/core/Interpret.ts`, `src/core/NumberReader.ts`, `src/core/stages/*.ts`, mirrored tests, plus `tests/fixtures/matrices/{question,clarifier,matching}.md` (and `options.md` patch).
+   - **`U5` (`nat-context`):** `src/core/InterpretContext.ts`, `src/core/managers/*.ts`, mirrored tests, `tests/src/core/factories.test.ts`, plus `tests/fixtures/matrices/options.md`.
+3. **Integration, differential, and blind falsification (`U6`):**
+   - Own `tests/setup.ts`, `tests/setup.test.ts`, `tests/setupServer.ts`, `tests/tree.test.ts`, `tests/src/core/integration.test.ts`, `tests/fixtures/matrices/prose.md`, consumer verification suites, optional `was`/`were`/`are` differential check, and two blind `orkestrel-falsify` lanes confirming `C0`–`C9` with repairs if any finding lands.
+4. **Documentation and release verification (`U7`):**
+   - Own `guides/interpret.md`, `README.md`, `.orkestrel/limits.md`, `.orkestrel/interpret/plan.md`, and `tests/guides.test.ts`, followed by one tree-wide verification run of format, lint, typecheck, build, all test suites, `scaffold audit`, and `scaffold surface`.
 
 ## State
 
-- **2026-11-25.** Opened, built, reviewed, and gated in one day.
-  - **Stage 1** (`2533a1b`): the lexicon and its word-level merge, the glossary and its audit, the sentences, and the logical account with its refusals.
-  - **Stage 2** (`153b61e`, `00f0efa`): the worksheet, the guide, the renderer, and the goal rule.
-  - **The real consumer:** one application's own definitions and subjects through the package, outside this repository: 161 accounts, 1,859 lines, no throw, no unclean text, no rule worded as applying that the engine left unmet, and 64 refusals each with a cause. It found the goal rule.
-  - **The review** broke six of ten claims, and the repairs (`107f7f2`) and the re-audit's two (`a298796`) closed them; the closure check read closed.
-  - **The documentation pass** (`25b3073`): every fence runs in the guide test.
-  - **The gates** at `a298796`, on Node 22: format, lint, types, build, 1,575 core tests, 178 policy, 586 config, 103 setup, 97 guide, and 10 distribution tests, all green.
-- **Exit criteria 1 to 5 are met** (tag `writing-side-closed`). Nothing is pushed or published.
-- **The completeness check** the user's condition asked for found them short: thirteen vocabularies unworded, equations and derived facts written as a headline, no lookup entry or band in a guide, no expectation in a fault's sentence, and no family result. § Sequence's completion answers each.
-- **The completion is built, reviewed, and published.** Words and faults (`7db54d1`), declarations (`f515b4f`), numbers and reasonings (`c03b010`, `84bd075`), the family's results (`9803f5c`), the first review's repairs (`940bb44`), the guide (`3d0d380`), the second review's repairs (`a0336fc`), and `createFamilyNarrator` (`8375a95`). The first review confirmed five of six claims and settled the sixth by receipt; the second confirmed seven of ten; a closure check closed every repair. One application's 70 programs read through it, 7,120 lines, with no false, broken, or unfilled one.
-- **0.0.27 is on the registry** (`3adf8ac`, 2026-11-25), pushed. Exit criteria 6 to 9 are met.
-- **The family's wave closed** (2026-11-25): interpret 0.0.28 is on the registry with the continuation (T28 to T32) and the family's next results (T25 to T27), and the wording left reason, qualifier, rater, and program. Its plan is `@orkestrel/reason`'s `.orkestrel/plan.md`. § Deferred's two parts are done.
-- **Next:** this campaign's debrief, with the wave's.
+- **2026-11-25.** Opened, built, reviewed, and gated stages 1–2 (`0.0.27` pushed at `3adf8ac`), followed by `0.0.28` family wording consolidation.
+- **2026-12-06 — Scaffold adoption and blind joint design completed.**
+  - Adopted `@orkestrel/scaffold` `0.0.158` across `package.json`, `package-lock.json`, configs, agent catalog, and `guides/test.md`; tree-wide verification passed all 13 checks (`format`, `lint`, `check`, `build`, `2,211` `src` tests, `200` `policy` tests, `682` `config` tests, `202` `setup` tests, `guides`, `7` `tree` tests, `10` release `distribution` tests, `scaffold audit`, `scaffold surface`).
+  - Absorbed prior decision-model context and consumer gap evidence, ran independent blind Subjective and Objective design rounds, synthesized all 10 divergences, reconciled one binding specification in `designs/natural.md` (`D1`–`D33`, `M1`–`M10`, `C0`–`C9`), and verified zero fleet collisions for all proposed exports (`RuleSense`, `ProseLayout`, `ProseKey`, `ProseOptions`, `DEFAULT_ACTIONS`, `DEFAULT_VERBS`, `COMMON_FORMATS`, `RULE_SENSES`, `PROSE_LAYOUTS`, `PROSE_KEYS`, `renderProse`, `resolveIntent`).
+- **2026-12-06 — Phase 2 (`U1` Checkpoint A + `U2a` + `U2b`) completed.**
+  - `U1` (`src/core/types.ts`) passed `tsc` with zero internal errors, `scaffold surface` exited `0`, and blind Checkpoint A review returned `RATIFIED` with zero findings.
+  - `U2a` (`src/core/constants.ts`, `src/core/errors.ts`, `src/core/validators.ts`, `src/core/shapers.ts`, `tests/src/core/validators.test.ts`) and `U2b` (`src/core/helpers.ts`, `src/core/compilers.ts`, `tests/src/core/helpers.test.ts`) landed with zero `tsc` errors in any Phase 2 file and `lint:check` passing across all 64 repository files.
+- **2026-12-06 — Phase 3 (`U3`, `U4`, `U5`, and Coordinator join) completed.**
+  - `U3` (`Narrator`, `FamilyNarrator`), `U4` (`Interpret`, `NumberReader`, `Normalizer`, `Extractor`, `Clarifier`, `Formatter`), and `U5` (`InterpretContext`, `RecordManager`, `RecipeManager`, `SubjectManager`, `DefinitionManager`) landed in parallel, followed by Coordinator join fixes (`Clarifier` preserving `settled` entities and `T32` per `D29`, `neighbors` single-quoting, `#collectClauseSwaps` left-to-right ordering, `#collectMaskedSubruleSpans` masking non-decisive rule names, `isObject` formatters guard, and `REGISTER_VARIANTS.plain['fact.equal']`).
+  - Verified `npm run check` (`exit=0`), `npm run lint:check` (`exit=0`, 64 files), and `npm run test:src` (`2,260/2,260 passed, 0 failed, 0 skipped`, `exit=0`) via `lane.ts`.
+- **Next:** Execute Phase 4 (`U6`: `prose.md`, matrix wiring in `tests/tree.test.ts`, integration & seeded differential checks, two blind `orkestrel-falsify` rounds; then `U7`: documentation/limits & final 13-gate `verifier`).
+
+## Round 2 Reconciliation & Execution Note (`2026-12-06`)
+
+- Reconciled blind Round 2 design rulings from Claude Fable 5.2 and Gemini 4 Carbon across `Q1`–`Q6`:
+  - **Q1:** Kept `PROSE_KEYS` and `ProseOptions` under Rule 2 fleet name ownership (`scaffold surface` exits `0`).
+  - **Q2 & `Narrator.verify` read-back:** Added `SENTENCE_END_PATTERN`, `punctuateSentence`, and `joinProseReasons` (`Checkpoint A` ratified cleanly); fixed `index === 0` first-child opener, `concise.prose.lead: 'Here,'`, `clause.prose.lead: 'Specifically,'`, `hasSectionSiblings` referral deduplication, `FamilyNarrator.#partialLine` `phrase('prose', 'because')`, symmetric `:` subrule contradiction/masking in `Narrator.verify`, and `#collectClauseFallbackClaims` parenthesis and `READBACK_CLAUSE_SCOPE_PATTERN` boundary guard (`8,320` clean `renderProse` corpus verifications across all 4 registers pass at `0.0%` false rejection; swap/polarity/label/quantitative mutations pass at `0.0%` false pass).
+  - **Q3 (`M11` / `C10`):** Added `collectKeywordDomains`, `inheritIntent`, and `Interpret.#continue` for open-turn continuation (anchored entity or standalone non-foreign scalar reply for an open ambiguity) preserving `T28`, `C6`, and `C10`.
+  - **Q4:** Updated `plain` `result.value` (`'{{name}} comes to {{value}}'`), typed all 28 `COMMON_FORMATS` literal keys, trimmed empty-verb leading space in `Formatter` with punctuated register `prompt.ambiguities`, pruned 5 polysemous nouns and added `determine`/`inspect`/`search` in `DEFAULT_ACTIONS`, added 5 modal contractions + typographic `’` matching in `Normalizer`, normalized `resolveIntent` keyword whitespace, and promoted plural `are` after 0-false-claim differential verification.
+  - **Q5:** Retained `resolveRegister()` default `'standard'` under `D33` and fixed `.orkestrel/limits.md:49`.

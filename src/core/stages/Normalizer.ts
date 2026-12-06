@@ -7,7 +7,7 @@ import type {
 import { escapeRegExp } from '@orkestrel/contract'
 import { DEFAULT_CONTRACTIONS, INTERPRET_TEXT_LIMIT } from '../constants.js'
 import { InterpretError } from '../errors.js'
-import { applyReplacements, collapseWhitespace } from '../helpers.js'
+import { applyReplacements, collapseWhitespace, resolveNormalizerOptions } from '../helpers.js'
 
 /**
  * Implements the normalize stage: applies contraction, abbreviation, and correction
@@ -42,9 +42,12 @@ export class Normalizer implements NormalizerInterface {
 	readonly #corrections: Readonly<Record<string, string>>
 
 	constructor(options?: NormalizerOptions) {
-		this.#contractions = { ...DEFAULT_CONTRACTIONS, ...options?.contractions }
-		this.#abbreviations = { ...options?.abbreviations }
-		this.#corrections = { ...options?.corrections }
+		const resolved = resolveNormalizerOptions(options)
+		this.#contractions = resolved.defaults
+			? { ...DEFAULT_CONTRACTIONS, ...resolved.contractions }
+			: { ...resolved.contractions }
+		this.#abbreviations = { ...resolved.abbreviations }
+		this.#corrections = { ...resolved.corrections }
 	}
 
 	normalize(text: string): NormalizeResult {
@@ -68,7 +71,10 @@ export class Normalizer implements NormalizerInterface {
 	#applyStage(text: string, map: Readonly<Record<string, string>>): NormalizeResult {
 		const changes: TextChange[] = []
 		const working = Object.entries(map).reduce((prior, [from, to]) => {
-			const pattern = new RegExp(`\\b${escapeRegExp(from)}\\b`, 'i')
+			const pattern = new RegExp(
+				`\\b${escapeRegExp(from).replace(/['\u2019]/g, "['\\u2019]")}\\b`,
+				'i',
+			)
 			if (pattern.test(prior)) {
 				const replaced = applyReplacements(prior, { [from]: to })
 				changes.push({ from, to })

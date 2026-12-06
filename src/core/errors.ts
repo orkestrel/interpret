@@ -12,7 +12,8 @@ import { holds, INTRINSICS, isError, isFunction, isObject } from '@orkestrel/con
  * `DESTROYED` is the code that throws, on any use of a destroyed `Interpret`
  * / manager / context, and `DEFINITION` throws when `Interpret` is handed a recipe
  * that does not stand. `LEXICON` and `GLOSSARY` throw when a `Narrator` is handed malformed
- * words, with each finding under `context.findings`. `INTERPRETATION` throws when `Interpret` is
+ * words, with each finding under `context.findings`. `OPTIONS` throws when an options bag,
+ * value, or combination is malformed, with each fault under `context.faults`. `INTERPRETATION` throws when `Interpret` is
  * handed back what is no interpretation, `VERSION` when `amend` is handed one whose recipe version
  * the registry does not hold, and `AMENDMENT` when it is handed a malformed amendment, with each
  * fault under `context.faults`. `Normalizer.normalize` throws `TEXT_LIMIT` before reading oversized
@@ -82,6 +83,7 @@ export function isInterpretError(value: unknown): value is InterpretError {
 			code !== 'INTERPRETATION' &&
 			code !== 'VERSION' &&
 			code !== 'AMENDMENT' &&
+			code !== 'OPTIONS' &&
 			code !== 'DESTROYED'
 		)
 			return false

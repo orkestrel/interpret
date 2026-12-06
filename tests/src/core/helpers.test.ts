@@ -64,8 +64,11 @@ import {
 	assertInterpretation,
 	assertRecipe,
 	assignEntities,
+	collectActiveCues,
+	collectActiveLinks,
 	collectClaims,
 	findNamedField,
+	filterComputedFaults,
 	isAccount,
 	isGlossary,
 	matchesAccountLines,
@@ -93,6 +96,7 @@ import {
 	collectFieldGaps,
 	collectFiniteNumbers,
 	collectGaps,
+	collectKeywordDomains,
 	collectListJoins,
 	collectQuoteMarks,
 	collectSlots,
@@ -105,8 +109,10 @@ import {
 	collectUnitGaps,
 	combineReadbackPolarity,
 	createNarrator,
+	createInterpretContext,
 	DEFAULT_LEXICON,
 	NARRATOR_REGISTERS,
+	PROSE_KEYS,
 	REGISTER_LEXICONS,
 	REGISTER_VARIANTS,
 	scanRecipeShape,
@@ -148,25 +154,35 @@ import {
 	matchesReceivedValue,
 	matchesSubjectKeys,
 	mergeLexicon,
+	inheritIntent,
 	isInterpretError,
+	joinProseReasons,
 	matchRecipe,
 	normalizeLine,
 	NUMBER_REFUSAL_REASONS,
 	NUMBER_UNREADABLE_REASONS,
-	readNarratorOption,
+	punctuateSentence,
 	refusalToSource,
 	renderAccount,
+	renderProse,
 	renderName,
 	renderCitedReasons,
 	renderQuoted,
 	renderReasons,
 	renderRefusal,
 	renderSubject,
+	resolveAccountOptions,
 	resolveExpression,
 	resolveFormatters,
 	resolveGlossary,
+	resolveIntent,
+	resolveInterpretContextOptions,
+	resolveInterpretOptions,
 	resolveLexicon,
 	resolveLocale,
+	resolveNarratorOptions,
+	resolveProseOptions,
+	resolveReadbackOptions,
 	resolveRegister,
 	resolveVariants,
 	scanFrame,
@@ -260,8 +276,10 @@ describe('applyReplacements / collapseWhitespace / tokenize', () => {
 			),
 		).toEqual([{ index: 1, gap: 2 }])
 	})
-	it('replaces whole-word matches only, case-insensitively', () => {
+	it('replaces whole-word matches only, case-insensitively, and folds typographic apostrophes', () => {
 		expect(applyReplacements("can't stop", { "can't": 'cannot' })).toBe('cannot stop')
+		expect(applyReplacements('can’t stop', { "can't": 'cannot' })).toBe('cannot stop')
+		expect(applyReplacements('I’m ready', { "i'm": 'i am' })).toBe('i am ready')
 		expect(applyReplacements('information', { in: 'IN' })).toBe('information')
 		expect(applyReplacements('IN the room', { in: 'inside' })).toBe('inside the room')
 	})
@@ -396,13 +414,49 @@ describe('assignEntities', () => {
 			).toEqual([3])
 		}
 	})
-	it.each(['is', 'of', 'at', 'to', 'a', 'an', 'the'])('refuses a terminal %s link', (link) => {
-		const text = `years 3 ${link}`
+	it.each(['is', 'are', 'of', 'at', 'to', 'a', 'an', 'the'])(
+		'refuses a terminal %s link',
+		(link) => {
+			const text = `years 3 ${link}`
+			expect(
+				assignEntities(
+					scanNumbers(text),
+					[{ entity: 'years', aliases: [], field: 'years' }],
+					text,
+					OPEN_SHAPE,
+				),
+			).toEqual([])
+		},
+	)
+
+	it('admits present-tense plural `are` links symmetrically while refusing past-tense `was` and `were`', () => {
+		const mappings = [
+			{ entity: 'fees', aliases: ['monthly fees'], field: 'fees' },
+			{ entity: 'nights', aliases: [], field: 'nights' },
+			{ entity: 'income', aliases: [], field: 'income' },
+			{ entity: 'score', aliases: ['scores'], field: 'score' },
+		]
 		expect(
 			assignEntities(
-				scanNumbers(text),
-				[{ entity: 'years', aliases: [], field: 'years' }],
-				text,
+				scanNumbers('monthly fees are $25'),
+				mappings,
+				'monthly fees are $25',
+				OPEN_SHAPE,
+			).map((entity) => [entity.name, entity.value]),
+		).toEqual([['fees', 25]])
+		expect(
+			assignEntities(
+				scanNumbers('fees are staying 3 nights'),
+				mappings,
+				'fees are staying 3 nights',
+				OPEN_SHAPE,
+			).map((entity) => [entity.name, entity.value]),
+		).toEqual([['nights', 3]])
+		expect(
+			assignEntities(
+				scanNumbers('income was $50,000 and scores were 650'),
+				mappings,
+				'income was $50,000 and scores were 650',
 				OPEN_SHAPE,
 			),
 		).toEqual([])
@@ -1204,7 +1258,7 @@ describe('the words', () => {
 		[{ missing: 'a\nb' }, 'missing holds a line break'],
 		[
 			{ labels: { cost: 'Cost' } },
-			'labels is not one of comparisons, checks, rules, verdicts, aggregations, faults, expected, received, constraints, lengths, operations, transforms, refusals, unreadables, causes, eligibilities, effects, statuses, dispositions, values, joins, frames, limits, missing',
+			'labels is not one of comparisons, checks, rules, breaches, verdicts, aggregations, faults, expected, received, constraints, lengths, operations, transforms, refusals, neighbors, unreadables, causes, eligibilities, effects, statuses, dispositions, values, joins, prose, cues, frames, limits, missing',
 		],
 		[{ expected: { text: 'x' } }, `expected.text is not one of ${FAULT_KINDS.join(', ')}`],
 		[{ received: { text: 'x' } }, 'received.text is not one of array, object, instance, function'],
@@ -1309,7 +1363,7 @@ describe('the words', () => {
 		],
 		[
 			{ labels: {}, words: {} },
-			'words is not one of labels, units, values, formats, predicates, scopes, phrases, templates',
+			'words is not one of labels, shorts, leads, questions, guides, senses, cues, units, values, formats, predicates, scopes, phrases, templates',
 		],
 		[{ labels: {}, predicates: 5 }, 'predicates is not a table of words'],
 		[{ labels: {}, predicates: { parent: ' ' } }, 'predicates.parent is empty'],
@@ -1514,6 +1568,7 @@ describe('the words', () => {
 		const tables: ReadonlyArray<readonly [string, object, readonly string[]]> = [
 			['comparisons', DEFAULT_LEXICON.comparisons, COMPARISONS],
 			['checks', DEFAULT_LEXICON.checks, CHECK_STATES],
+			['breaches', DEFAULT_LEXICON.breaches, CHECK_STATES],
 			['rules', DEFAULT_LEXICON.rules, CHECK_STATES],
 			['verdicts', DEFAULT_LEXICON.verdicts, CHECK_STATES],
 			['aggregations', DEFAULT_LEXICON.aggregations, AGGREGATIONS],
@@ -1535,8 +1590,11 @@ describe('the words', () => {
 				['type', 'missing', 'constraint', 'variant', 'oneOf', 'extra', 'hidden'],
 			],
 			['refusals', DEFAULT_LEXICON.refusals, NUMBER_REFUSAL_REASONS],
+			['neighbors', DEFAULT_LEXICON.neighbors, ['before', 'after']],
 			['causes', DEFAULT_LEXICON.causes, REASON_REFUSAL_CAUSES],
 			['unreadables', DEFAULT_LEXICON.unreadables, NUMBER_UNREADABLE_REASONS],
+			['prose', DEFAULT_LEXICON.prose, PROSE_KEYS],
+			['cues', DEFAULT_LEXICON.cues, CHECK_STATES],
 			['frames', DEFAULT_LEXICON.frames, Object.keys(FRAME_SLOTS)],
 			['eligibilities', DEFAULT_LEXICON.eligibilities, ELIGIBILITIES],
 			['effects', DEFAULT_LEXICON.effects, [...QUALIFICATION_EFFECTS, ...PROGRAM_EFFECTS]],
@@ -1549,11 +1607,13 @@ describe('the words', () => {
 		const words = Object.entries(DEFAULT_LEXICON).flatMap(([table, held]) =>
 			table === 'comparisons'
 				? Object.values(DEFAULT_LEXICON.comparisons).flatMap(({ holds, fails }) => [holds, fails])
-				: table === 'limits'
-					? []
-					: isString(held)
-						? [held]
-						: Object.values(held),
+				: table === 'cues'
+					? Object.values(DEFAULT_LEXICON.cues).flat()
+					: table === 'limits'
+						? []
+						: isString(held)
+							? [held]
+							: Object.values(held),
 		)
 		expect(words.length).toBeGreaterThan(150)
 		expect(words.flatMap((word) => scanWord('word', word))).toEqual([])
@@ -2085,19 +2145,30 @@ describe('the reasons', () => {
 		})
 	})
 
-	it('`readNarratorOption` reads an option, and refuses an unreadable one under its code', () => {
+	it('`resolveNarratorOptions` reads options once and maps unreadable keys and unknown keys to their codes', () => {
 		const revoked = Proxy.revocable<NarratorOptions>({}, {})
-		expect(readNarratorOption(revoked.proxy, 'locale')).toBe(undefined)
 		revoked.revoke()
-		expect(readNarratorOption(undefined, 'lexicon')).toBe(undefined)
-		expect(readNarratorOption({ locale: 'de-DE' }, 'locale')).toBe('de-DE')
-		const codes = (
+		expect(resolveNarratorOptions(undefined)).toEqual({})
+		expect(resolveNarratorOptions({ locale: 'de-DE' })).toEqual({ locale: 'de-DE' })
+		const rootError = captureError(() => resolveNarratorOptions(revoked.proxy))
+		expect(isInterpretError(rootError) && [rootError.code, rootError.message]).toEqual([
+			'LEXICON',
+			'Narrator options are malformed: lexicon cannot be read',
+		])
+		const throwingCodes = (
 			['lexicon', 'locale', 'register', 'variants', 'glossary', 'formatters'] as const
 		).map((key) => {
-			const error = captureError(() => readNarratorOption(revoked.proxy, key))
+			const bag: Record<string, unknown> = {}
+			Object.defineProperty(bag, key, {
+				enumerable: true,
+				get: () => {
+					throw new Error('throwing getter')
+				},
+			})
+			const error = captureError(() => resolveNarratorOptions(bag))
 			return isInterpretError(error) ? [error.code, error.message] : undefined
 		})
-		expect(codes).toEqual([
+		expect(throwingCodes).toEqual([
 			['LEXICON', 'Narrator options are malformed: lexicon cannot be read'],
 			['LEXICON', 'Narrator options are malformed: locale cannot be read'],
 			['LEXICON', 'Narrator options are malformed: register cannot be read'],
@@ -2105,6 +2176,8 @@ describe('the reasons', () => {
 			['GLOSSARY', 'Narrator options are malformed: glossary cannot be read'],
 			['GLOSSARY', 'Narrator options are malformed: formatters cannot be read'],
 		])
+		const unknownKey = captureError(() => resolveNarratorOptions(JSON.parse('{"unknownKey":true}')))
+		expect(isInterpretError(unknownKey) && unknownKey.code).toBe('OPTIONS')
 	})
 
 	it('`resolveFormatters` keeps functions alone, owns them, and refuses an unreadable input', () => {
@@ -3484,5 +3557,289 @@ describe('selectFrames', () => {
 		expect(selectFrames(pool, 6)).toEqual(selectFrames(pool, 0))
 		expect(selectFrames(pool, -1)).toEqual(selectFrames(pool, 1))
 		expect(selectFrames(pool, Number.NaN)).toEqual(selectFrames(pool, 0))
+	})
+})
+
+describe('natural-language U2b helpers', () => {
+	it('extends and validates new Lexicon and Glossary tables without mutation', () => {
+		const mergedLexicon = mergeLexicon(DEFAULT_LEXICON, {
+			breaches: { unmet: 'did not trigger' },
+			prose: { contrast: 'On the other hand,' },
+			cues: { met: ['approved'] },
+		})
+		expect(mergedLexicon.breaches.unmet).toBe('did not trigger')
+		expect(mergedLexicon.prose.contrast).toBe('On the other hand,')
+		expect(mergedLexicon.cues.met).toEqual(['approved'])
+		expect(scanLexicon({ neighbors: { before: '{{text}} {{extra}}' } })).not.toEqual([])
+		expect(scanLexicon({ prose: { unknown: '.' } })).not.toEqual([])
+
+		const g1: Glossary = {
+			labels: { age: 'Applicant age' },
+			shorts: { age: 'Age' },
+			senses: { 'cap-rule': 'breach' },
+			cues: { met: ['accepted'], unmet: ['barred'] },
+		}
+		const g2: Glossary = {
+			labels: { score: 'Credit score' },
+			leads: { score: 'By score,' },
+			questions: { score: 'What credit score?' },
+			guides: { 'cap-rule': 'Checks total insured value against cap.' },
+			cues: { met: ['accepted', 'granted'] },
+		}
+		expect(scanGlossary(g1)).toEqual([])
+		expect(scanGlossary(g2)).toEqual([])
+		expect(scanGlossary({ labels: {}, senses: { r1: 'invalid' } })).not.toEqual([])
+		const merged = mergeGlossary(g1, g2)
+		expect(merged.shorts?.age).toBe('Age')
+		expect(merged.leads?.score).toBe('By score,')
+		expect(merged.questions?.score).toBe('What credit score?')
+		expect(merged.guides?.['cap-rule']).toBe('Checks total insured value against cap.')
+		expect(merged.senses?.['cap-rule']).toBe('breach')
+		expect(merged.cues?.met).toEqual(['accepted', 'granted'])
+		expect(merged.cues?.unmet).toEqual(['barred'])
+	})
+
+	it('resolves missing domains through resolveIntent only when unique without inventing action', () => {
+		const mortgage = buildInterpretRecipe({
+			id: 'mortgage',
+			domain: 'mortgage',
+			intents: ['quote', 'check'],
+			keywords: ['mortgage', 'home loan'],
+		})
+		const auto = buildInterpretRecipe({
+			id: 'auto',
+			domain: 'auto',
+			intents: ['quote'],
+			keywords: ['vehicle', 'car'],
+		})
+		const resolved = resolveIntent({ confidence: 0.2 }, 'quote a mortgage for 300000', [
+			mortgage,
+			auto,
+		])
+		expect(resolved).toEqual({ domain: 'mortgage', confidence: 0.9 })
+
+		const preservedAction = resolveIntent({ action: 'quote', confidence: 0.2 }, 'home loan quote', [
+			mortgage,
+			auto,
+		])
+		expect(preservedAction).toEqual({ action: 'quote', domain: 'mortgage', confidence: 0.9 })
+
+		const tied = resolveIntent({ confidence: 0.2 }, 'mortgage vehicle', [mortgage, auto])
+		expect(tied).toEqual({ confidence: 0.2 })
+
+		expect(collectKeywordDomains('quote a   home   loan for 300000', [mortgage, auto])).toEqual([
+			'mortgage',
+		])
+		expect(
+			resolveIntent({ confidence: 0.2 }, 'quote a   home   loan, please!', [mortgage, auto]),
+		).toEqual({ domain: 'mortgage', confidence: 0.9 })
+		expect(resolveIntent({ confidence: 0.2 }, 'two mortgages', [mortgage, auto])).toEqual({
+			confidence: 0.2,
+		})
+		const metacharRecipe = buildInterpretRecipe({
+			id: 'cplus',
+			domain: 'tech',
+			keywords: ['c++ (v2)'],
+		})
+		expect(resolveIntent({ confidence: 0.2 }, 'evaluate c++ (v2) now', [metacharRecipe])).toEqual({
+			domain: 'tech',
+			confidence: 0.9,
+		})
+	})
+
+	it('`inheritIntent` inherits only from open prior turns and caps carried confidence at 0.7', () => {
+		const { subject: _dropSubject, ...openBase } = buildInterpretation({
+			recipe: 'loan',
+			intent: { action: 'check', domain: 'loan', confidence: 1 },
+			failures: [],
+		})
+		const openPrevious = openBase
+		expect(inheritIntent({ confidence: 0 }, openPrevious)).toEqual({
+			action: 'check',
+			domain: 'loan',
+			confidence: 0.7,
+		})
+		expect(inheritIntent({ action: 'evaluate', confidence: 0.5 }, openPrevious)).toEqual({
+			action: 'evaluate',
+			domain: 'loan',
+			confidence: 0.7,
+		})
+		expect(inheritIntent({ domain: 'auto', confidence: 0.5 }, openPrevious)).toEqual({
+			domain: 'auto',
+			confidence: 0.5,
+		})
+		const settledPrevious = buildInterpretation({
+			recipe: 'loan',
+			intent: { action: 'check', domain: 'loan', confidence: 1 },
+			failures: [],
+			subject: { age: 30 },
+		})
+		expect(inheritIntent({ confidence: 0 }, settledPrevious)).toEqual({ confidence: 0 })
+		const { subject: _dropFailedSubject, ...failedPrevious } = buildInterpretation({
+			recipe: 'loan',
+			intent: { action: 'check', domain: 'loan', confidence: 1 },
+			failures: [{ stage: 'extract', code: 'LOW_CONFIDENCE', message: 'too low' }],
+		})
+		expect(inheritIntent({ confidence: 0 }, failedPrevious)).toEqual({ confidence: 0 })
+	})
+
+	it('filters computed missing faults only from grounded causes while preserving cyclic computations', () => {
+		const computations = [
+			{
+				field: 'monthly',
+				expression: createOperation('divide', createVariable('income'), createConstant(12)),
+			},
+		]
+		const bothFaulted = filterComputedFaults(
+			[
+				{ field: 'income', reason: 'missing' },
+				{ field: 'monthly', reason: 'missing' },
+			],
+			computations,
+		)
+		expect(bothFaulted).toEqual([{ field: 'income', reason: 'missing' }])
+
+		const onlyTargetFaulted = filterComputedFaults(
+			[{ field: 'monthly', reason: 'missing' }],
+			computations,
+		)
+		expect(onlyTargetFaulted).toEqual([{ field: 'monthly', reason: 'missing' }])
+
+		const selfCycle = filterComputedFaults(
+			[{ field: 'x', reason: 'missing' }],
+			[{ field: 'x', expression: createOperation('add', createVariable('x'), createConstant(1)) }],
+		)
+		expect(selfCycle).toEqual([{ field: 'x', reason: 'missing' }])
+
+		const mutualCycle = filterComputedFaults(
+			[
+				{ field: 'x', reason: 'missing' },
+				{ field: 'y', reason: 'missing' },
+			],
+			[
+				{ field: 'x', expression: createOperation('add', createVariable('y'), createConstant(1)) },
+				{ field: 'y', expression: createOperation('add', createVariable('x'), createConstant(1)) },
+			],
+		)
+		expect(mutualCycle).toEqual([
+			{ field: 'x', reason: 'missing' },
+			{ field: 'y', reason: 'missing' },
+		])
+	})
+
+	it('compiles active read-back cues and active frame links', () => {
+		const cues = collectActiveCues(DEFAULT_LEXICON, {
+			labels: { age: 'Age' },
+			cues: { met: ['cleared'] },
+		})
+		expect(cues.met).toContain('holds')
+		expect(cues.met).toContain('cleared')
+		expect(cues.unread).toContain('no total for')
+
+		const customLexicon = mergeLexicon(DEFAULT_LEXICON, {
+			frames: { 'fact.equal': '{{label}} resolves to {{actual}}' },
+		})
+		expect(collectActiveLinks(customLexicon)).toContain('resolves to')
+	})
+
+	it('enforces resolveOptions bounds and conflict rules across option doors', () => {
+		expect(resolveAccountOptions()).toEqual({ detail: 'reasons' })
+		expect(resolveProseOptions()).toEqual({ detail: 'reasons', layout: 'paragraph' })
+		const nanHistory = captureError(() => resolveInterpretContextOptions({ history: Number.NaN }))
+		expect(isInterpretError(nanHistory) && nanHistory.code).toBe('OPTIONS')
+		const realContext = createInterpretContext()
+		const conflict = captureError(() =>
+			resolveInterpretOptions({ context: realContext, history: 4 }),
+		)
+		realContext.destroy()
+		expect(isInterpretError(conflict) && conflict.code).toBe('OPTIONS')
+		const readback = resolveReadbackOptions({
+			register: 'plain',
+			lexicon: { missing: 'not supplied' },
+		})
+		expect(readback.lexicon).toEqual({ missing: 'not supplied' })
+		expect(readback.variants).toBeUndefined()
+	})
+
+	it('applies glossary leads to fault.path, preserves line summary, and excludes non-decisive roots from reasons prose', () => {
+		const narrator = createNarrator({
+			glossary: { labels: {}, leads: { score: 'For credit score,' } },
+		})
+		const faultLine = buildAccountLine({
+			role: 'step',
+			text: 'score must be at least 640',
+			decisive: true,
+			source: {
+				fault: {
+					reason: 'constraint',
+					path: ['score'],
+					expected: 'number',
+					constraint: 'min',
+					limit: 640,
+					received: '500',
+				},
+			},
+		})
+		const account = {
+			id: 'loan',
+			name: 'Loan',
+			kind: 'quantitative' as const,
+			decisive: 'fail',
+			lines: [
+				buildAccountLine({
+					role: 'verdict',
+					decisive: true,
+					text: 'Loan gave no answer',
+					summary: 'Loan gave no answer, because score was invalid',
+					lines: [faultLine],
+				}),
+				buildAccountLine({
+					role: 'condition',
+					decisive: false,
+					text: '1 factor checked',
+				}),
+			],
+		}
+		expect(renderProse(account, narrator, { detail: 'reasons' })).toBe(
+			'Loan gave no answer. For credit score, score must be at least 640.',
+		)
+		expect(renderProse(account, narrator, { detail: 'full' })).toContain('1 factor checked.')
+
+		const summaryOnly = {
+			id: 'loan',
+			name: 'Loan',
+			kind: 'quantitative' as const,
+			decisive: 'fail',
+			lines: [
+				buildAccountLine({
+					role: 'verdict',
+					decisive: true,
+					text: 'No total for Loan',
+					summary: 'No total for Loan, because Deposit had to apply and did not',
+					lines: [buildAccountLine({ role: 'step', decisive: false, text: 'Fee is $10' })],
+				}),
+			],
+		}
+		expect(renderProse(summaryOnly, narrator, { detail: 'line' })).toBe(
+			'No total for Loan, because Deposit had to apply and did not.',
+		)
+		expect(renderProse(summaryOnly, narrator, { detail: 'reasons' })).toBe(
+			'No total for Loan, because Deposit had to apply and did not.',
+		)
+
+		expect(punctuateSentence('  hello  ', '.')).toBe('hello.')
+		expect(punctuateSentence('hello?', '.')).toBe('hello?')
+		expect(punctuateSentence('   ', '.')).toBe('')
+		expect(
+			joinProseReasons(
+				'Referral: Harbor master reviews.',
+				'because',
+				'length is 18 meters',
+				'Here,',
+			),
+		).toBe('Referral: Harbor master reviews. Here, length is 18 meters')
+		expect(joinProseReasons('Harbor review holds!', 'because', 'Age is 25', 'Here,')).toBe(
+			'Harbor review holds! Age is 25',
+		)
 	})
 })

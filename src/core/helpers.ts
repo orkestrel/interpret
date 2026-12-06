@@ -1,4 +1,5 @@
-import type { ContractShape, FieldPath, JSONValue } from '@orkestrel/contract'
+import type { ContractShape, FieldPath, JSONValue, OptionFault } from '@orkestrel/contract'
+import type { EmitterErrorHandler, EmitterHooks } from '@orkestrel/emitter'
 import type {
 	Check,
 	CheckResult,
@@ -30,16 +31,32 @@ import type {
 	Amendment,
 	AnchorCandidate,
 	AnchorRefusalHandler,
+	ClarifierInterface,
+	ClarifierOptions,
+	ComputedField,
+	DefinitionManagerOptions,
 	Entity,
 	EntityRule,
 	ExpressionResult,
+	ExtractorInterface,
+	ExtractorOptions,
 	FamilyFinding,
+	FamilyNarratorOptions,
 	FamilyResult,
+	FormatterInterface,
+	FormatterOptions,
 	FrameName,
 	FramePool,
+	GeneratorInterface,
 	Glossary,
 	GlossaryGap,
 	Intent,
+	InterpretContextEventMap,
+	InterpretContextInterface,
+	InterpretContextOptions,
+	InterpretEventMap,
+	InterpretOptions,
+	InterpretTurnOptions,
 	Interpretation,
 	Lexicon,
 	LexiconInput,
@@ -47,16 +64,26 @@ import type {
 	NarratorInterface,
 	NarratorOptions,
 	NarratorRegister,
+	NarratorVerifyOptions,
+	NormalizerInterface,
+	NormalizerOptions,
+	ProseOptions,
 	ReadbackAnchorClaim,
 	ReadbackAnchorLink,
 	ReadbackClause,
 	ReadbackField,
+	ReadbackOptions,
 	ReadbackPolarity,
 	Recipe,
+	RecipeManagerOptions,
+	RecordEventMap,
+	RecordManagerOptions,
+	RecordOptions,
 	RefusedPart,
 	ReadNumber,
 	RuleReason,
 	ShapeDefault,
+	SubjectManagerOptions,
 	TextSpan,
 } from './types.js'
 import {
@@ -65,6 +92,7 @@ import {
 	cloneJSONRecord,
 	cloneJSONValue,
 	createContract,
+	defaultOption,
 	errorToMessage,
 	escapeRegExp,
 	GUARD_DEPTH_LIMIT,
@@ -81,9 +109,14 @@ import {
 	isSuccess,
 	literalOf,
 	objectOf,
+	optionalOption,
+	pickDefined,
 	preview,
 	renderPath,
+	requiredOption,
 	resolveField,
+	resolveOptionFields,
+	resolveOptions,
 } from '@orkestrel/contract'
 import {
 	applyOperation,
@@ -97,6 +130,7 @@ import {
 	formatField,
 	isCheckState,
 	isComparison,
+	isFieldPath,
 	nestRefusals,
 	projectCheck,
 	projectRefusal,
@@ -116,23 +150,30 @@ import {
 import {
 	ACCOUNT_ROLES,
 	CLAUSE_BREAK_PATTERN,
+	CONFIDENCE_ALIAS,
+	CONFIDENCE_CARRIED,
 	CONFIDENCE_DEFAULT,
 	CONFIDENCE_EXACT,
 	CONFIDENCE_PROPOSED,
+	DEFAULT_INTERPRET_FLOOR,
+	DEFAULT_INTERPRET_HISTORY,
 	DEFAULT_LEXICON,
 	FRAME_SLOTS,
 	NARRATOR_REGISTERS,
 	NEGATION_PATTERN,
+	PROSE_LAYOUTS,
 	WORD_SLOTS,
 	NUMBER_PATTERN,
+	READBACK_FORWARD_CUE_PATTERN,
 	READBACK_NEGATION_WINDOW,
 	READBACK_NUMBER_DEPTH,
 	READBACK_TOLERANCE,
 	REGISTER_LEXICONS,
 	REGISTER_VARIANTS,
+	SENTENCE_END_PATTERN,
 	TEXT_BREAK_PATTERN,
 } from './constants.js'
-import { InterpretError } from './errors.js'
+import { InterpretError, isInterpretError } from './errors.js'
 import {
 	isAccountSource,
 	isFrameName,
@@ -143,6 +184,7 @@ import {
 	isLexiconInput,
 	isNarratorRegister,
 	isRecipe,
+	isRuleSense,
 } from './validators.js'
 
 // The interprets pure-leaf inventory — every function here is
@@ -219,7 +261,10 @@ export function setField(subject: Subject, field: FieldPath, value: unknown): Su
  */
 export function applyReplacements(text: string, map: Readonly<Record<string, string>>): string {
 	return Object.entries(map).reduce((result, [from, to]) => {
-		const pattern = new RegExp(`\\b${escapeRegExp(from)}\\b`, 'gi')
+		const pattern = new RegExp(
+			`\\b${escapeRegExp(from).replace(/['\u2019]/g, "['\\u2019]")}\\b`,
+			'gi',
+		)
 		return result.replace(pattern, to)
 	}, text)
 }
@@ -417,7 +462,7 @@ export function findLinkedNumbers(
 		.filter(([, number]) => text[anchor.end] !== ':' || number.start >= anchor.end)
 		.filter(([, number]) => number.end <= anchor.start || number.start >= anchor.end)
 		.filter(([, number]) =>
-			/^(?:\s|=|:|\b(?:is|of|at|to|a|an|the)\b)*$/i.test(
+			/^(?:\s|=|:|\b(?:is|are|of|at|to|a|an|the)\b)*$/i.test(
 				text.slice(Math.min(anchor.end, number.end), Math.max(anchor.start, number.start)),
 			),
 		)
@@ -683,6 +728,143 @@ export function matchRecipe(
 	const best = Math.max(-1, ...scored.map((entry) => entry.score))
 	const leaders = scored.filter((entry) => entry.score === best)
 	return leaders.length === 1 && best >= floor ? leaders[0]?.recipe : undefined
+}
+
+/**
+ * Collects the unique recipe domains whose explicit `Recipe.keywords` match `text` at identifier boundaries.
+ *
+ * @param text - Normalized input text
+ * @param recipes - Registered recipes
+ * @returns Matched domain strings in first-seen case-folded domain order
+ */
+export function collectKeywordDomains(text: string, recipes: readonly Recipe[]): readonly string[] {
+	const collapsedText = collapseWhitespace(text).toLowerCase()
+	if (collapsedText === '') return []
+	const seen = new Map<string, string>()
+	for (const recipe of recipes) {
+		const matched = (recipe.keywords ?? []).some((cue) => {
+			const cleaned = collapseWhitespace(cue).toLowerCase()
+			return (
+				cleaned !== '' &&
+				new RegExp(`(?<![a-z0-9])${escapeRegExp(cleaned)}(?![a-z0-9])`).test(collapsedText)
+			)
+		})
+		if (!matched) continue
+		const folded = recipe.domain.toLowerCase()
+		if (!seen.has(folded)) seen.set(folded, recipe.domain)
+	}
+	return [...seen.values()]
+}
+
+/**
+ * Resolves an unresolved `domain` field on an extracted {@link Intent} using explicit
+ * `Recipe.keywords` hits when a single recipe matches unambiguously.
+ *
+ * @param intent - The classified intent from an `Extractor`
+ * @param text - Normalized input text
+ * @param recipes - Registered recipes
+ * @returns An updated intent when a unique keyword match settles a missing domain; otherwise `intent`
+ */
+export function resolveIntent(intent: Intent, text: string, recipes: readonly Recipe[]): Intent {
+	if (intent.domain !== undefined) return intent
+	const hitDomains = collectKeywordDomains(text, recipes)
+	const nextDomain = hitDomains.length === 1 ? hitDomains[0] : undefined
+	if (nextDomain === undefined) return intent
+	return {
+		...pickDefined({ action: intent.action, domain: nextDomain }),
+		confidence: Math.max(intent.confidence, CONFIDENCE_ALIAS),
+	}
+}
+
+/**
+ * Inherits domain and absent action onto a domain-less intent from an open preceding interpretation.
+ *
+ * @remarks
+ * Returns `intent` unchanged when `intent.domain` is already set or when `previous` is not an open
+ * matched turn (`recipe` absent, `failures` non-empty, `subject` settled, or `intent.domain` absent).
+ *
+ * @param intent - Current turn intent resolved by extractor and `resolveIntent`
+ * @param previous - Immediately preceding turn in explicit `previous` or active context history
+ * @returns Inherited intent when continuation applies; otherwise `intent`
+ */
+export function inheritIntent(intent: Intent, previous: Interpretation): Intent {
+	if (intent.domain !== undefined) return intent
+	if (
+		previous.recipe === undefined ||
+		previous.failures.length > 0 ||
+		previous.subject !== undefined ||
+		previous.intent.domain === undefined
+	) {
+		return intent
+	}
+	return {
+		...pickDefined({
+			action: intent.action ?? previous.intent.action,
+			domain: previous.intent.domain,
+		}),
+		confidence: Math.max(
+			intent.confidence,
+			Math.min(previous.intent.confidence, CONFIDENCE_CARRIED),
+		),
+	}
+}
+
+/**
+ * Filters a clarifier fault list by suppressing `missing` faults on computed target fields when at
+ * least one variable read by that computation carries an active fault in `faults`.
+ *
+ * @param faults - The door and missing-field faults collected for a turn
+ * @param computations - The recipe's computed fields
+ * @returns Filtered faults preserving input order
+ */
+export function filterComputedFaults<
+	TFault extends { readonly field?: FieldPath; readonly path?: FieldPath; readonly reason: string },
+>(faults: readonly TFault[], computations: readonly ComputedField[]): readonly TFault[] {
+	if (faults.length === 0 || computations.length === 0) return faults
+	const faultedKeys = new Set(
+		faults
+			.map((fault) => fault.field ?? fault.path)
+			.filter((path): path is FieldPath => path !== undefined)
+			.map(formatField),
+	)
+	const byTarget = new Map<string, readonly string[]>()
+	for (const computation of computations) {
+		byTarget.set(formatField(computation.field), variablesOf(computation.expression))
+	}
+	const reachable = new Set<string>()
+	for (const fault of faults) {
+		const targetPath = fault.field ?? fault.path
+		if (targetPath === undefined) continue
+		const key = formatField(targetPath)
+		const inputs = byTarget.get(key)
+		if (
+			fault.reason !== 'missing' ||
+			inputs === undefined ||
+			!inputs.some((name) => faultedKeys.has(name))
+		) {
+			reachable.add(key)
+		}
+	}
+	const suppressed = new Set<string>()
+	for (const step of computations) {
+		void step
+		for (const fault of faults) {
+			if (fault.reason !== 'missing') continue
+			const targetPath = fault.field ?? fault.path
+			if (targetPath === undefined) continue
+			const key = formatField(targetPath)
+			const inputs = byTarget.get(key)
+			if (inputs !== undefined && inputs.some((name) => reachable.has(name))) {
+				suppressed.add(key)
+				reachable.add(key)
+			}
+		}
+	}
+	return faults.filter((fault) => {
+		if (fault.reason !== 'missing') return true
+		const targetPath = fault.field ?? fault.path
+		return targetPath === undefined || !suppressed.has(formatField(targetPath))
+	})
 }
 
 // === Computed fields
@@ -1012,6 +1194,7 @@ export function scanLexicon(input: unknown): readonly string[] {
 					: ['comparisons is not a table of words']
 			case 'checks':
 			case 'rules':
+			case 'breaches':
 			case 'verdicts':
 			case 'aggregations':
 			case 'faults':
@@ -1025,12 +1208,14 @@ export function scanLexicon(input: unknown): readonly string[] {
 			case 'dispositions':
 			case 'values':
 			case 'joins':
+			case 'prose':
 				return scanWords([table], words, Object.keys(DEFAULT_LEXICON[table]))
 			case 'constraints':
 			case 'lengths':
 			case 'operations':
 			case 'transforms':
 			case 'refusals':
+			case 'neighbors':
 				return [
 					...scanWords([table], words, Object.keys(DEFAULT_LEXICON[table])),
 					...Object.entries(isRecord(words) ? words : {}).flatMap(([key, word]) =>
@@ -1039,6 +1224,8 @@ export function scanLexicon(input: unknown): readonly string[] {
 							: [],
 					),
 				]
+			case 'cues':
+				return scanCues(['cues'], words)
 			case 'frames':
 				return [
 					...scanWords(['frames'], words, Object.keys(FRAME_SLOTS)),
@@ -1095,10 +1282,24 @@ export function scanGlossary(input: unknown): readonly string[] {
 	const tables = Object.entries(glossary).flatMap(([table, words]) => {
 		switch (table) {
 			case 'labels':
+			case 'shorts':
+			case 'leads':
+			case 'questions':
+			case 'guides':
 			case 'units':
 			case 'values':
 			case 'scopes':
 				return scanWords([table], words)
+			case 'senses':
+				return isRecord(words)
+					? Object.entries(words).flatMap(([id, sense]) =>
+							isRuleSense(sense)
+								? []
+								: [`${renderPath(['senses', id])} is not one of requirement, breach`],
+						)
+					: ['senses is not a table of rule senses']
+			case 'cues':
+				return scanCues(['cues'], words)
 			case 'predicates':
 				return [
 					...scanWords([table], words),
@@ -1135,7 +1336,7 @@ export function scanGlossary(input: unknown): readonly string[] {
 				]
 			default:
 				return [
-					`${renderPath([table])} is not one of labels, units, values, formats, predicates, scopes, phrases, templates`,
+					`${renderPath([table])} is not one of labels, shorts, leads, questions, guides, senses, cues, units, values, formats, predicates, scopes, phrases, templates`,
 				]
 		}
 	})
@@ -1175,6 +1376,7 @@ export function mergeLexicon(base: Lexicon, input: LexiconInput): Lexicon {
 		}),
 		checks: Object.freeze({ ...base.checks, ...input.checks }),
 		rules: Object.freeze({ ...base.rules, ...input.rules }),
+		breaches: Object.freeze({ ...base.breaches, ...input.breaches }),
 		verdicts: Object.freeze({ ...base.verdicts, ...input.verdicts }),
 		aggregations: Object.freeze({ ...base.aggregations, ...input.aggregations }),
 		faults: Object.freeze({ ...base.faults, ...input.faults }),
@@ -1185,6 +1387,7 @@ export function mergeLexicon(base: Lexicon, input: LexiconInput): Lexicon {
 		operations: Object.freeze({ ...base.operations, ...input.operations }),
 		transforms: Object.freeze({ ...base.transforms, ...input.transforms }),
 		refusals: Object.freeze({ ...base.refusals, ...input.refusals }),
+		neighbors: Object.freeze({ ...base.neighbors, ...input.neighbors }),
 		unreadables: Object.freeze({ ...base.unreadables, ...input.unreadables }),
 		causes: Object.freeze({ ...base.causes, ...input.causes }),
 		eligibilities: Object.freeze({ ...base.eligibilities, ...input.eligibilities }),
@@ -1193,9 +1396,29 @@ export function mergeLexicon(base: Lexicon, input: LexiconInput): Lexicon {
 		dispositions: Object.freeze({ ...base.dispositions, ...input.dispositions }),
 		values: Object.freeze({ ...base.values, ...input.values }),
 		joins: Object.freeze({ ...base.joins, ...input.joins }),
+		prose: Object.freeze({ ...base.prose, ...input.prose }),
+		cues: Object.freeze({
+			met: Object.freeze([...(input.cues?.met ?? base.cues.met)]),
+			unmet: Object.freeze([...(input.cues?.unmet ?? base.cues.unmet)]),
+			unread: Object.freeze([...(input.cues?.unread ?? base.cues.unread)]),
+		}),
 		frames: Object.freeze({ ...base.frames, ...input.frames }),
 		limits: Object.freeze({ ...base.limits, ...input.limits }),
 		missing: input.missing ?? base.missing,
+	})
+}
+
+/** Scans a cue phrase table keyed by `CheckState` (`met`, `unmet`, `unread`). */
+export function scanCues(prefix: readonly string[], input: unknown): readonly string[] {
+	if (!isRecord(input)) return [`${renderPath(prefix)} is not a table of cues`]
+	return Object.entries(input).flatMap(([state, list]) => {
+		if (!isCheckState(state)) {
+			return [`${renderPath([...prefix, state])} is not one of met, unmet, unread`]
+		}
+		if (!isArray(list)) return [`${renderPath([...prefix, state])} is not a list of cue words`]
+		return list.flatMap((entry, index) =>
+			scanWord(renderPath([...prefix, state, String(index)]), entry),
+		)
 	})
 }
 
@@ -1243,6 +1466,24 @@ export function mergeTable<T>(
  * ```
  */
 export function mergeGlossary(base: Glossary, incoming: Glossary): Glossary {
+	const shorts = mergeTable(base.shorts, incoming.shorts)
+	const leads = mergeTable(base.leads, incoming.leads)
+	const questions = mergeTable(base.questions, incoming.questions)
+	const guides = mergeTable(base.guides, incoming.guides)
+	const senses = mergeTable(base.senses, incoming.senses)
+	const cues =
+		base.cues === undefined && incoming.cues === undefined
+			? undefined
+			: Object.freeze(
+					Object.fromEntries(
+						(['met', 'unmet', 'unread'] as const).flatMap((state) => {
+							const merged = [
+								...new Set([...(base.cues?.[state] ?? []), ...(incoming.cues?.[state] ?? [])]),
+							]
+							return merged.length === 0 ? [] : [[state, Object.freeze(merged)]]
+						}),
+					),
+				)
 	const units = mergeTable(base.units, incoming.units)
 	const values = mergeTable(base.values, incoming.values)
 	const formats = mergeTable(base.formats, incoming.formats)
@@ -1254,6 +1495,12 @@ export function mergeGlossary(base: Glossary, incoming: Glossary): Glossary {
 	const over = new Map(Object.entries(incoming.phrases ?? {}))
 	return Object.freeze({
 		labels: Object.freeze({ ...base.labels, ...incoming.labels }),
+		...(shorts === undefined ? {} : { shorts }),
+		...(leads === undefined ? {} : { leads }),
+		...(questions === undefined ? {} : { questions }),
+		...(guides === undefined ? {} : { guides }),
+		...(senses === undefined ? {} : { senses }),
+		...(cues === undefined ? {} : { cues }),
 		...(units === undefined ? {} : { units }),
 		...(values === undefined ? {} : { values }),
 		...(formats === undefined
@@ -1543,36 +1790,498 @@ export function resolveFormatters(
 	})
 }
 
-/**
- * Reads one option of a narrator.
- *
- * @param options - The options; none when absent
- * @param key - The option to read
- * @returns The option as it stands, or `undefined` when it is absent
- * @throws {@link InterpretError} when the option cannot be read: `'LEXICON'` for `lexicon`,
- * `locale`, `register`, and `variants`, `'GLOSSARY'` for `glossary` and `formatters`
- *
- * @example
- * ```ts
- * import { readNarratorOption } from '@orkestrel/interpret'
- *
- * readNarratorOption({ locale: 'de-DE' }, 'locale') // 'de-DE'
- * ```
- */
-export function readNarratorOption<K extends keyof NarratorOptions>(
-	options: NarratorOptions | undefined,
-	key: K,
-): NarratorOptions[K] | undefined {
-	const read = attempt(() => options?.[key])
-	if (isSuccess(read)) return read.value
-	const code =
-		key === 'lexicon' || key === 'locale' || key === 'register' || key === 'variants'
-			? 'LEXICON'
-			: 'GLOSSARY'
-	const finding = `${key} cannot be read`
-	throw new InterpretError(code, `Narrator options are malformed: ${finding}`, {
-		findings: [finding],
+/** Builds an {@link InterpretError} from an `@orkestrel/contract` {@link OptionFault}. */
+export function buildOptionError(fault: OptionFault, words = false): InterpretError {
+	const message =
+		fault.reason === 'record'
+			? 'Options must be a record'
+			: fault.reason === 'read'
+				? `${fault.key ?? 'options'} cannot be read`
+				: fault.reason === 'unknown'
+					? `Unknown option key ${preview(fault.key)}`
+					: fault.reason === 'missing'
+						? `Missing required option ${preview(fault.key)}`
+						: `Invalid option ${preview(fault.key)}${fault.limit === undefined ? '' : ` (${fault.limit})`}`
+	if (words) {
+		if (fault.reason === 'read') {
+			const key = fault.key
+			if (key === 'glossary' || key === 'formatters') {
+				const finding = `${key} cannot be read`
+				return new InterpretError('GLOSSARY', `Narrator options are malformed: ${finding}`, {
+					findings: [finding],
+				})
+			}
+			if (
+				key === undefined ||
+				key === 'lexicon' ||
+				key === 'locale' ||
+				key === 'register' ||
+				key === 'variants'
+			) {
+				const target = key ?? 'lexicon'
+				const finding = `${target} cannot be read`
+				return new InterpretError('LEXICON', `Narrator options are malformed: ${finding}`, {
+					findings: [finding],
+				})
+			}
+		}
+		if (fault.reason === 'invalid') {
+			const key = fault.key
+			if (key === 'glossary' || key === 'formatters') {
+				return new InterpretError('GLOSSARY', message, { findings: [message], faults: [fault] })
+			}
+			if (key === 'lexicon' || key === 'locale' || key === 'register' || key === 'variants') {
+				return new InterpretError('LEXICON', message, { findings: [message], faults: [fault] })
+			}
+		}
+	}
+	return new InterpretError('OPTIONS', message, {
+		faults: [fault],
+		...(fault.cause === undefined ? {} : { cause: fault.cause }),
 	})
+}
+
+/** Determines whether a value is a record of string values (`Record<string, string>`). */
+export function matchesStringMap(value: unknown): value is Readonly<Record<string, string>> {
+	return isRecord(value) && Object.values(value).every(isString)
+}
+
+/** Resolves and validates `InterpretOptions`, refusing invalid keys and `context` + `history` conflicts. */
+export function resolveInterpretOptions(options?: InterpretOptions) {
+	return resolveOptions(
+		options,
+		{
+			recipes: optionalOption((value): value is readonly Recipe[] => isArray(value)),
+			context: optionalOption(
+				(value): value is InterpretContextInterface =>
+					isObject(value) &&
+					isFunction(Reflect.get(value, 'previous')) &&
+					isFunction(Reflect.get(value, 'add')) &&
+					isFunction(Reflect.get(value, 'clear')) &&
+					isFunction(Reflect.get(value, 'destroy')),
+			),
+			normalizer: optionalOption(
+				(value): value is NormalizerInterface =>
+					isObject(value) && isFunction(Reflect.get(value, 'normalize')),
+			),
+			extractor: optionalOption(
+				(value): value is ExtractorInterface =>
+					isObject(value) && isFunction(Reflect.get(value, 'extract')),
+			),
+			clarifier: optionalOption(
+				(value): value is ClarifierInterface =>
+					isObject(value) && isFunction(Reflect.get(value, 'clarify')),
+			),
+			formatter: optionalOption(
+				(value): value is FormatterInterface =>
+					isObject(value) && isFunction(Reflect.get(value, 'format')),
+			),
+			generator: optionalOption(
+				(value): value is GeneratorInterface =>
+					isObject(value) && isFunction(Reflect.get(value, 'generate')),
+			),
+			floor: defaultOption(
+				(value): value is number => isFiniteNumber(value) && value >= 0 && value <= 1,
+				DEFAULT_INTERPRET_FLOOR,
+			),
+			history: optionalOption(isNonNegativeInteger),
+			narrator: optionalOption((value): value is NarratorOptions => isRecord(value)),
+			on: optionalOption((value): value is EmitterHooks<InterpretEventMap> => isRecord(value)),
+			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+		},
+		{
+			door: 'Interpret',
+			refuse: (fault) => buildOptionError(fault),
+			check: (resolved) => {
+				if (resolved.context !== undefined && resolved.history !== undefined) {
+					throw new InterpretError(
+						'OPTIONS',
+						'Invalid option "history" (cannot be combined with "context")',
+						{
+							faults: [
+								{
+									reason: 'invalid',
+									path: ['history'],
+									key: 'history',
+									limit: 'cannot be combined with context',
+									received: resolved.history,
+								},
+							],
+						},
+					)
+				}
+			},
+		},
+	)
+}
+
+/** Resolves and validates per-turn `InterpretTurnOptions`. */
+export function resolveInterpretTurnOptions(options?: InterpretTurnOptions) {
+	return resolveOptionFields(
+		options,
+		{ previous: optionalOption((_value): _value is unknown => true) },
+		{ door: 'Interpret.interpret', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `InterpretContextOptions`, rejecting invalid or `NaN` `history` values. */
+export function resolveInterpretContextOptions(options?: InterpretContextOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			session: optionalOption(isString),
+			history: defaultOption(isNonNegativeInteger, DEFAULT_INTERPRET_HISTORY),
+			on: optionalOption((value): value is EmitterHooks<InterpretContextEventMap> =>
+				isRecord(value),
+			),
+			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+		},
+		{ door: 'InterpretContext', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves `NarratorOptions`, preserving `'LEXICON'` and `'GLOSSARY'` fault codes and single-read semantics. */
+export function resolveNarratorOptions(options?: NarratorOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			lexicon: optionalOption((_value): _value is unknown => true),
+			glossary: optionalOption((_value): _value is unknown => true),
+			formatters: optionalOption((_value): _value is unknown => true),
+			locale: optionalOption((_value): _value is unknown => true),
+			register: optionalOption((_value): _value is unknown => true),
+			variants: optionalOption((_value): _value is unknown => true),
+		},
+		{ door: 'Narrator', refuse: (fault) => buildOptionError(fault, true) },
+	)
+}
+
+/** Resolves and validates `NarratorVerifyOptions`. */
+export function resolveNarratorVerifyOptions(options?: NarratorVerifyOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			subject: optionalOption((value): value is Readonly<Record<string, unknown>> =>
+				isRecord(value),
+			),
+			labels: defaultOption(isBoolean, true),
+		},
+		{ door: 'Narrator.verify', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `FamilyNarratorOptions`. */
+export function resolveFamilyNarratorOptions(options?: FamilyNarratorOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			lexicon: optionalOption(
+				(value): value is Lexicon => isRecord(value) && Object.hasOwn(value, 'frames'),
+			),
+			glossary: optionalOption(
+				(value): value is Glossary => isRecord(value) && Object.hasOwn(value, 'labels'),
+			),
+			locale: defaultOption(isString, DEFAULT_LOCALE),
+			units: optionalOption((value): value is ReadonlySet<string> => {
+				if (!(value instanceof Set)) return false
+				for (const item of value) {
+					if (!isString(item)) return false
+				}
+				return true
+			}),
+		},
+		{ door: 'FamilyNarrator', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `NormalizerOptions` with `defaults` defaulting to `true`. */
+export function resolveNormalizerOptions(options?: NormalizerOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			contractions: optionalOption(matchesStringMap),
+			abbreviations: optionalOption(matchesStringMap),
+			corrections: optionalOption(matchesStringMap),
+			defaults: defaultOption(isBoolean, true),
+		},
+		{ door: 'Normalizer', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `ExtractorOptions` with `defaults` defaulting to `true`. */
+export function resolveExtractorOptions(options?: ExtractorOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			actions: optionalOption(matchesStringMap),
+			domains: optionalOption(
+				(value): value is Readonly<Record<string, readonly string[]>> =>
+					isRecord(value) &&
+					Object.values(value).every((items) => isArray(items) && items.every(isString)),
+			),
+			defaults: defaultOption(isBoolean, true),
+		},
+		{ door: 'Extractor', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `ClarifierOptions`. */
+export function resolveClarifierOptions(options?: ClarifierOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			floor: defaultOption(
+				(value): value is number => isFiniteNumber(value) && value >= 0 && value <= 1,
+				DEFAULT_INTERPRET_FLOOR,
+			),
+			narrator: optionalOption(
+				(value): value is NarratorInterface =>
+					isObject(value) &&
+					isFunction(Reflect.get(value, 'phrase')) &&
+					isFunction(Reflect.get(value, 'label')) &&
+					isFunction(Reflect.get(value, 'short')) &&
+					isFunction(Reflect.get(value, 'value')) &&
+					isFunction(Reflect.get(value, 'line')) &&
+					isFunction(Reflect.get(value, 'describe')) &&
+					isFunction(Reflect.get(value, 'narrate')) &&
+					isFunction(Reflect.get(value, 'explain')) &&
+					isFunction(Reflect.get(value, 'audit')) &&
+					isFunction(Reflect.get(value, 'verify')),
+			),
+		},
+		{ door: 'Clarifier', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `FormatterOptions` with `defaults` defaulting to `true`. */
+export function resolveFormatterOptions(options?: FormatterOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			verbs: optionalOption(matchesStringMap),
+			narrator: optionalOption(
+				(value): value is NarratorInterface =>
+					isObject(value) &&
+					isFunction(Reflect.get(value, 'phrase')) &&
+					isFunction(Reflect.get(value, 'label')) &&
+					isFunction(Reflect.get(value, 'short')) &&
+					isFunction(Reflect.get(value, 'value')) &&
+					isFunction(Reflect.get(value, 'line')) &&
+					isFunction(Reflect.get(value, 'describe')) &&
+					isFunction(Reflect.get(value, 'narrate')) &&
+					isFunction(Reflect.get(value, 'explain')) &&
+					isFunction(Reflect.get(value, 'audit')) &&
+					isFunction(Reflect.get(value, 'verify')),
+			),
+			defaults: defaultOption(isBoolean, true),
+		},
+		{ door: 'Formatter', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `RecordManagerOptions`. */
+export function resolveRecordManagerOptions(options: RecordManagerOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			entity: requiredOption(isString),
+			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
+			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+		},
+		{ door: 'RecordManager', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `RecipeManagerOptions`. */
+export function resolveRecipeManagerOptions(options?: RecipeManagerOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			recipes: optionalOption((value): value is readonly Recipe[] => isArray(value)),
+			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
+			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+		},
+		{ door: 'RecipeManager', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `SubjectManagerOptions`. */
+export function resolveSubjectManagerOptions(options?: SubjectManagerOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			subjects: optionalOption((value): value is readonly Subject[] => isArray(value)),
+			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
+			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+		},
+		{ door: 'SubjectManager', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `DefinitionManagerOptions`. */
+export function resolveDefinitionManagerOptions(options?: DefinitionManagerOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			definitions: optionalOption((value): value is readonly Definition[] => isArray(value)),
+			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
+			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+		},
+		{ door: 'DefinitionManager', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `RecordOptions`. */
+export function resolveRecordOptions(options?: RecordOptions) {
+	return resolveOptionFields(
+		options,
+		{ id: optionalOption(isString) },
+		{ door: 'RecordOptions', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `AccountOptions`. */
+export function resolveAccountOptions(options?: AccountOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			detail: defaultOption(
+				literalOf(ACCOUNT_ROLES.length > 0 ? ['line', 'reasons', 'full'] : []),
+				'reasons',
+			),
+		},
+		{ door: 'renderAccount', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `ProseOptions`. */
+export function resolveProseOptions(options?: ProseOptions) {
+	return resolveOptionFields(
+		options,
+		{
+			detail: defaultOption(
+				literalOf(ACCOUNT_ROLES.length > 0 ? ['line', 'reasons', 'full'] : []),
+				'reasons',
+			),
+			layout: defaultOption(literalOf(PROSE_LAYOUTS), 'paragraph'),
+		},
+		{ door: 'renderProse', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/** Resolves and validates `ReadbackOptions` for `scanAccountNarration`. */
+export function resolveReadbackOptions(options?: ReadbackOptions) {
+	const raw = resolveOptionFields(
+		options,
+		{
+			lexicon: optionalOption((_value): _value is unknown => true),
+			glossary: optionalOption((_value): _value is unknown => true),
+			formatters: optionalOption((_value): _value is unknown => true),
+			locale: optionalOption((_value): _value is unknown => true),
+			register: optionalOption((_value): _value is unknown => true),
+			variants: optionalOption((_value): _value is unknown => true),
+			subject: optionalOption((value): value is Readonly<Record<string, unknown>> =>
+				isRecord(value),
+			),
+			labels: optionalOption(isBoolean),
+		},
+		{ door: 'scanAccountNarration', refuse: (fault) => buildOptionError(fault, true) },
+	)
+	if (raw.register !== undefined && !isNarratorRegister(raw.register)) {
+		throw buildOptionError(
+			{ reason: 'invalid', path: ['register'], key: 'register', received: raw.register },
+			true,
+		)
+	}
+	const register = raw.register === undefined ? undefined : resolveRegister(raw.register)
+	if (raw.locale !== undefined && !isString(raw.locale)) {
+		throw buildOptionError(
+			{ reason: 'invalid', path: ['locale'], key: 'locale', received: raw.locale },
+			true,
+		)
+	}
+	const locale = raw.locale === undefined ? undefined : resolveLocale(raw.locale)
+	const ownedLexicon =
+		raw.lexicon === undefined ? undefined : attempt(() => cloneJSONValue(raw.lexicon))
+	if (ownedLexicon !== undefined && !isSuccess(ownedLexicon)) {
+		const finding = `The lexicon is not plain data: ${errorToMessage(ownedLexicon.error)}`
+		throw new InterpretError('LEXICON', `Lexicon is malformed: ${finding}`, {
+			findings: [finding],
+		})
+	}
+	const clonedLexicon =
+		ownedLexicon !== undefined && isSuccess(ownedLexicon) ? ownedLexicon.value : undefined
+	const lexicon =
+		clonedLexicon !== undefined && isLexiconInput(clonedLexicon) ? clonedLexicon : undefined
+	if (clonedLexicon !== undefined && lexicon === undefined) {
+		const findings = scanLexicon(clonedLexicon)
+		throw new InterpretError('LEXICON', `Lexicon is malformed: ${findings.join(', ')}`, {
+			findings,
+		})
+	}
+	const ownedGlossary =
+		raw.glossary === undefined ? undefined : attempt(() => cloneJSONValue(raw.glossary))
+	const glossary =
+		ownedGlossary !== undefined && isSuccess(ownedGlossary) && isGlossary(ownedGlossary.value)
+			? ownedGlossary.value
+			: undefined
+	if (ownedGlossary !== undefined && glossary === undefined) {
+		const candidate = isSuccess(ownedGlossary) ? ownedGlossary.value : raw.glossary
+		const scanned = attempt(() => scanGlossary(candidate))
+		const findings = isSuccess(scanned) ? scanned.value : ['glossary cannot be read']
+		throw new InterpretError('GLOSSARY', `Glossary is malformed: ${findings.join(', ')}`, {
+			findings,
+		})
+	}
+	const ownedVariants =
+		raw.variants === undefined ? undefined : attempt(() => cloneJSONValue(raw.variants))
+	const variants =
+		ownedVariants !== undefined && isSuccess(ownedVariants) && isFramePool(ownedVariants.value)
+			? ownedVariants.value
+			: undefined
+	if (ownedVariants !== undefined && variants === undefined) {
+		const candidate = isSuccess(ownedVariants) ? ownedVariants.value : raw.variants
+		const scanned = attempt(() => scanVariants(candidate))
+		const findings = isSuccess(scanned) ? scanned.value : ['variants cannot be read']
+		throw new InterpretError('LEXICON', `Frame variants are malformed: ${findings.join(', ')}`, {
+			findings,
+		})
+	}
+	const readFormatters = attempt(() => {
+		if (raw.formatters === undefined) return undefined
+		if (!isObject(raw.formatters) || isArray(raw.formatters)) {
+			throw new InterpretError(
+				'GLOSSARY',
+				'Narrator options are malformed: formatters is not a record',
+				{ findings: ['formatters is not a record'] },
+			)
+		}
+		return Object.fromEntries(
+			Object.entries(raw.formatters).filter((entry): entry is [string, NarratorFormatter] =>
+				isFunction(entry[1]),
+			),
+		)
+	})
+	if (!isSuccess(readFormatters)) {
+		if (isInterpretError(readFormatters.error)) throw readFormatters.error
+		const finding = 'formatters cannot be read'
+		throw new InterpretError('GLOSSARY', `Narrator options are malformed: ${finding}`, {
+			findings: [finding],
+		})
+	}
+	const formatters = readFormatters.value
+	return Object.freeze(
+		pickDefined({
+			lexicon,
+			glossary,
+			formatters,
+			locale,
+			register,
+			variants,
+			subject: raw.subject,
+			labels: raw.labels,
+		}),
+	)
 }
 
 // === The evidence an account owns: copies of a run's data
@@ -3029,7 +3738,195 @@ export function collectAccountText(
  * ```
  */
 export function renderAccount(account: Account, options?: AccountOptions): string {
-	return collectAccountText(account.lines, options?.detail ?? 'reasons').join('\n')
+	const resolved = resolveAccountOptions(options)
+	return collectAccountText(account.lines, resolved.detail).join('\n')
+}
+
+/**
+ * Terminates a non-empty sentence with `stop` unless it already ends in terminal punctuation.
+ *
+ * @param text - Sentence text to finalize
+ * @param stop - Terminal punctuation string from `lexicon.prose.stop`
+ * @returns Empty string when `text.trim()` is empty; otherwise the punctuated sentence
+ */
+export function punctuateSentence(text: string, stop: string): string {
+	const trimmed = text.trim()
+	return trimmed === '' ? '' : SENTENCE_END_PATTERN.test(trimmed) ? trimmed : `${trimmed}${stop}`
+}
+
+/**
+ * Joins a prose head clause with its rendered reasons, starting a new `lead`-prefixed sentence when
+ * the trimmed head already ends in sentence-terminating punctuation.
+ *
+ * @param head - Head clause text
+ * @param because - Causal conjunction word (`lexicon.prose.because`)
+ * @param reasons - Rendered reason clause list
+ * @param lead - Sentence-opening connective (`lexicon.prose.lead`) used after a punctuated head when reasons start lowercase
+ * @returns Joined clause or sentence pair preserving caller text casing and punctuation
+ */
+export function joinProseReasons(
+	head: string,
+	because: string,
+	reasons: string,
+	lead: string,
+): string {
+	const trimmedHead = head.trim()
+	const trimmedReasons = reasons.trim()
+	if (SENTENCE_END_PATTERN.test(trimmedHead)) {
+		const opener = /^[a-z]/.test(trimmedReasons) ? `${lead} ${trimmedReasons}` : trimmedReasons
+		return `${trimmedHead} ${opener}`
+	}
+	return `${trimmedHead} ${because} ${trimmedReasons}`
+}
+
+/**
+ * Renders an {@link Account} as natural multi-sentence prose or paragraphs using the narrator's
+ * discourse words (`prose`) and optional field `leads`, keeping supplied words case-exact (`T7`)
+ * and collapsing single restated proof children without altering {@link Account#lines}.
+ *
+ * @param account - The account to realize as prose
+ * @param narrator - The narrator supplying discourse words and field leads
+ * @param options - Optional `detail` and `layout` settings
+ * @returns Complete punctuated prose text
+ */
+export function renderProse(
+	account: Account,
+	narrator: NarratorInterface,
+	options?: ProseOptions,
+): string {
+	const resolved = resolveProseOptions(options)
+	if (account.lines.length === 0) return ''
+	const full = resolved.detail === 'full'
+	const stop = narrator.phrase('prose', 'stop', DEFAULT_LEXICON.prose.stop)
+	const because = narrator.phrase('prose', 'because', DEFAULT_LEXICON.prose.because)
+	const also = narrator.phrase('prose', 'also', DEFAULT_LEXICON.prose.also)
+	const contrast = narrator.phrase('prose', 'contrast', DEFAULT_LEXICON.prose.contrast)
+	const leadWord = narrator.phrase('prose', 'lead', DEFAULT_LEXICON.prose.lead)
+	const pair = narrator.phrase('prose', 'pair', DEFAULT_LEXICON.prose.pair)
+	const last = narrator.phrase('prose', 'last', DEFAULT_LEXICON.prose.last)
+
+	if (resolved.detail === 'line') {
+		return account.lines
+			.filter((line) => line.role === 'verdict')
+			.map((verdict) => {
+				const children = verdict.lines.filter((child) => child.decisive)
+				const renderedReasons =
+					children.length === 0
+						? ''
+						: renderReasons(
+								children.map((child) => child.text),
+								{
+									reasons: ', ',
+									last: children.length === 2 ? ` ${pair} ` : `${last} `,
+								},
+							)
+				const body =
+					children.length === 1 &&
+					children[0] !== undefined &&
+					children[0].text.startsWith(verdict.text)
+						? children[0].text
+						: children.length === 0
+							? verdict.summary === ''
+								? verdict.text
+								: verdict.summary
+							: joinProseReasons(verdict.text, because, renderedReasons, leadWord)
+				return punctuateSentence(body, stop)
+			})
+			.filter((sentence) => sentence !== '')
+			.join(resolved.layout === 'sentence' ? ' ' : '\n\n')
+	}
+
+	const rootLines = full ? account.lines : account.lines.filter((line) => line.decisive)
+	const hasSectionSiblings = rootLines.some((sibling) => sibling.role !== 'verdict')
+	const blocks = rootLines.map((verdict) => {
+		const children = full ? verdict.lines : verdict.lines.filter((item) => item.decisive)
+		const soleRestated =
+			children.length === 1 &&
+			children[0] !== undefined &&
+			children[0].text.startsWith(verdict.text) &&
+			(full ? children[0].lines : children[0].lines.filter((item) => item.decisive)).length === 0
+		if (soleRestated && children[0] !== undefined) {
+			return punctuateSentence(children[0].text, stop)
+		}
+		if (children.length === 0) {
+			const useVerdictText =
+				verdict.summary === '' || (verdict.role === 'verdict' && hasSectionSiblings)
+			return punctuateSentence(useVerdictText ? verdict.text : verdict.summary, stop)
+		}
+		const childSentences = children.map((child, index) => {
+			const grand = full ? child.lines : child.lines.filter((item) => item.decisive)
+			const target =
+				grand.length === 1 && grand[0] !== undefined && grand[0].text.startsWith(child.text)
+					? grand[0]
+					: child
+			const subchildren = full ? target.lines : target.lines.filter((item) => item.decisive)
+			const subtexts = subchildren.map((sub) => {
+				const chain: AccountLine[] = []
+				const visited = new Set<AccountLine>()
+				const stack: AccountLine[] = [sub]
+				while (stack.length > 0) {
+					const node = stack.pop()
+					if (node === undefined || visited.has(node)) continue
+					visited.add(node)
+					chain.push(node)
+					const nodeKids = full ? node.lines : node.lines.filter((item) => item.decisive)
+					for (const kid of [...nodeKids].reverse()) stack.push(kid)
+				}
+				const rendered = new Map<AccountLine, string>()
+				for (const node of chain.reverse()) {
+					const nodeKids = full ? node.lines : node.lines.filter((item) => item.decisive)
+					if (nodeKids.length === 0) {
+						rendered.set(node, node.text)
+					} else if (
+						nodeKids.length === 1 &&
+						nodeKids[0] !== undefined &&
+						nodeKids[0].text.startsWith(node.text)
+					) {
+						rendered.set(node, rendered.get(nodeKids[0]) ?? nodeKids[0].text)
+					} else {
+						const parts = nodeKids.map((kid) => rendered.get(kid) ?? kid.text)
+						const joined = renderReasons(parts, {
+							reasons: ', ',
+							last: parts.length === 2 ? ` ${pair} ` : `${last} `,
+						})
+						rendered.set(node, `${node.text} (${joined})`)
+					}
+				}
+				return rendered.get(sub) ?? sub.text
+			})
+			const body =
+				subchildren.length === 0
+					? target.text
+					: joinProseReasons(
+							target.text,
+							because,
+							renderReasons(subtexts, {
+								reasons: ', ',
+								last: subtexts.length === 2 ? ` ${pair} ` : `${last} `,
+							}),
+							leadWord,
+						)
+			const opposed =
+				verdict.state !== undefined && child.state !== undefined && verdict.state !== child.state
+			const fault = child.source.fault
+			const rawPath = fault?.path
+			const field =
+				child.source.check?.field ??
+				(rawPath !== undefined && isFieldPath(rawPath) ? rawPath : undefined)
+			const leadPhrase = field === undefined ? '' : narrator.phrase('leads', formatField(field), '')
+			const opened = opposed
+				? `${contrast} ${body}`
+				: leadPhrase !== ''
+					? `${leadPhrase} ${body}`
+					: /^[a-z]/.test(body)
+						? `${index === 0 ? leadWord : also} ${body}`
+						: body
+			return punctuateSentence(opened, stop)
+		})
+		const rootSentence = punctuateSentence(verdict.text, stop)
+		return [rootSentence, ...childSentences].filter((sentence) => sentence !== '').join(' ')
+	})
+	return blocks.filter((block) => block !== '').join(resolved.layout === 'sentence' ? ' ' : '\n\n')
 }
 
 // === An account as data another reader takes
@@ -4026,4 +4923,99 @@ export function collectFamilyFindings(
 		return [...result.qualification.findings, ...result.determinations]
 	}
 	return []
+}
+
+/**
+ * Collects normalized active verdict, rule, refusal, and frame cue phrases from the resolved lexicon
+ * and glossary.
+ *
+ * @param lexicon - The resolved lexicon in force
+ * @param glossary - The resolved glossary in force
+ * @returns Normalized cue phrase lists keyed by `CheckState`
+ */
+export function collectActiveCues(
+	lexicon: Lexicon,
+	glossary: Glossary,
+): Readonly<Record<CheckState, readonly string[]>> {
+	const buckets: Readonly<Record<CheckState, Set<string>>> = {
+		met: new Set<string>(),
+		unmet: new Set<string>(),
+		unread: new Set<string>(),
+	}
+	const stateTables = [
+		lexicon.cues,
+		lexicon.verdicts,
+		lexicon.rules,
+		lexicon.breaches,
+		lexicon.checks,
+	]
+	for (const state of ['met', 'unmet', 'unread'] as const) {
+		const target = buckets[state]
+		for (const table of stateTables) {
+			const entry = table[state]
+			const words = isArray(entry) ? entry : isString(entry) ? [entry] : []
+			for (const word of words) {
+				const cleaned = word.trim().toLowerCase()
+				if (cleaned !== '') target.add(cleaned)
+			}
+		}
+		for (const word of glossary.cues?.[state] ?? []) {
+			const cleaned = word.trim().toLowerCase()
+			if (cleaned !== '') target.add(cleaned)
+		}
+	}
+	for (const word of [
+		lexicon.eligibilities.eligible,
+		lexicon.statuses.eligible,
+		lexicon.statuses.conditional,
+		lexicon.dispositions.approved,
+	]) {
+		const cleaned = word.trim().toLowerCase()
+		if (cleaned !== '') buckets.met.add(cleaned)
+	}
+	for (const word of [
+		lexicon.eligibilities.ineligible,
+		lexicon.statuses.ineligible,
+		lexicon.dispositions.denied,
+	]) {
+		const cleaned = word.trim().toLowerCase()
+		if (cleaned !== '') buckets.unmet.add(cleaned)
+	}
+	for (const word of [
+		lexicon.eligibilities.referral,
+		lexicon.statuses.referral,
+		lexicon.statuses.incomplete,
+		lexicon.statuses.unrated,
+		lexicon.dispositions.submitted,
+		lexicon.frames['result.refused'].replace(/\{\{[^}]+\}\}/g, '').replace(/\s+/g, ' '),
+		lexicon.frames['result.partial'].replace(/\{\{[^}]+\}\}/g, '').replace(/\s+/g, ' '),
+	]) {
+		const cleaned = word.trim().toLowerCase()
+		if (cleaned !== '') buckets.unread.add(cleaned)
+	}
+	return Object.freeze({
+		met: Object.freeze([...buckets.met]),
+		unmet: Object.freeze([...buckets.unmet]),
+		unread: Object.freeze([...buckets.unread]),
+	})
+}
+
+/**
+ * Extracts normalized literal linking phrases between `{{label}}` and a value slot from active
+ * `fact.*`, `result.solution`, and `source.*` lexicon frames.
+ *
+ * @param lexicon - The resolved lexicon in force
+ * @returns Deduplicated literal link phrases extracted from active frames
+ */
+export function collectActiveLinks(lexicon: Lexicon): readonly string[] {
+	const links = new Set<string>()
+	for (const [id, frame] of Object.entries(lexicon.frames)) {
+		if (!id.startsWith('fact.') && id !== 'result.solution' && !id.startsWith('source.')) continue
+		const match = /\{\{label\}\}([^{]+)\{\{(?:actual|value)\}\}/.exec(frame)
+		const literal = match?.[1]?.trim().toLowerCase()
+		if (literal !== undefined && literal !== '' && !READBACK_FORWARD_CUE_PATTERN.test(literal)) {
+			links.add(literal)
+		}
+	}
+	return Object.freeze([...links])
 }

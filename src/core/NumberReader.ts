@@ -616,7 +616,11 @@ export class NumberReader {
 		if (before === '#') token.mark({ foreign: 'reference' })
 		if (!plain) return
 		const earlier = tokens[index - 2]?.lower
-		if (READER_WORDS.ageBefore.has(before ?? '') || (earlier === 'i' && before === 'am')) {
+		if (
+			READER_WORDS.ageBefore.has(before ?? '') ||
+			(earlier === 'i' && (before === 'am' || before === 'm')) ||
+			((earlier === 'he' || earlier === 'she') && (before === 'is' || before === 's'))
+		) {
 			token.mark({ foreign: 'age' })
 		}
 		if (before === 'at' && (earlier === 'me' || earlier === 'us')) token.mark({ foreign: 'phone' })

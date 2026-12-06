@@ -114,6 +114,7 @@ export function createRecipeShape(): ContractShape {
 		name: stringShape(),
 		domain: stringShape(),
 		intents: arrayShape(stringShape()),
+		keywords: optionalShape(arrayShape(stringShape())),
 		mappings: arrayShape(entityRuleShape),
 		computations: arrayShape(
 			objectShape({ field: fieldPathShape, expression: createSymbolicExpressionShape() }),
