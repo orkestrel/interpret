@@ -264,8 +264,10 @@ isProgramResult(program.execute(subject)) // true
 isAggregateResult(program.execute(subjects)) // true
 ```
 
-`isProgramDefinition` establishes exact shape only. `Program.validate` additionally
-checks semantic references and delegates nested validation to qualifier and rater.
+`isProgramDefinition` establishes exact shape only (including non-empty `id`,
+`name`, `notice.id`, `notice.message`, and `aggregate.fields`, enforced alongside
+`isNotice` and `isAggregateDefinition`). `Program.validate` additionally checks
+semantic references and delegates nested validation to qualifier and rater.
 
 ### Helpers
 
@@ -744,9 +746,7 @@ rating, or a line carrying a shape of its own is a `validate` error, because the
 read the subject once. An authority and an aggregate's `gates` keep theirs, because they read a
 projection. With a shape, `validate` also refuses a field a pass, a line, or a notice reads that the
 shape does not declare, and an aggregate field or partition that may be absent or `null` with no
-default, because a sum would skip it and a partition would pool it. `validate` refuses an authority
-over a qualification with no passes, which has nothing to decide on. A program that only rates is
-allowed.
+default, because a sum would skip it and a partition would pool it. A qualification must declare at least one pass (`isQualificationDefinition`) and an authored rating must declare at least one line (`isRatingDefinition`), so both `isProgramDefinition` and `validate` refuse empty passes or empty rating lines up front.
 
 An `AggregateResult` gathers its subjects' `faults`, `repairs`, and `defaulted`, each once by path, and
 each subject keeps its own. A result crosses a boundary as `projectProgramResult` or
@@ -887,18 +887,16 @@ execution: `total` is absent when rating did not run, and an unread authority pr
 
 `Program.validate` (`validateProgramDefinition`) checks:
 
-1. exact shape through `isProgramDefinition` — this alone establishes rating structure and authority/gates shape, so validate performs no redundant re-check of either
-2. non-empty id
-3. non-empty name
-4. nested qualification validation, delegated to the injected qualifier and prefixed `qualification:`
-5. duplicate rating-line ids (when a rating is authored)
-6. every qualification ruling scope names an existing rating line — when no rating is authored, any scope is an error, because no line exists to match
-7. duplicate notice ids
-8. every notice scope names an existing rating line — same empty-line rule when no rating is authored
-9. authority validated semantically by the shared reason engine, prefixed `authority:`
-10. aggregate fields are unique and non-empty
-11. aggregate `partition` is non-empty when present
-12. aggregate gates validated semantically by the shared reason engine, prefixed `aggregate:`
+1. exact shape through `isProgramDefinition` — this alone establishes non-empty `id`, `name`, `notice.id`, `notice.message`, and `aggregate.fields` (through `isNotice` and `isAggregateDefinition`), rating structure, and authority/gates shape, so validate performs no redundant re-check of any of them
+2. nested qualification validation, delegated to the injected qualifier and prefixed `qualification:`
+3. duplicate rating-line ids (when a rating is authored)
+4. every qualification ruling scope names an existing rating line — when no rating is authored, any scope is an error, because no line exists to match
+5. duplicate notice ids
+6. every notice scope names an existing rating line — same empty-line rule when no rating is authored
+7. authority validated semantically by the shared reason engine, prefixed `authority:`
+8. aggregate field paths are unique and non-empty
+9. aggregate `partition` is non-empty when present
+10. aggregate gates validated semantically by the shared reason engine, prefixed `aggregate:`
 
 Always-on construction assertions run independently of `Program.validate` and of
 `options.validate`: `assertProgramDefinition` rejects a missing scope reference
@@ -914,8 +912,7 @@ there is no separate collision check to run.
 Warnings stay conservative (validators do not attempt full logical theorem proving)
 and include:
 
-- a program whose rating defines no lines validates with the warning `Program rating has no lines`, and every eligible subject then resolves to `status: 'unrated'` because no line can rate (an omitted rating produces no such warning — it is eligibility-only by design, never `unrated`)
-- aggregate gates defined without aggregate fields
+- an authored rating with no lines fails structural validation (`isProgramDefinition` returns `false`, `validate` returns `'Program definition has an invalid shape'`), while `status: 'unrated'` arises when scoped eligibility excludes every rating line or rating fails (and an omitted `rating` produces no warning — it is eligibility-only by design, never `unrated`)
 
 ## Patterns
 
@@ -1230,7 +1227,7 @@ outcome a disposition. Change each caller as follows:
 ## Tests
 
 Tests mirror the source structure under `tests/src/core` —
-`validators.test.ts`, `helpers.test.ts`, `cloners.test.ts`, and `factories.test.ts` for the
+`validators.test.ts`, `shapers.test.ts`, `helpers.test.ts`, `cloners.test.ts`, and `factories.test.ts` for the
 centralized surfaces, `programs/Program.test.ts` and `programs/ProgramManager.test.ts` for the
 entities, and the reserved `integration.test.ts` for cross-entity composition — and
 use real qualifier, rater, and reason instances rather than mocks.

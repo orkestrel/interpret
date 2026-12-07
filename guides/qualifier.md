@@ -208,7 +208,11 @@ isQualificationResult({
 }) // true
 isQualificationPass(createLogicalDefinition('gates', 'Gates', [])) // true
 isRuling({ id: 'r', pass: 'gates', rule: 'licensed', effect: 'restriction' }) // true
-isQualificationDefinition({ id: 'd', name: 'D', passes: [] }) // true
+isQualificationDefinition({
+	id: 'd',
+	name: 'D',
+	passes: [createLogicalDefinition('gates', 'Gates', [])],
+}) // true
 ```
 
 ### Helpers
@@ -614,9 +618,10 @@ eligible and contributes evidence a later consumer may act on.
 
 Structural validation and semantic validation remain separate.
 
-`isQualificationDefinition` checks exact record shape. `Qualifier.validate` checks:
+`isQualificationDefinition` checks exact record shape, including non-empty `id` and `name` and at least one pass. `Qualifier.validate` checks:
 
 - non-empty definition id and name
+- at least one pass (`passes` must not be empty)
 - each pass is a valid quantitative or logical definition
 - each ruling is a well-formed ruling record
 - unique pass ids
@@ -630,7 +635,6 @@ Structural validation and semantic validation remain separate.
 - no rule concludes `conclusion`, which a pass's projection reserves for itself
 - a `shape` on the definition can stand, does not declare `qualification`, declares every field a pass reads outside `qualification`, and declares every token a ruling's message reads
 - `metadata` is a record of JSON values
-- warnings for definitions with no passes
 - warnings for logical passes with no rulings
 - warnings for quantitative derivations never read by a later pass
 
@@ -638,8 +642,7 @@ Structural validation and semantic validation remain separate.
 definition when `validate` is enabled, and remembers a valid definition by identity, so one
 edited in place is not validated again. A pass whose reasoning the engine has no reasoner for fails that validation, so `qualify` throws `DEFINITION`, and with `validate: false` the same pass throws `ENGINE` when it runs. A malformed reason result is an operational
 qualification failure and returns a referral result instead of throwing. A
-definition with no passes is valid (a warning only) — every subject the door admits qualifies
-vacuously eligible against it.
+definition with no passes fails both structural validation (`isQualificationDefinition` returns `false`) and semantic validation (`validate` returns `valid: false`, and `qualify` throws `QualifierError('DEFINITION')`).
 
 ## Patterns
 
