@@ -21,13 +21,13 @@ How `Narrator.verify` isolates parenthetical asides (`ReadbackScope`), drops con
 
 ## Rows
 
-| id | bracket | origin | overlap | truth | passed | isolated | why | state | today |
-| ------- | -------- | ------- | --------- | ------- | ------ | -------- | -------------------------------------------------------------------------------------------- | ----- |
-| scope-1 | aside | label | plain | clean | pass | yes | Parenthetical aside numbers isolate inside `ReadbackScope` without corrupting outer field claims. | holds | |
-| scope-2 | aside | label | plain | swapped | reject | yes | Swapped value attached to a label inside an aside is rejected inside its own aside scope. | holds | |
-| scope-3 | heading | part | plain | clean | pass | no | A heading before a colon binds its part state cleanly without leaking across neighbors. | holds | |
-| scope-4 | heading | part | plain | swapped | reject | no | Contradicted part state under a colon heading is caught and rejected. | holds | |
-| scope-5 | clause | short | plain | clean | pass | no | Short labels registered through `glossary.shorts` pass read-back verification cleanly. | holds | |
-| scope-6 | clause | short | plain | swapped | reject | no | Values swapped between two `glossary.shorts` labels reject and identify both swapped peers. | holds | |
-| scope-7 | sentence | account | contained | clean | pass | no | Longest-match mention scan drops contained shorter substrings inside an account name. | holds | |
-| scope-8 | sentence | label | contained | swapped | reject | no | Longest-match label mention wins over contained substring and still catches swapped values. | holds | |
+| id      | bracket  | origin  | overlap   | truth   | passed | isolated | why                                                                                               | state | today |
+| ------- | -------- | ------- | --------- | ------- | ------ | -------- | ------------------------------------------------------------------------------------------------- | ----- | ----- |
+| scope-1 | aside    | label   | plain     | clean   | pass   | yes      | Parenthetical aside numbers isolate inside `ReadbackScope` without corrupting outer field claims. | holds |       |
+| scope-2 | aside    | label   | plain     | swapped | reject | yes      | Swapped value attached to a label inside an aside is rejected inside its own aside scope.         | holds |       |
+| scope-3 | heading  | part    | plain     | clean   | pass   | no       | A heading before a colon binds its part state cleanly without leaking across neighbors.           | holds |       |
+| scope-4 | heading  | part    | plain     | swapped | reject | no       | Contradicted part state under a colon heading is caught and rejected.                             | holds |       |
+| scope-5 | clause   | short   | plain     | clean   | pass   | no       | Short labels registered through `glossary.shorts` pass read-back verification cleanly.            | holds |       |
+| scope-6 | clause   | short   | plain     | swapped | reject | no       | Values swapped between two `glossary.shorts` labels reject and identify both swapped peers.       | holds |       |
+| scope-7 | sentence | account | contained | clean   | pass   | no       | Longest-match mention scan drops contained shorter substrings inside an account name.             | holds |       |
+| scope-8 | sentence | label   | contained | swapped | reject | no       | Longest-match label mention wins over contained substring and still catches swapped values.       | holds |       |
