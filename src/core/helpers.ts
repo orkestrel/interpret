@@ -2146,6 +2146,9 @@ export function resolveNarratorVerifyOptions(options?: NarratorVerifyOptions) {
 			),
 			labels: defaultOption(isBoolean, true),
 			strict: optionalOption(isBoolean),
+			detail: optionalOption(
+				literalOf(ACCOUNT_ROLES.length > 0 ? ['line', 'reasons', 'full'] : []),
+			),
 		},
 		{ door: 'Narrator.verify', refuse: (fault) => buildOptionError(fault) },
 	)
@@ -2347,6 +2350,9 @@ export function resolveReadbackOptions(options?: ReadbackOptions) {
 			),
 			labels: optionalOption(isBoolean),
 			strict: optionalOption(isBoolean),
+			detail: optionalOption(
+				literalOf(ACCOUNT_ROLES.length > 0 ? ['line', 'reasons', 'full'] : []),
+			),
 		},
 		{ door: 'scanAccountNarration', refuse: (fault) => buildOptionError(fault, true) },
 	)
@@ -2445,6 +2451,7 @@ export function resolveReadbackOptions(options?: ReadbackOptions) {
 			subject: raw.subject,
 			labels: raw.labels,
 			strict: raw.strict,
+			detail: raw.detail,
 		}),
 	)
 }
@@ -4148,8 +4155,7 @@ export function renderProse(
 			children.length === 1 &&
 			children[0] !== undefined &&
 			children[0].text.startsWith(verdict.text) &&
-			(isLine ||
-				(full ? children[0].lines : children[0].lines.filter((item) => item.decisive)).length === 0)
+			(full ? children[0].lines : children[0].lines.filter((item) => item.decisive)).length === 0
 		if (soleRestated && children[0] !== undefined) {
 			return punctuateSentence(children[0].text, stop)
 		}
@@ -4160,19 +4166,12 @@ export function renderProse(
 			return punctuateSentence(useVerdictText ? verdict.text : verdict.summary, stop)
 		}
 		const baseItems = children.map((child) => {
-			const grand = isLine ? [] : full ? child.lines : child.lines.filter((item) => item.decisive)
+			const grand = full ? child.lines : child.lines.filter((item) => item.decisive)
 			const target =
-				!isLine &&
-				grand.length === 1 &&
-				grand[0] !== undefined &&
-				grand[0].text.startsWith(child.text)
+				grand.length === 1 && grand[0] !== undefined && grand[0].text.startsWith(child.text)
 					? grand[0]
 					: child
-			const subchildren = isLine
-				? []
-				: full
-					? target.lines
-					: target.lines.filter((item) => item.decisive)
+			const subchildren = full ? target.lines : target.lines.filter((item) => item.decisive)
 			const subtexts = subchildren.map((sub) => {
 				const chain: AccountLine[] = []
 				const visited = new Set<AccountLine>()
@@ -4207,18 +4206,19 @@ export function renderProse(
 				}
 				return rendered.get(sub) ?? sub.text
 			})
+			const joinedSubtexts =
+				subchildren.length === 0
+					? ''
+					: renderReasons(subtexts, {
+							reasons: ', ',
+							last: subtexts.length === 2 ? ` ${pair} ` : `${last} `,
+						})
 			const body =
 				subchildren.length === 0
 					? target.text
-					: joinProseReasons(
-							target.text,
-							because,
-							renderReasons(subtexts, {
-								reasons: ', ',
-								last: subtexts.length === 2 ? ` ${pair} ` : `${last} `,
-							}),
-							leadWord,
-						)
+					: isLine
+						? `${target.text} (${joinedSubtexts})`
+						: joinProseReasons(target.text, because, joinedSubtexts, leadWord)
 			const fault = target.source.fault ?? child.source.fault
 			const rawPath = fault?.path
 			const field =

@@ -1561,12 +1561,16 @@ export interface ReadbackSwap {
  * `subject` supplies additional known field values for swap detection and number grounding.
  * `labels` controls label verification: if `true`, every decisive field's glossary label must
  * appear; if `false`, skips label checks. Default: `true`.
- * `strict` fails verification when unexpected finite numbers or reversed causal direction appear. Default: `false`.
+ * `strict` enables causal-direction checking so reversed causal direction fails verification.
+ * Default: `false`.
+ * `detail` selects how much of the account must appear in the text: when `'full'`, every
+ * account line is required, including non-decisive fields, rule states, and the applied-rule count.
  */
 export interface NarratorVerifyOptions {
 	readonly subject?: Subject
 	readonly labels?: boolean
 	readonly strict?: boolean
+	readonly detail?: AccountDetail
 }
 
 /**
@@ -1577,6 +1581,10 @@ export interface NarratorVerifyOptions {
  * the narrator wording used during verification. `subject` supplies additional known field values
  * for swap detection and number grounding. `labels` controls label verification: if `true`, every
  * decisive field's glossary label must appear; if `false`, skips label checks. Default: `true`.
+ * `strict` enables causal-direction checking so reversed causal direction fails verification.
+ * Default: `false`.
+ * `detail` selects how much of the account must appear in the text: when `'full'`, every
+ * account line is required, including non-decisive fields, rule states, and the applied-rule count.
  */
 export interface ReadbackOptions extends NarratorVerifyOptions {
 	readonly lexicon?: LexiconInput
@@ -1677,11 +1685,13 @@ export interface ReadbackAnchorLink<TAnchor extends TextSpan = TextSpan> {
  * its result.
  *
  * @remarks
- * `passed` is `true` when `polarity` is `'matched'`, `values.missing` and `values.swaps` are empty,
- * `labels` is empty, `comparisons` is empty, and `strict` checks report no failures.
- * `values` holds missing decisive fields, swapped field values, and unexpected finite numbers.
- * `labels` lists decisive fields whose glossary label tokens are absent, and `comparisons` lists
- * fields whose comparator orientation contradicted the definition.
+ * `passed` is `true` when `polarity` is `'matched'`, `values.missing`, `values.swaps`, and
+ * `values.unexpected` are empty, `labels` is empty, and `comparisons` is empty.
+ * `values` holds missing decisive fields (and omitted rule ids under `detail: 'full'`), swapped
+ * field values, and unexpected finite numbers.
+ * `labels` lists decisive fields (or all fields under `detail: 'full'`) whose glossary label
+ * tokens are absent, and `comparisons` lists fields whose comparator orientation contradicted the
+ * definition.
  */
 export interface ReadbackResult {
 	readonly passed: boolean
@@ -2421,6 +2431,9 @@ export interface NarratorInterface {
 	 * `options.subject` supplies supplementary known field values for swap detection and number
 	 * grounding. `options.labels` controls label verification: if `true`, every decisive field's
 	 * glossary label must appear; if `false`, skips label checks. Default: `true`.
+	 * `options.strict` enables causal-direction checking (`false` by default).
+	 * `options.detail` selects `'line'`, `'reasons'`, or `'full'`; when `'full'`, every account line,
+	 * rule state, and applied-rule count line is required. Default: `'reasons'`.
 	 *
 	 * @param text - The natural-language text to check
 	 * @param definition - The definition the result answers

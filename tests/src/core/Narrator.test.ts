@@ -888,7 +888,10 @@ describe('Narrator', () => {
 			})
 			for (const strategy of ['forward', 'backward'] as const) {
 				const definition = createDeductiveDefinition('d', 'D', [], deductions, { strategy })
-				expect(REASON.reason({}, definition)).toMatchObject({ success: false, derived: [] })
+				expect(createDeductiveReasoner().reason({}, definition)).toMatchObject({
+					success: false,
+					derived: [],
+				})
 				expect(renderAccount(narrator.describe(definition))).toBe('D\nI')
 			}
 		})
@@ -1895,7 +1898,7 @@ describe('Narrator', () => {
 
 	describe('ownership', () => {
 		const path = ['seat', 'free']
-		// Without its validation, which refuses a check that expects a record.
+		// Validate stays off; nested objects inside subject and rules exercise deep ownership.
 		const engine = createReason({
 			validate: false,
 			reasoners: [createLogicalReasoner(), createQuantitativeReasoner(), createSymbolicReasoner()],
@@ -1903,7 +1906,7 @@ describe('Narrator', () => {
 		const logical = createLogicalDefinition('d', 'D', [
 			createRule(
 				'first',
-				[createAtom(path, 'any', ['a', 'b', 'c']), createAtom('kind', 'equals', { deep: [1] })],
+				[createAtom(path, 'any', ['a', 'b', 'c']), createAtom(['kind', 'flag'], 'equals', true)],
 				createAtom('one', 'equals', true),
 			),
 			createRule(
@@ -1923,10 +1926,10 @@ describe('Narrator', () => {
 		const solved = createSymbolicDefinition('s', 'S', [
 			createEquation('e', createVariable('x'), createVariable('y'), 'x'),
 		])
-		const subject = { seat: { free: 'z', cost: 9 }, kind: { deep: [1] } }
+		const subject = { seat: { free: 'z', cost: 9 }, kind: { flag: true, deep: [1] } }
 		const runs = [
 			[logical, subject],
-			[logical, { seat: { free: 'a', cost: 9 }, kind: { deep: [1] } }],
+			[logical, { seat: { free: 'a', cost: 9 }, kind: { flag: true, deep: [1] } }],
 			[logical, { seat: { free: 'a', cost: 'x' } }],
 			[sheet, subject],
 			[sheet, {}],
@@ -3814,8 +3817,23 @@ describe('Narrator', () => {
 					),
 				)
 				const definition = createLogicalDefinition('d', 'Loan', rules)
-				// The reasoner alone, because the engine refuses a definition with no rule.
-				const result = createLogicalReasoner().reason({ n: 1 }, definition)
+				// A synthetic unmet empty-rule result exercises Narrator's 0-of-0 count branch cleanly
+				// because LogicalReasoner refuses empty rules.
+				const result =
+					total === 0
+						? ({
+								reasoning: 'logical',
+								conclusion: 'unmet',
+								rules: [],
+								count: 0,
+								success: true,
+								trace: [],
+								refusals: [],
+								faults: [],
+								repairs: [],
+								defaulted: [],
+							} as const)
+						: createLogicalReasoner().reason({ n: 1 }, definition)
 				const account = narrator.narrate(definition, result)
 				const counted = account.lines.find((line) => / that apply: /u.test(line.text))
 				return [counted?.text, counted?.summary]
@@ -5770,7 +5788,7 @@ describe('Narrator', () => {
 			expect(fabricated.values.unexpected).toEqual([99])
 
 			const extraNumber = narrator.verify('Stay quote: $40.00 (note 777)', definition, result)
-			expect(extraNumber.passed).toBe(true)
+			expect(extraNumber.passed).toBe(false)
 			expect(extraNumber.values.unexpected).toEqual([777])
 		})
 
@@ -7166,7 +7184,7 @@ describe('Narrator', () => {
 
 			const extraText = 'Age policy holds: Applicant age is 25 (extra 999)'
 			expect(cmpNarrator.verify(extraText, cmpDef, cmpRes, { subject: { age: 25 } }).passed).toBe(
-				true,
+				false,
 			)
 			const strictExtra = cmpNarrator.verify(extraText, cmpDef, cmpRes, {
 				subject: { age: 25 },
@@ -7540,7 +7558,7 @@ describe('Narrator', () => {
 
 			const tampered = plainText.replace('(a difference of 4)', '(a difference of 999)')
 			expect(plain.verify(tampered, def, res, { subject })).toMatchObject({
-				passed: true,
+				passed: false,
 				values: { unexpected: [999] },
 			})
 			expect(plain.verify(tampered, def, res, { subject, strict: true })).toMatchObject({
@@ -8893,6 +8911,311 @@ describe('Narrator', () => {
 			expect(renderAccount(partialCountsPlain.narrate(dedOneDef, dedOneRes))).toContain(
 				'Plain derived: 1',
 			)
+		})
+	})
+
+	describe('full detail readback, non-decisive soundness, part-outcome links, and uncapped decisive reasons', () => {
+		it('enforces full-account completeness (berth-004/006), non-decisive flips (berth-008), and Cargo class collision control', () => {
+			const reasoner = createLogicalReasoner()
+			const berthDef = createLogicalDefinition('berth', 'Berth request', [
+				createRule(
+					'member',
+					[createAtom('membership', 'any', ['sailor', 'captain'])],
+					createAtom('known', 'equals', true),
+					{ name: 'Known member' },
+				),
+				createRule('size', [createAtom('length', 'to', 12)], createAtom('fits', 'equals', true), {
+					name: 'Boat size',
+				}),
+				createRule(
+					'cargo-rule',
+					[createAtom('cargoClass', 'equals', 'standard')],
+					createAtom('cleanCargo', 'equals', true),
+					{ name: 'Cargo class' },
+				),
+				createRule(
+					'berth-goal',
+					[
+						createAtom('known', 'equals', true),
+						createAtom('fits', 'equals', true),
+						createAtom('fee', 'to', 40),
+					],
+					createAtom('approved', 'equals', true),
+					{ name: 'Berth approval' },
+				),
+			])
+			const subject = { membership: 'sailor', length: 9, fee: 35, cargoClass: 'hazardous' }
+			const berthRes = reasoner.reason(subject, berthDef)
+			const glossary: Glossary = {
+				labels: {
+					membership: 'membership',
+					length: 'boat length',
+					fee: 'nightly fee',
+					cargoClass: 'Cargo class',
+				},
+				units: { length: 'meters', fee: 'money' },
+				formats: {
+					meters: { style: 'unit', unit: 'meter', unitDisplay: 'short' },
+					money: { style: 'currency', currency: 'USD' },
+				},
+			}
+			const stdNarrator = new Narrator({ glossary })
+			const fullAccountText = renderAccount(stdNarrator.narrate(berthDef, berthRes), {
+				detail: 'full',
+			})
+			const fullProseText = renderProse(stdNarrator.narrate(berthDef, berthRes), stdNarrator, {
+				detail: 'full',
+			})
+			expect(
+				stdNarrator.verify(fullAccountText, berthDef, berthRes, { subject, detail: 'full' }).passed,
+			).toBe(true)
+			expect(
+				stdNarrator.verify(fullProseText, berthDef, berthRes, { subject, detail: 'full' }).passed,
+			).toBe(true)
+			expect(
+				scanAccountNarration(fullAccountText, berthDef, berthRes, {
+					glossary,
+					subject,
+					detail: 'full',
+				}).passed,
+			).toBe(true)
+
+			// berth-004: drop non-decisive rule/field line under detail: 'full'
+			const droppedNonDecisiveRule = fullAccountText
+				.split('\n')
+				.filter((line) => !line.includes('Cargo class'))
+				.join('\n')
+			const droppedRuleVerify = stdNarrator.verify(droppedNonDecisiveRule, berthDef, berthRes, {
+				subject,
+				detail: 'full',
+			})
+			expect(droppedRuleVerify.passed).toBe(false)
+			expect(droppedRuleVerify.values.missing).toContain('cargo-rule')
+			expect(droppedRuleVerify.values.missing).toContain('cargoClass')
+
+			// berth-006: drop non-decisive count line under detail: 'full'
+			const droppedCountLine = fullAccountText
+				.split('\n')
+				.filter((line) => !line.includes('Rules of Berth request that apply'))
+				.join('\n')
+			const droppedCountVerify = stdNarrator.verify(droppedCountLine, berthDef, berthRes, {
+				subject,
+				detail: 'full',
+			})
+			expect(droppedCountVerify.passed).toBe(false)
+			expect(droppedCountVerify.values.missing).toContain('berth')
+
+			// berth-008: flip non-decisive rule to 'met' under both detail unset AND detail: 'full'
+			const flippedNonDecisive = fullAccountText.replace(
+				'Cargo class does not apply',
+				'Cargo class applies',
+			)
+			const flippedUnset = stdNarrator.verify(flippedNonDecisive, berthDef, berthRes, { subject })
+			expect(flippedUnset.passed).toBe(false)
+			expect(flippedUnset.polarity).toBe('ambiguous')
+			const flippedFull = stdNarrator.verify(flippedNonDecisive, berthDef, berthRes, {
+				subject,
+				detail: 'full',
+			})
+			expect(flippedFull.passed).toBe(false)
+			expect(flippedFull.polarity).toBe('ambiguous')
+
+			// Cargo class collision across all 4 registers (especially clause "is satisfied"/"is unsatisfied")
+			for (const register of NARRATOR_REGISTERS) {
+				const regNarrator = new Narrator({ register, glossary })
+				const regFull = renderAccount(regNarrator.narrate(berthDef, berthRes), { detail: 'full' })
+				expect(
+					regNarrator.verify(regFull, berthDef, berthRes, { subject, detail: 'full' }).passed,
+				).toBe(true)
+			}
+
+			// Dropping Cargo class rule while leaving only field mention 'Cargo class is hazardous' fails detail: 'full'
+			const fieldOnlyText = fullAccountText
+				.split('\n')
+				.map((line) =>
+					line.includes('Cargo class does not apply') ? '  Note: Cargo class is hazardous' : line,
+				)
+				.join('\n')
+			const fieldOnlyFull = stdNarrator.verify(fieldOnlyText, berthDef, berthRes, {
+				subject,
+				detail: 'full',
+			})
+			expect(fieldOnlyFull.passed).toBe(false)
+			expect(fieldOnlyFull.values.missing).toContain('cargo-rule')
+
+			// Cue-named field value ('cleared') on a colliding rule/field label must not false-reject when rule is unmet
+			const clearedSubject = { ...subject, cargoClass: 'cleared' }
+			const clearedRes = reasoner.reason(clearedSubject, berthDef)
+			const clearedGlossary: Glossary = {
+				...glossary,
+				senses: { 'cargo-rule': 'breach' },
+			}
+			const clearedNarrator = new Narrator({ register: 'plain', glossary: clearedGlossary })
+			const clearedText = `${renderAccount(clearedNarrator.narrate(berthDef, clearedRes))}\nNote: Cargo class is cleared`
+			expect(
+				clearedNarrator.verify(clearedText, berthDef, clearedRes, { subject: clearedSubject })
+					.passed,
+			).toBe(true)
+		})
+
+		it('recognizes register-specific part-outcome templates while failing closed on bare copula', () => {
+			const reasoner = createQuantitativeReasoner()
+			const def = createQuantitativeDefinition('score', 'Score', [
+				createFactorGroup('g', 'sum', [
+					createFieldFactor('age-factor', 'age', {
+						name: 'Age',
+						transforms: [{ operation: 'multiply', operand: 2 }],
+					}),
+				]),
+			])
+			const subject = { age: 30 }
+			const result = reasoner.reason(subject, def)
+			for (const register of ['plain', 'clause'] as const) {
+				const narrator = new Narrator({ register, glossary: { labels: { age: 'Age' } } })
+				const text = renderAccount(narrator.narrate(def, result))
+				const verified = narrator.verify(text, def, result, { subject })
+				expect(verified.passed).toBe(true)
+				expect(verified.values.swaps).toEqual([])
+			}
+			const plainNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { age: 'Age' } },
+			})
+			const prose = renderProse(plainNarrator.narrate(def, result), plainNarrator)
+			expect(plainNarrator.verify(prose, def, result, { subject }).passed).toBe(true)
+
+			const namedDef = createQuantitativeDefinition('age-total', 'Age', [
+				createFactorGroup('g', 'sum', [
+					createFieldFactor('age-factor', 'age', {
+						name: 'Age',
+						transforms: [{ operation: 'multiply', operand: 2 }],
+					}),
+				]),
+			])
+			const namedRes = reasoner.reason(subject, namedDef)
+			const namedPlain = new Narrator({
+				register: 'plain',
+				glossary: { labels: { age: 'Age' } },
+				variants: { 'result.value': ['The result for {{name}} is {{value}}'] },
+			})
+			const namedAccountText = renderAccount(namedPlain.narrate(namedDef, namedRes))
+			expect(namedAccountText).toContain('The result for Age is 60')
+			expect(namedAccountText).toContain('Factor Age gives 60')
+			const namedVerified = namedPlain.verify(namedAccountText, namedDef, namedRes, { subject })
+			expect(namedVerified.passed).toBe(true)
+			expect(namedVerified.values.swaps).toEqual([])
+			expect(
+				namedPlain.verify('The result for Age is 60. Age is 30.', namedDef, namedRes, { subject })
+					.passed,
+			).toBe(true)
+
+			// Fail-closed guard: bare copula 'Age is 60' must still flag swap even with custom template
+			const copulaNarrator = new Narrator({
+				glossary: { labels: { age: 'Age' } },
+				lexicon: { frames: { 'worksheet.factor': '{{name}} is {{value}}' } },
+			})
+			const badCopula = copulaNarrator.verify(
+				'The result for Score is 60: Age is 60',
+				def,
+				result,
+				{
+					subject,
+				},
+			)
+			expect(badCopula.passed).toBe(false)
+			expect(badCopula.values.swaps.length).toBeGreaterThan(0)
+		})
+
+		it('renders all decisive reasons uncapped by default while honoring explicit limits.reasons', () => {
+			const reasoner = createLogicalReasoner()
+			const def = createLogicalDefinition('six', 'Six check', [
+				createRule(
+					'sub',
+					[
+						createAtom('a', 'from', 1),
+						createAtom('b', 'from', 1),
+						createAtom('c', 'from', 1),
+						createAtom('d', 'from', 1),
+						createAtom('e', 'from', 1),
+						createAtom('f', 'from', 1),
+					],
+					createAtom('subOk', 'equals', true),
+					{ name: 'Sub check' },
+				),
+				createRule(
+					'goal',
+					[
+						createAtom('subOk', 'equals', true),
+						createAtom('g', 'from', 1),
+						createAtom('h', 'from', 1),
+						createAtom('i', 'from', 1),
+						createAtom('j', 'from', 1),
+					],
+					createAtom('approved', 'equals', true),
+					{ name: 'Goal check' },
+				),
+			])
+			const subject = { a: 2, b: 2, c: 2, d: 2, e: 2, f: 2, g: 2, h: 2, i: 2, j: 2 }
+			const result = reasoner.reason(subject, def)
+			const uncapped = new Narrator()
+			const uncappedAccount = uncapped.narrate(def, result)
+			const uncappedLineText = renderAccount(uncappedAccount, { detail: 'line' })
+			expect(uncappedLineText).not.toContain('more')
+			expect(uncappedLineText).toContain('f is 2')
+			expect(uncappedLineText).toContain('j is 2')
+			expect(uncappedAccount.lines[0]?.lines[0]?.summary).not.toContain('more')
+			expect(uncappedAccount.lines[0]?.lines[0]?.summary).toContain('f is 2')
+			expect(uncapped.verify(uncappedLineText, def, result, { subject }).passed).toBe(true)
+
+			const capped = new Narrator({ lexicon: { limits: { reasons: 4 } } })
+			const cappedAccount = capped.narrate(def, result)
+			const cappedLineText = renderAccount(cappedAccount, { detail: 'line' })
+			expect(cappedLineText).toContain('1 more')
+			expect(cappedAccount.lines[0]?.lines[0]?.summary).toContain('2 more')
+		})
+
+		it('passes full-detail account and prose readback when a non-decisive met rule uses a range check', () => {
+			const reasoner = createLogicalReasoner()
+			const def = createLogicalDefinition('release', 'Shipment release', [
+				createRule(
+					'thermal',
+					[createAtom('temperature', 'between', [2, 8])],
+					createAtom('thermalOk', 'equals', true),
+					{ name: 'Thermal band' },
+				),
+				createRule(
+					'load',
+					[createAtom('weight', 'to', 18000)],
+					createAtom('loadOk', 'equals', true),
+					{ name: 'Weight ceiling' },
+				),
+				createRule(
+					'goal',
+					[createAtom('thermalOk', 'equals', true), createAtom('loadOk', 'equals', true)],
+					createAtom('released', 'equals', true),
+					{ name: 'Shipment release' },
+				),
+			])
+			const subject = { temperature: 4.2, weight: 23334 }
+			const result = reasoner.reason(subject, def)
+			const narrator = new Narrator()
+			const account = narrator.narrate(def, result)
+			const fullAccountText = renderAccount(account, { detail: 'full' })
+			const fullProseText = renderProse(account, narrator, { detail: 'full', layout: 'sentence' })
+
+			expect(narrator.verify(fullAccountText, def, result, { subject }).passed).toBe(true)
+			expect(
+				narrator.verify(fullAccountText, def, result, { subject, detail: 'full' }).passed,
+			).toBe(true)
+			expect(narrator.verify(fullProseText, def, result, { subject }).passed).toBe(true)
+			expect(narrator.verify(fullProseText, def, result, { subject, detail: 'full' }).passed).toBe(
+				true,
+			)
+
+			const wrongBounds = fullAccountText.replace('2 to 8', '2 to 99')
+			const wrongCheck = narrator.verify(wrongBounds, def, result, { subject, detail: 'full' })
+			expect(wrongCheck.passed).toBe(false)
+			expect(wrongCheck.values.missing).toContain('temperature')
 		})
 	})
 })

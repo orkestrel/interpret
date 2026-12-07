@@ -199,6 +199,7 @@ export function scanAccountNarration(
 		subject: resolved.subject,
 		labels: resolved.labels,
 		strict: resolved.strict,
+		detail: resolved.detail,
 	})
 	const narrator = new Narrator(narratorOptions)
 	return narrator.verify(text, definition, result, verifyOptions)

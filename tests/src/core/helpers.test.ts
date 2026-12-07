@@ -3892,6 +3892,53 @@ describe('natural-language U2b helpers', () => {
 			'No total for Loan, because Deposit had to apply and did not.',
 		)
 
+		const berthDef = createLogicalDefinition('berth', 'Berth request', [
+			createRule(
+				'member',
+				[createAtom('membership', 'any', ['sailor', 'captain'])],
+				createAtom('known', 'equals', true),
+				{ name: 'Known member' },
+			),
+			createRule('size', [createAtom('length', 'to', 12)], createAtom('fits', 'equals', true), {
+				name: 'Boat size',
+			}),
+			createRule(
+				'berth-goal',
+				[
+					createAtom('known', 'equals', true),
+					createAtom('fits', 'equals', true),
+					createAtom('fee', 'to', 40),
+				],
+				createAtom('approved', 'equals', true),
+				{ name: 'Berth approval' },
+			),
+		])
+		const berthSubject = { membership: 'sailor', length: 9, fee: 35 }
+		const berthRes = createLogicalReasoner().reason(berthSubject, berthDef)
+		const berthNarrator = createNarrator({
+			glossary: {
+				labels: { membership: 'membership', length: 'boat length', fee: 'nightly fee' },
+				units: { length: 'meters', fee: 'money' },
+				formats: {
+					meters: { style: 'unit', unit: 'meter', unitDisplay: 'short' },
+					money: { style: 'currency', currency: 'USD' },
+				},
+			},
+		})
+		const berthLineProse = renderProse(berthNarrator.narrate(berthDef, berthRes), berthNarrator, {
+			detail: 'line',
+		})
+		expect(berthLineProse).toContain(
+			'Known member applies (membership is sailor, which is one of sailor or captain)',
+		)
+		expect(berthLineProse).toContain(
+			'Boat size applies (boat length is 9 m, which is at most 12 m)',
+		)
+		expect(berthLineProse).not.toMatch(/Known member applies because/)
+		expect(
+			berthNarrator.verify(berthLineProse, berthDef, berthRes, { subject: berthSubject }).passed,
+		).toBe(true)
+
 		expect(punctuateSentence('  hello  ', '.')).toBe('hello.')
 		expect(punctuateSentence('hello?', '.')).toBe('hello?')
 		expect(punctuateSentence('   ', '.')).toBe('')

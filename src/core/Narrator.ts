@@ -196,7 +196,6 @@ import {
 	renderQuoted,
 	renderRefusal,
 	resolveAgreementNumber,
-	resolveCountFrame,
 	resolveFormatters,
 	resolveGlossary,
 	resolveLexicon,
@@ -265,11 +264,13 @@ export class Narrator implements NarratorInterface {
 	readonly #minimal: boolean
 	readonly #explicitVariants: ReadonlySet<string>
 	readonly #explicitFrames: ReadonlySet<string>
+	readonly #explicitReasonsLimit: boolean
 	readonly #explicitCounts: ReadonlyMap<CountKey, ReadonlySet<Intl.LDMLPluralRule>>
 	readonly #formatters: ReadonlyMap<string, NarratorFormatter>
 	readonly #formats: ReadonlyMap<string, Intl.NumberFormat>
 	readonly #plain: Intl.NumberFormat
 	readonly #percent: Intl.NumberFormat
+	readonly #plural: Intl.PluralRules
 	readonly #every: Intl.ListFormat
 	readonly #either: Intl.ListFormat
 	readonly #units: ReadonlySet<string>
@@ -278,6 +279,24 @@ export class Narrator implements NarratorInterface {
 	readonly #normalizer = new Normalizer()
 	readonly #cues: Readonly<Record<CheckState, readonly string[]>>
 	readonly #links: readonly string[]
+	readonly #forwardLinkPhrases: readonly string[]
+	readonly #partOutcomeShapes: ReadonlyArray<readonly [prefix: string, joiner: string]>
+	readonly #comparisonCandidates: ReadonlyArray<{
+		readonly phrase: string
+		readonly family: 'upper' | 'lower' | 'inside' | 'outside'
+	}>
+	readonly #phrasePatterns: ReadonlyMap<
+		string,
+		{ readonly words: readonly string[]; readonly ascii: boolean; readonly pattern: RegExp }
+	>
+	readonly #rangePrefixPattern: RegExp = new RegExp(
+		`^\\s*(?:of\\s+)?[-−]?(?:${READBACK_CURRENCY_PREFIX})?\\s*$`,
+		'i',
+	)
+	readonly #currencySuffixPattern: RegExp = new RegExp(
+		`\\s*[+−-]?\\s*(?:${READBACK_CURRENCY_PREFIX}\\s*)?[+−-]?\\s*$`,
+		'i',
+	)
 	readonly #family: FamilyNarratorInterface
 
 	constructor(options?: NarratorOptions) {
@@ -327,6 +346,7 @@ export class Narrator implements NarratorInterface {
 		this.#explicitFrames = new Set(
 			validLexicon?.frames === undefined ? [] : Object.keys(validLexicon.frames),
 		)
+		this.#explicitReasonsLimit = validLexicon?.limits?.reasons !== undefined
 		const ownedVariants =
 			resolved.variants === undefined ? undefined : attempt(() => cloneJSONValue(resolved.variants))
 		const validVariants =
@@ -393,11 +413,16 @@ export class Narrator implements NarratorInterface {
 		)
 		this.#plain = new Intl.NumberFormat(this.#locale, DEFAULT_FORMATS.plain)
 		this.#percent = new Intl.NumberFormat(this.#locale, DEFAULT_FORMATS.percent)
+		this.#plural = new Intl.PluralRules(this.#locale)
 		this.#every = new Intl.ListFormat(this.#locale, { type: 'conjunction' })
 		this.#either = new Intl.ListFormat(this.#locale, { type: 'disjunction' })
 		this.#units = new Set([...this.#formats.keys(), ...this.#formatters.keys()])
 		this.#cues = collectActiveCues(this.#lexicon, this.#glossary)
 		this.#links = collectActiveLinks(this.#lexicon)
+		this.#forwardLinkPhrases = Object.freeze(this.#buildForwardLinkPhrases())
+		this.#partOutcomeShapes = Object.freeze(this.#buildPartOutcomeShapes())
+		this.#comparisonCandidates = Object.freeze(this.#collectComparisonCandidates())
+		this.#phrasePatterns = this.#compileLexiconPhrases()
 		this.#family = new FamilyNarrator(this, {
 			lexicon: this.#lexicon,
 			glossary: this.#glossary,
@@ -533,17 +558,23 @@ export class Narrator implements NarratorInterface {
 		const subject = resolved.subject
 		const checkLabels = resolved.labels
 		const strict = resolved.strict === true
+		const full = resolved.detail === 'full'
 		const normalized = this.#normalizeReadback(text)
 		const account = this.narrate(definition, result)
 		const singleLine = !normalized.includes('\n')
-		const fields = this.#collectReadbackFields(definition, result, account, subject, singleLine)
+		const fields = this.#collectReadbackFields(
+			definition,
+			result,
+			account,
+			subject,
+			singleLine,
+			full,
+		)
 		const numbers = this.#scanReadbackNumbers(normalized)
 		const grounded = this.#collectGroundedNumbers(definition, result, account, fields, subject)
 		const partOutcomes = this.#collectPartOutcomes(definition, result)
-		const partNames = [
-			account.name,
-			...this.#collectChildPartNames(definition, result, account.name),
-		]
+		const childPartNames = this.#collectChildPartNames(definition, result, account.name)
+		const partNames = [account.name, ...childPartNames]
 		const rootScopes = extractReadbackScopes(normalized)
 		const unitScopes = this.#collectReadbackUnitScopes(rootScopes)
 		const ownerOf = this.#buildScopeOwnerLookup(unitScopes, normalized.length)
@@ -567,6 +598,14 @@ export class Narrator implements NarratorInterface {
 		const phrases = [...rawPhrases, ...headPhrases]
 		const mentions = scanReadbackMentions(normalized, phrases)
 		const claims = collectAccountClaims(account)
+		const scoped = this.#collectScopedAnchorClaims(
+			normalized,
+			unitScopes,
+			fields,
+			numbers,
+			mentions,
+			ownerOf,
+		)
 		const basePolarity = this.#readPolarity(
 			normalized,
 			definition,
@@ -577,6 +616,7 @@ export class Narrator implements NarratorInterface {
 			unitScopes,
 			mentions,
 			ownerOf,
+			childPartNames,
 		)
 		const swaps = this.#collectSwappedValues(
 			normalized,
@@ -586,6 +626,7 @@ export class Narrator implements NarratorInterface {
 			mentions,
 			ownerOf,
 			partOutcomes,
+			scoped,
 		)
 		const missing = this.#collectMissingValues(
 			normalized,
@@ -598,6 +639,8 @@ export class Narrator implements NarratorInterface {
 			unitScopes,
 			ownerOf,
 			partOutcomes,
+			scoped,
+			full,
 		)
 		const comparisons = this.#collectComparisonContradictions(
 			normalized,
@@ -620,7 +663,7 @@ export class Narrator implements NarratorInterface {
 			swaps.length === 0 &&
 			labels.length === 0 &&
 			comparisons.length === 0 &&
-			(!strict || unexpected.length === 0)
+			unexpected.length === 0
 		return {
 			passed,
 			polarity,
@@ -675,7 +718,7 @@ export class Narrator implements NarratorInterface {
 	#resolveExplicitCountFrame(key: CountKey, count: number): string | undefined {
 		const categories = this.#explicitCounts.get(key)
 		if (categories === undefined) return undefined
-		const selected = attempt(() => new Intl.PluralRules(this.#locale).select(count))
+		const selected = attempt(() => this.#plural.select(count))
 		const category = isSuccess(selected) ? selected.value : 'other'
 		const table = this.#lexicon.counts[key]
 		if (categories.has(category)) return table[category]
@@ -695,12 +738,22 @@ export class Narrator implements NarratorInterface {
 		const explicitFrameTemplate = this.#explicitFrames.has(key)
 			? findWord(this.#lexicon.frames, key)
 			: undefined
-		const registerCountTemplate =
+		const registerCountTable = this.#lexicon.counts[key]
+		const useRegisterCount =
 			this.#register !== 'standard' &&
 			!this.#explicitFrames.has(key) &&
-			Object.keys(this.#lexicon.counts[key]).length > 0
-				? resolveCountFrame(key, count, this.#lexicon, this.#locale)
-				: undefined
+			Object.keys(registerCountTable).length > 0
+		const selectedRegisterCount = useRegisterCount
+			? attempt(() => this.#plural.select(count))
+			: undefined
+		const registerCountTemplate =
+			selectedRegisterCount === undefined
+				? undefined
+				: (registerCountTable[
+						isSuccess(selectedRegisterCount) ? selectedRegisterCount.value : 'other'
+					] ??
+					registerCountTable.other ??
+					this.#lexicon.frames[key])
 		const template =
 			findWord(this.#glossary.templates, key) ??
 			explicitVariantTemplate ??
@@ -1618,11 +1671,17 @@ export class Narrator implements NarratorInterface {
 		const name = named.text
 		const text = this.#line('rule.settled', { name, verdict }, ordinal)
 		if (reasons.length === 0) return { text, summary: text, gaps: named.gaps }
+		const citedLexicon = this.#explicitReasonsLimit
+			? this.#lexicon
+			: {
+					joins: this.#lexicon.joins,
+					limits: { list: this.#lexicon.limits.list, reasons: Infinity },
+				}
 		const cited = renderCitedReasons(
 			reasons.flatMap((reason, index) =>
 				this.#writeReason(reason, context, ordinal + index, required.has(reason.result)),
 			),
-			this.#lexicon,
+			citedLexicon,
 			(count) => this.#writeMore(count),
 		)
 		return {
@@ -1658,7 +1717,13 @@ export class Narrator implements NarratorInterface {
 					)
 		})
 		if (facts.length === 0) return this.#writeSettled(rule, context, ordinal)
-		const cited = renderCitedReasons(facts, this.#lexicon, (count) => this.#writeMore(count))
+		const citedLexicon = this.#explicitReasonsLimit
+			? this.#lexicon
+			: {
+					joins: this.#lexicon.joins,
+					limits: { list: this.#lexicon.limits.list, reasons: Infinity },
+				}
+		const cited = renderCitedReasons(facts, citedLexicon, (count) => this.#writeMore(count))
 		return {
 			text: this.#line('reason.rule', { name: named.text, verdict, reasons: cited.text }, ordinal),
 			gaps: [...named.gaps, ...cited.gaps],
@@ -2896,6 +2961,7 @@ export class Narrator implements NarratorInterface {
 		account: Account,
 		subject: Subject | undefined,
 		singleLine: boolean,
+		full = false,
 	): readonly ReadbackField[] {
 		const authoredMessages = this.#collectAuthoredFindingIds(result)
 		const decisiveObservations = [
@@ -2906,6 +2972,7 @@ export class Narrator implements NarratorInterface {
 				authoredMessages,
 				singleLine,
 				undefined,
+				full,
 			),
 			...this.#collectSymbolicSolutionObservations(definition, result),
 			...this.#collectDeductiveKeyObservations(definition, result),
@@ -2971,9 +3038,10 @@ export class Narrator implements NarratorInterface {
 		authoredMessages: ReadonlySet<string>,
 		singleLine: boolean,
 		insideAuthoredFinding: boolean | undefined,
+		full = false,
 	): readonly ReadbackObservation[] {
 		return lines
-			.filter((line) => line.decisive)
+			.filter((line) => full || line.decisive)
 			.flatMap((line) => {
 				const inAuthored =
 					insideAuthoredFinding === true ||
@@ -2988,6 +3056,7 @@ export class Narrator implements NarratorInterface {
 						authoredMessages,
 						singleLine,
 						inAuthored,
+						full,
 					),
 				]
 			})
@@ -3606,20 +3675,23 @@ export class Narrator implements NarratorInterface {
 		unitScopes: readonly ReadbackScope[],
 		ownerOf: Int32Array,
 		partOutcomes: ReadonlyMap<string, readonly number[]>,
+		scoped: ReadonlyArray<{
+			readonly unitIndex: number
+			readonly unit: ReadbackScope
+			readonly anchors: ReadonlyArray<TextSpan & { readonly fieldEntry: ReadbackField }>
+			readonly numbers: readonly ReadNumber[]
+			readonly directClaims: ReadonlyArray<{
+				readonly anchor: TextSpan & { readonly fieldEntry: ReadbackField }
+				readonly number: ReadNumber
+			}>
+		}>,
+		full: boolean,
 	): readonly FieldPath[] {
-		const scoped = this.#collectScopedAnchorClaims(
-			normalized,
-			unitScopes,
-			fields,
-			numbers,
-			mentions,
-			ownerOf,
-		)
 		const claimedOwnerByNumber = new Map<ReadNumber, string>()
 		for (const scope of scoped) {
 			for (const claim of scope.directClaims) {
 				if (
-					this.#isColonPartOutcome(
+					this.#isPartOutcomeLink(
 						normalized,
 						claim.anchor,
 						claim.number,
@@ -3643,15 +3715,15 @@ export class Narrator implements NarratorInterface {
 				const present = isFiniteNumber(entry.expected)
 					? numbers.some((number) => matchesFieldNumber(number, entry)) ||
 						entry.texts.some((text) =>
-							findPhraseSpans(normalized, text).some(
+							this.#findPhraseSpans(normalized, text).some(
 								(span) =>
 									!isNegativeExpected ||
 									/[-−]/.test(normalized.slice(Math.max(0, span.start - 2), span.end)),
 							),
 						)
-					: entry.texts.some((text) => findPhraseSpans(normalized, text).length > 0) ||
+					: entry.texts.some((text) => this.#findPhraseSpans(normalized, text).length > 0) ||
 						(isBoolean(entry.expected) &&
-							findPhraseSpans(normalized, String(entry.expected)).length > 0)
+							this.#findPhraseSpans(normalized, String(entry.expected)).length > 0)
 				return present ? [] : [entry.field]
 			}
 			const mentionOwners = new Set(fieldMentions.map((mention) => ownerOf[mention.start] ?? -1))
@@ -3672,7 +3744,7 @@ export class Narrator implements NarratorInterface {
 				})
 			const textMatch =
 				entry.texts.some((text) =>
-					findPhraseSpans(normalized, text).some(
+					this.#findPhraseSpans(normalized, text).some(
 						(span) =>
 							mentionOwners.has(ownerOf[span.start] ?? -1) &&
 							(!isNegativeExpected ||
@@ -3680,7 +3752,7 @@ export class Narrator implements NarratorInterface {
 					),
 				) ||
 				(isBoolean(entry.expected) &&
-					findPhraseSpans(normalized, String(entry.expected)).some((span) =>
+					this.#findPhraseSpans(normalized, String(entry.expected)).some((span) =>
 						mentionOwners.has(ownerOf[span.start] ?? -1),
 					))
 			return numericMatch || textMatch ? [] : [entry.field]
@@ -3697,7 +3769,7 @@ export class Narrator implements NarratorInterface {
 						totalExpected.numbers.some((formattedValue) => matchesTolerance(value, formattedValue)))
 				)
 			}) ||
-			findPhraseSpans(normalized, totalExpected.text).some(
+			this.#findPhraseSpans(normalized, totalExpected.text).some(
 				(span) =>
 					!isNegativeTotal || /[-−]/.test(normalized.slice(Math.max(0, span.start - 2), span.end)),
 			)
@@ -3706,10 +3778,25 @@ export class Narrator implements NarratorInterface {
 			: missingFields.some((field) => formatField(field) === definition.id)
 				? missingFields
 				: [definition.id, ...missingFields]
-		const claims = collectAccountClaims(account)
-		const compositeRanges = claims.flatMap((lower) => {
+		const scopedClaims = this.#collectRuleScopedClaims(account)
+		const mentionedRuleIds = new Set(
+			scopedClaims.flatMap((entry) => {
+				if (entry.ruleId === undefined) return []
+				const ruleName = this.#findDefinitionRuleName(definition, { rule: entry.ruleId })
+				if (ruleName === undefined) return []
+				const lower = ruleName.trim().toLowerCase()
+				return mentions.some((mention) => mention.phrase.id?.trim().toLowerCase() === lower)
+					? [entry.ruleId]
+					: []
+			}),
+		)
+		const activeClaims = scopedClaims.filter(
+			(entry) =>
+				entry.claim.decisive || (entry.ruleId !== undefined && mentionedRuleIds.has(entry.ruleId)),
+		)
+		const compositeRanges = activeClaims.flatMap((lowerEntry) => {
+			const lower = lowerEntry.claim
 			if (
-				!lower.decisive ||
 				lower.field === undefined ||
 				lower.comparison !== 'from' ||
 				lower.state !== 'met' ||
@@ -3719,120 +3806,214 @@ export class Narrator implements NarratorInterface {
 			}
 			const minVal = lower.expected
 			const lowerField = lower.field
-			return claims.flatMap((upper) =>
-				!upper.decisive || !matchesIntervalPair(lower, upper) || !isFiniteNumber(upper.expected)
+			return activeClaims.flatMap((upperEntry) => {
+				const upper = upperEntry.claim
+				return upperEntry.ruleId !== lowerEntry.ruleId ||
+					!matchesIntervalPair(lower, upper) ||
+					!isFiniteNumber(upper.expected)
 					? []
 					: [
 							{
 								field: lowerField,
 								minimum: minVal,
 								maximum: upper.expected,
+								ruleId: lowerEntry.ruleId,
+								decisive: lower.decisive && upper.decisive,
 							},
-						],
-			)
-		})
-		const authoredRanges = claims.flatMap((claim) =>
-			claim.field !== undefined &&
-			claim.decisive &&
-			(claim.comparison === 'between' || claim.comparison === 'outside') &&
-			(claim.state === 'met' || claim.state === 'unmet') &&
-			isArray(claim.expected) &&
-			claim.expected.length === 2 &&
-			isFiniteNumber(claim.expected[0]) &&
-			isFiniteNumber(claim.expected[1])
-				? [{ field: claim.field, minimum: claim.expected[0], maximum: claim.expected[1] }]
-				: [],
-		)
-		const rangeClaims = [...compositeRanges, ...authoredRanges]
-		if (rangeClaims.length === 0) return afterTotal
-		const rangePhrases = [
-			'between',
-			'outside',
-			this.#lexicon.comparisons.between.holds,
-			this.#lexicon.comparisons.between.fails,
-			this.#lexicon.comparisons.outside.holds,
-			this.#lexicon.comparisons.outside.fails,
-		]
-			.map((phrase) => phrase.trim().replace(/^is\s+/i, ''))
-			.filter((phrase) => phrase.length > 0)
-		const claimsByKey = new Map<
-			string,
-			Array<{ readonly field: FieldPath; readonly minimum: number; readonly maximum: number }>
-		>()
-		for (const rangeClaim of rangeClaims) {
-			const key = formatField(rangeClaim.field)
-			const bucket = claimsByKey.get(key)
-			if (bucket === undefined) claimsByKey.set(key, [rangeClaim])
-			else bucket.push(rangeClaim)
-		}
-		const wrongRangeBounds: FieldPath[] = []
-		for (const [key, fieldClaims] of claimsByKey) {
-			const firstClaim = fieldClaims[0]
-			if (firstClaim === undefined) continue
-			if (afterTotal.some((existing) => formatField(existing) === key)) continue
-			const ownerIndices = new Set(
-				mentions
-					.filter(
-						(mention) =>
-							mention.phrase.field !== undefined && formatField(mention.phrase.field) === key,
-					)
-					.map((mention) => ownerOf[mention.start] ?? -1),
-			)
-			const wrongBoundInScope = [...ownerIndices].some((ownerIndex) => {
-				const unit = unitScopes[ownerIndex]
-				if (unit === undefined) return false
-				const unitText = this.#maskUnitText(normalized, unit, ownerIndex, ownerOf)
-				const scopeNumbers = numbers.filter(
-					(entry) => entry.value !== undefined && ownerOf[entry.start] === ownerIndex,
-				)
-				return rangePhrases.some((phrase) =>
-					findPhraseSpans(unitText, phrase).some((span) => {
-						const absEnd = unit.start + span.end
-						const firstNum = scopeNumbers.find((entry) => entry.start >= absEnd)
-						if (firstNum === undefined || firstNum.value === undefined) return false
-						const prefixPattern = new RegExp(
-							`^\\s*(?:of\\s+)?[-−]?(?:${READBACK_CURRENCY_PREFIX})?\\s*$`,
-							'i',
-						)
-						if (!prefixPattern.test(normalized.slice(absEnd, firstNum.start))) {
-							return false
-						}
-						const secondNum = scopeNumbers.find((entry) => entry.start >= firstNum.end)
-						if (secondNum === undefined || secondNum.value === undefined) return false
-						if (!this.#matchesRangeSeparator(normalized.slice(firstNum.end, secondNum.start))) {
-							return false
-						}
-						return !fieldClaims.some((rangeClaim) => {
-							const matchesMin =
-								matchesTolerance(
-									firstNum.value ?? 0,
-									rangeClaim.minimum,
-									firstNum.percent === true,
-								) ||
-								matchesTolerance(
-									secondNum.value ?? 0,
-									rangeClaim.minimum,
-									secondNum.percent === true,
-								)
-							const matchesMax =
-								matchesTolerance(
-									firstNum.value ?? 0,
-									rangeClaim.maximum,
-									firstNum.percent === true,
-								) ||
-								matchesTolerance(
-									secondNum.value ?? 0,
-									rangeClaim.maximum,
-									secondNum.percent === true,
-								)
-							return matchesMin && matchesMax
-						})
-					}),
-				)
+						]
 			})
-			if (wrongBoundInScope) wrongRangeBounds.push(firstClaim.field)
+		})
+		const authoredRanges = activeClaims.flatMap((entry) => {
+			const claim = entry.claim
+			return claim.field !== undefined &&
+				(claim.comparison === 'between' || claim.comparison === 'outside') &&
+				(claim.state === 'met' || claim.state === 'unmet') &&
+				isArray(claim.expected) &&
+				claim.expected.length === 2 &&
+				isFiniteNumber(claim.expected[0]) &&
+				isFiniteNumber(claim.expected[1])
+				? [
+						{
+							field: claim.field,
+							minimum: claim.expected[0],
+							maximum: claim.expected[1],
+							ruleId: entry.ruleId,
+							decisive: claim.decisive,
+						},
+					]
+				: []
+		})
+		const rangeClaims = [...compositeRanges, ...authoredRanges]
+		const wrongRangeBounds: FieldPath[] = []
+		if (rangeClaims.length > 0) {
+			const rangePhrases = [
+				'between',
+				'outside',
+				this.#lexicon.comparisons.between.holds,
+				this.#lexicon.comparisons.between.fails,
+				this.#lexicon.comparisons.outside.holds,
+				this.#lexicon.comparisons.outside.fails,
+			]
+				.map((phrase) => phrase.trim().replace(/^is\s+/i, ''))
+				.filter((phrase) => phrase.length > 0)
+			const claimsByKey = new Map<
+				string,
+				Array<{
+					readonly field: FieldPath
+					readonly minimum: number
+					readonly maximum: number
+					readonly ruleId: string | undefined
+					readonly decisive: boolean
+				}>
+			>()
+			for (const rangeClaim of rangeClaims) {
+				const key = formatField(rangeClaim.field)
+				const bucket = claimsByKey.get(key)
+				if (bucket === undefined) claimsByKey.set(key, [rangeClaim])
+				else bucket.push(rangeClaim)
+			}
+			for (const [key, fieldClaims] of claimsByKey) {
+				const firstClaim = fieldClaims[0]
+				if (firstClaim === undefined) continue
+				if (afterTotal.some((existing) => formatField(existing) === key)) continue
+				const ownerIndices = new Set(
+					mentions
+						.filter(
+							(mention) =>
+								mention.phrase.field !== undefined && formatField(mention.phrase.field) === key,
+						)
+						.map((mention) => ownerOf[mention.start] ?? -1),
+				)
+				const wrongBoundInScope = [...ownerIndices].some((ownerIndex) => {
+					const unit = unitScopes[ownerIndex]
+					if (unit === undefined) return false
+					const scopedFieldClaims = fieldClaims.filter(
+						(rangeClaim) =>
+							rangeClaim.decisive ||
+							this.#unitMentionsRule(definition, mentions, ownerOf, ownerIndex, rangeClaim.ruleId),
+					)
+					const activeFieldClaims = scopedFieldClaims.length > 0 ? scopedFieldClaims : fieldClaims
+					if (activeFieldClaims.length === 0) return false
+					const unitText = this.#maskUnitText(normalized, unit, ownerIndex, ownerOf)
+					const scopeNumbers = numbers.filter(
+						(entry) => entry.value !== undefined && ownerOf[entry.start] === ownerIndex,
+					)
+					return rangePhrases.some((phrase) =>
+						this.#findPhraseSpans(unitText, phrase).some((span) => {
+							const absEnd = unit.start + span.end
+							const firstNum = scopeNumbers.find((entry) => entry.start >= absEnd)
+							if (firstNum === undefined || firstNum.value === undefined) return false
+							if (!this.#rangePrefixPattern.test(normalized.slice(absEnd, firstNum.start))) {
+								return false
+							}
+							const secondNum = scopeNumbers.find((entry) => entry.start >= firstNum.end)
+							if (secondNum === undefined || secondNum.value === undefined) return false
+							if (!this.#matchesRangeSeparator(normalized.slice(firstNum.end, secondNum.start))) {
+								return false
+							}
+							return !activeFieldClaims.some((rangeClaim) => {
+								const matchesMin =
+									matchesTolerance(
+										firstNum.value ?? 0,
+										rangeClaim.minimum,
+										firstNum.percent === true,
+									) ||
+									matchesTolerance(
+										secondNum.value ?? 0,
+										rangeClaim.minimum,
+										secondNum.percent === true,
+									)
+								const matchesMax =
+									matchesTolerance(
+										firstNum.value ?? 0,
+										rangeClaim.maximum,
+										firstNum.percent === true,
+									) ||
+									matchesTolerance(
+										secondNum.value ?? 0,
+										rangeClaim.maximum,
+										secondNum.percent === true,
+									)
+								return matchesMin && matchesMax
+							})
+						}),
+					)
+				})
+				if (wrongBoundInScope) wrongRangeBounds.push(firstClaim.field)
+			}
 		}
-		return [...afterTotal, ...wrongRangeBounds]
+		const baseMissing = [...afterTotal, ...wrongRangeBounds]
+		if (!full) return baseMissing
+		const missingRules = this.#collectMissingFullRules(
+			definition,
+			result,
+			account,
+			normalized,
+			fields,
+			mentions,
+			unitScopes,
+			ownerOf,
+		)
+		const existingKeys = new Set(baseMissing.map((field) => formatField(field)))
+		return [
+			...baseMissing,
+			...missingRules.filter((ruleId) => !existingKeys.has(formatField(ruleId))),
+		]
+	}
+
+	#unitMentionsRule(
+		definition: AccountDefinition,
+		mentions: readonly ReadbackMention[],
+		ownerOf: Int32Array,
+		ownerIndex: number,
+		ruleId: string | undefined,
+	): boolean {
+		if (ruleId === undefined) return false
+		const ruleName = this.#findDefinitionRuleName(definition, { rule: ruleId })
+		if (ruleName === undefined) return false
+		const lower = ruleName.trim().toLowerCase()
+		return mentions.some(
+			(mention) =>
+				mention.phrase.id?.trim().toLowerCase() === lower && ownerOf[mention.start] === ownerIndex,
+		)
+	}
+
+	#collectRuleScopedClaims(
+		account: Account,
+	): ReadonlyArray<{ readonly ruleId: string | undefined; readonly claim: AccountClaim }> {
+		const entries: Array<{ readonly ruleId: string | undefined; readonly claim: AccountClaim }> = []
+		const stack: Array<{
+			readonly line: AccountLine
+			readonly decisive: boolean
+			readonly ruleId: string | undefined
+		}> = account.lines
+			.map((line) => ({ line, decisive: line.decisive, ruleId: line.source.rule }))
+			.toReversed()
+		while (stack.length > 0) {
+			const current = stack.pop()
+			if (current === undefined) continue
+			const { line, decisive, ruleId } = current
+			const activeRuleId = line.source.rule ?? ruleId
+			if (line.source.check !== undefined) {
+				const lineClaims = collectAccountClaims({
+					id: account.id,
+					name: account.name,
+					lines: [{ ...line, decisive, lines: [] }],
+				})
+				for (const claim of lineClaims) entries.push({ ruleId: activeRuleId, claim })
+			}
+			for (let index = line.lines.length - 1; index >= 0; index -= 1) {
+				const child = line.lines[index]
+				if (child !== undefined) {
+					stack.push({
+						line: child,
+						decisive: decisive && child.decisive,
+						ruleId: activeRuleId,
+					})
+				}
+			}
+		}
+		return entries
 	}
 
 	#findVerdictTotal(
@@ -3868,6 +4049,16 @@ export class Narrator implements NarratorInterface {
 		mentions: readonly ReadbackMention[],
 		ownerOf: Int32Array,
 		partOutcomes: ReadonlyMap<string, readonly number[]>,
+		precomputedScoped?: ReadonlyArray<{
+			readonly unitIndex: number
+			readonly unit: ReadbackScope
+			readonly anchors: ReadonlyArray<TextSpan & { readonly fieldEntry: ReadbackField }>
+			readonly numbers: readonly ReadNumber[]
+			readonly directClaims: ReadonlyArray<{
+				readonly anchor: TextSpan & { readonly fieldEntry: ReadbackField }
+				readonly number: ReadNumber
+			}>
+		}>,
 	): readonly ReadbackSwap[] {
 		const scalarFields = fields.filter((entry) => entry.expected !== undefined)
 		if (scalarFields.length === 0) return []
@@ -3882,14 +4073,17 @@ export class Narrator implements NarratorInterface {
 			outerNumbers,
 			partOutcomes,
 		)
-		const scoped = this.#collectScopedAnchorClaims(
-			normalized,
-			unitScopes,
-			scalarFields,
-			numbers,
-			mentions,
-			ownerOf,
-		)
+		const scoped =
+			precomputedScoped !== undefined && scalarFields.length === fields.length
+				? precomputedScoped
+				: this.#collectScopedAnchorClaims(
+						normalized,
+						unitScopes,
+						scalarFields,
+						numbers,
+						mentions,
+						ownerOf,
+					)
 		const scopeSwaps = scoped.flatMap((scope) =>
 			this.#collectUnitSwaps(normalized, scope, scalarFields, partOutcomes),
 		)
@@ -3940,7 +4134,7 @@ export class Narrator implements NarratorInterface {
 			const lowerLabel = fieldEntry.label.trim().toLowerCase()
 			const matchesPartOutcome = [...partOutcomes.entries()].some(
 				([partKey, values]) =>
-					(partKey === lowerLabel || findPhraseSpans(partKey, lowerLabel).length > 0) &&
+					(partKey === lowerLabel || this.#findPhraseSpans(partKey, lowerLabel).length > 0) &&
 					values.some((value) => matchesTolerance(value, entityValue)),
 			)
 			if (matchesPartOutcome) return []
@@ -3983,7 +4177,7 @@ export class Narrator implements NarratorInterface {
 			const { fieldEntry } = anchor
 			const numericValue = number.value
 			if (fieldEntry.expected === undefined || numericValue === undefined) return []
-			if (this.#isColonPartOutcome(text, anchor, number, numericValue, partOutcomes)) return []
+			if (this.#isPartOutcomeLink(text, anchor, number, numericValue, partOutcomes)) return []
 			if (isFiniteNumber(fieldEntry.expected)) {
 				if (matchesFieldNumber(number, fieldEntry)) return []
 				return [
@@ -4026,7 +4220,7 @@ export class Narrator implements NarratorInterface {
 			const { fieldEntry } = anchor
 			const numericValue = number.value
 			if (!isFiniteNumber(fieldEntry.expected) || numericValue === undefined) return []
-			if (this.#isColonPartOutcome(text, anchor, number, numericValue, partOutcomes)) return []
+			if (this.#isPartOutcomeLink(text, anchor, number, numericValue, partOutcomes)) return []
 			if (matchesFieldNumber(number, fieldEntry)) return []
 			const peer = this.#findNumericPeer(number, fieldEntry.key, fields)
 			if (peer === undefined) return []
@@ -4048,7 +4242,7 @@ export class Narrator implements NarratorInterface {
 			const numericValue = number.value
 			if (numericValue === undefined) return false
 			return (
-				this.#isColonPartOutcome(text, anchor, number, numericValue, partOutcomes) ||
+				this.#isPartOutcomeLink(text, anchor, number, numericValue, partOutcomes) ||
 				(isFiniteNumber(anchor.fieldEntry.expected) &&
 					matchesFieldNumber(number, anchor.fieldEntry))
 			)
@@ -4080,19 +4274,62 @@ export class Narrator implements NarratorInterface {
 			.map((entry) => entry.swap)
 	}
 
-	#isColonPartOutcome(
+	#buildPartOutcomeShapes(): ReadonlyArray<readonly [prefix: string, joiner: string]> {
+		const frames = [
+			...this.#frameTemplates('result.value'),
+			...this.#frameTemplates('worksheet.group'),
+			...this.#frameTemplates('worksheet.factor'),
+		]
+		const beWords = new Set([
+			collapseWhitespace(this.#lexicon.agreements.be.singular).toLowerCase(),
+			collapseWhitespace(this.#lexicon.agreements.be.plural).toLowerCase(),
+			'is',
+			'are',
+		])
+		const shapes: Array<readonly [string, string]> = [
+			['', ':'],
+			['', '='],
+		]
+		const seen = new Set<string>(['\0:', '\0='])
+		for (const template of frames) {
+			const nameIndex = template.indexOf('{{name}}')
+			const valueIndex = template.indexOf('{{value}}')
+			if (nameIndex < 0 || valueIndex < 0 || nameIndex >= valueIndex) continue
+			const prefix = collapseWhitespace(template.slice(0, nameIndex)).toLowerCase()
+			const joiner = collapseWhitespace(
+				template.slice(nameIndex + '{{name}}'.length, valueIndex),
+			).toLowerCase()
+			if (joiner.length === 0) continue
+			if (prefix === '' && beWords.has(joiner)) continue
+			const key = `${prefix}\0${joiner}`
+			if (seen.has(key)) continue
+			seen.add(key)
+			shapes.push(Object.freeze([prefix, joiner]))
+		}
+		return shapes
+	}
+
+	#isPartOutcomeLink(
 		text: string,
 		anchor: TextSpan & { readonly fieldEntry: ReadbackField },
 		number: ReadNumber,
 		numericValue: number,
 		partOutcomes: ReadonlyMap<string, readonly number[]>,
 	): boolean {
+		if (number.start < anchor.end) return false
 		const partValues = partOutcomes.get(anchor.fieldEntry.label.trim().toLowerCase()) ?? []
-		return (
-			number.start >= anchor.end &&
-			text.slice(anchor.end, number.start).trim().startsWith(':') &&
-			partValues.some((value) => matchesTolerance(value, numericValue))
-		)
+		if (!partValues.some((value) => matchesTolerance(value, numericValue))) return false
+		const beforeAnchor = collapseWhitespace(text.slice(0, anchor.start)).toLowerCase()
+		const gap = collapseWhitespace(
+			text.slice(anchor.end, number.start).replace(this.#currencySuffixPattern, ''),
+		).toLowerCase()
+		return this.#partOutcomeShapes.some(([prefix, joiner]) => {
+			if (gap !== joiner) return false
+			if (prefix === '') return true
+			if (!beforeAnchor.endsWith(prefix)) return false
+			const boundaryIndex = beforeAnchor.length - prefix.length - 1
+			return boundaryIndex < 0 || /[\s:;,(.!?]/.test(beforeAnchor.charAt(boundaryIndex))
+		})
 	}
 
 	#hasInterveningAnchor(anchor: TextSpan, number: TextSpan, anchors: readonly TextSpan[]): boolean {
@@ -4197,7 +4434,7 @@ export class Narrator implements NarratorInterface {
 		})
 	}
 
-	#collectForwardLinkPhrases(): readonly string[] {
+	#buildForwardLinkPhrases(): readonly string[] {
 		const { copulas, participles, verbs } = this.#lexicon.links
 		const copular = copulas.flatMap((copula) =>
 			participles.map((participle) => `${copula} ${participle}`),
@@ -4211,18 +4448,114 @@ export class Narrator implements NarratorInterface {
 		].toSorted((left, right) => right.length - left.length)
 	}
 
+	#compileLexiconPhrases(): ReadonlyMap<
+		string,
+		{ readonly words: readonly string[]; readonly ascii: boolean; readonly pattern: RegExp }
+	> {
+		const rawPhrases = [
+			...this.#cues.met,
+			...this.#cues.unmet,
+			...this.#cues.unread,
+			...this.#comparisonCandidates.map((entry) => entry.phrase),
+			...Object.values(this.#lexicon.verdicts),
+			...Object.values(this.#lexicon.rules),
+			...Object.values(this.#lexicon.breaches),
+			...Object.values(this.#lexicon.eligibilities),
+			...Object.values(this.#lexicon.statuses),
+			...Object.values(this.#lexicon.dispositions),
+			this.#lexicon.missing,
+			this.#lexicon.comparisons.between.holds,
+			this.#lexicon.comparisons.between.fails,
+			this.#lexicon.comparisons.outside.holds,
+			this.#lexicon.comparisons.outside.fails,
+			...Object.values(this.#glossary.labels),
+			...Object.values(this.#glossary.shorts ?? {}),
+			...Object.values(this.#glossary.heads ?? {}),
+			...(this.#glossary.cues?.met ?? []),
+			...(this.#glossary.cues?.unmet ?? []),
+			...(this.#glossary.cues?.unread ?? []),
+			'between',
+			'outside',
+			'holds',
+			'does not hold',
+			'triggered',
+			'not triggered',
+			'is triggered',
+			'is not triggered',
+			'breached',
+			'violated',
+			'exceeded',
+			'cleared',
+			'eligible',
+			'approved',
+			'qualified',
+			'not eligible',
+			'ineligible',
+			'denied',
+			'rejected',
+			'referred for review',
+			'referred',
+			'eligible with conditions',
+			'not fully rated',
+			'incomplete',
+		]
+		const entries: Array<
+			readonly [
+				string,
+				{ readonly words: readonly string[]; readonly ascii: boolean; readonly pattern: RegExp },
+			]
+		> = []
+		const seen = new Set<string>()
+		for (const raw of rawPhrases) {
+			const trimmed = raw.trim()
+			if (trimmed.length === 0 || seen.has(trimmed)) continue
+			seen.add(trimmed)
+			const words = [...trimmed.matchAll(/[\p{L}\p{N}]+/gu)].map((match) => match[0])
+			const ascii = words.length > 0 && words.every((word) => /^[\x20-\x7e]+$/.test(word))
+			const pattern =
+				words.length > 0
+					? new RegExp(
+							`(?<![\\p{L}\\p{N}])${words.map((word) => escapeRegExp(word)).join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
+							'giu',
+						)
+					: new RegExp(escapeRegExp(trimmed), 'gi')
+			entries.push([
+				trimmed,
+				Object.freeze({
+					words: Object.freeze(words.map((word) => word.toLowerCase())),
+					ascii,
+					pattern,
+				}),
+			])
+		}
+		return new Map(entries)
+	}
+
+	#findPhraseSpans(text: string, phrase: string): readonly TextSpan[] {
+		const trimmed = phrase.trim()
+		if (trimmed.length === 0 || text.length === 0) return []
+		const compiled = this.#phrasePatterns.get(trimmed)
+		if (compiled === undefined) return findPhraseSpans(text, trimmed)
+		if (compiled.ascii) {
+			const lowerText = text.toLowerCase()
+			if (compiled.words.some((word) => !lowerText.includes(word))) return []
+		}
+		return [...text.matchAll(compiled.pattern)].map((match) => ({
+			start: match.index,
+			end: match.index + match[0].length,
+		}))
+	}
+
 	#matchesForwardLink(between: string): boolean {
 		if (READBACK_FORWARD_LINK_PATTERN.test(between)) return true
 		const cleaned = between.trim().toLowerCase().replace(/\s+/g, ' ')
-		return cleaned !== '' && this.#collectForwardLinkPhrases().includes(cleaned)
+		return cleaned !== '' && this.#forwardLinkPhrases.includes(cleaned)
 	}
 
 	#hasForwardLinkCue(tail: string): boolean {
 		if (READBACK_FORWARD_CUE_PATTERN.test(tail)) return true
 		const lower = tail.trimStart().toLowerCase().replace(/\s+/g, ' ')
-		return this.#collectForwardLinkPhrases().some(
-			(link) => lower === link || lower.startsWith(`${link} `),
-		)
+		return this.#forwardLinkPhrases.some((link) => lower === link || lower.startsWith(`${link} `))
 	}
 
 	#findClauseNumericLinks(
@@ -4348,7 +4681,7 @@ export class Narrator implements NarratorInterface {
 	#startsWithPhrase(text: string, phrase: string): boolean {
 		const trimmed = phrase.trim()
 		if (trimmed.length === 0) return false
-		return findPhraseSpans(text, trimmed).some((span) => span.start === 0)
+		return this.#findPhraseSpans(text, trimmed).some((span) => span.start === 0)
 	}
 
 	#comparisonFamily(
@@ -4436,7 +4769,6 @@ export class Narrator implements NarratorInterface {
 		> = []
 		for (const lower of claims) {
 			if (
-				!lower.decisive ||
 				lower.field === undefined ||
 				lower.comparison !== 'from' ||
 				lower.state !== 'met' ||
@@ -4445,11 +4777,7 @@ export class Narrator implements NarratorInterface {
 				continue
 			}
 			for (const upper of claims) {
-				if (
-					!upper.decisive ||
-					!matchesIntervalPair(lower, upper) ||
-					!isFiniteNumber(upper.expected)
-				) {
+				if (!matchesIntervalPair(lower, upper) || !isFiniteNumber(upper.expected)) {
 					continue
 				}
 				compositeClaims.push({
@@ -4458,7 +4786,7 @@ export class Narrator implements NarratorInterface {
 					actual: lower.actual,
 					expected: [lower.expected, upper.expected],
 					state: 'met',
-					decisive: true,
+					decisive: lower.decisive && upper.decisive,
 				})
 			}
 		}
@@ -4472,7 +4800,6 @@ export class Narrator implements NarratorInterface {
 					readonly comparison: 'above' | 'below' | 'from' | 'to' | 'between' | 'outside'
 					readonly state: 'met' | 'unmet'
 				} =>
-					claim.decisive &&
 					claim.field !== undefined &&
 					claim.comparison !== undefined &&
 					(claim.comparison === 'above' ||
@@ -4485,7 +4812,7 @@ export class Narrator implements NarratorInterface {
 			),
 		]
 		if (directionalClaims.length === 0) return []
-		const candidates = this.#collectComparisonCandidates()
+		const candidates = this.#comparisonCandidates
 		const contradicted: FieldPath[] = []
 		const seenKeys = new Set<string>()
 		for (const claim of directionalClaims) {
@@ -4507,7 +4834,7 @@ export class Narrator implements NarratorInterface {
 				const unitText = this.#maskUnitText(normalized, unit, ownerIndex, ownerOf)
 				const masked = this.#collectMaskedVerdictSpans(unitText, fields)
 				const rawHits = candidates.flatMap((candidate) =>
-					findPhraseSpans(unitText, candidate.phrase)
+					this.#findPhraseSpans(unitText, candidate.phrase)
 						.filter(
 							(span) => !masked.some((mask) => mask.start <= span.start && mask.end >= span.end),
 						)
@@ -4713,6 +5040,7 @@ export class Narrator implements NarratorInterface {
 		unitScopes: readonly ReadbackScope[],
 		mentions: readonly ReadbackMention[],
 		ownerOf: Int32Array,
+		childNames: readonly string[],
 	): ReadbackPolarity {
 		if (normalized.length === 0) return 'missing'
 		const nonAside = unitScopes.flatMap((unit, unitIndex) =>
@@ -4730,14 +5058,13 @@ export class Narrator implements NarratorInterface {
 					}))
 		const definitionName = account.name
 		const namedClauses = clauses.filter(
-			(clause) => findPhraseSpans(clause.text, definitionName).length > 0,
+			(clause) => this.#findPhraseSpans(clause.text, definitionName).length > 0,
 		)
 		const verdictClauses = namedClauses.length > 0 ? namedClauses : clauses
-		const childNames = this.#collectChildPartNames(definition, result, definitionName)
 		const topLevelClauses = clauses.filter(
 			(clause) =>
-				findPhraseSpans(clause.text, definitionName).length > 0 ||
-				!childNames.some((child) => findPhraseSpans(clause.text, child).length > 0),
+				this.#findPhraseSpans(clause.text, definitionName).length > 0 ||
+				!childNames.some((child) => this.#findPhraseSpans(clause.text, child).length > 0),
 		)
 		const refusedTemplates = this.#frameTemplates('result.refused')
 		const partialTemplates = this.#frameTemplates('result.partial')
@@ -4770,6 +5097,7 @@ export class Narrator implements NarratorInterface {
 					ownerOf,
 					normalized,
 					refusedStem,
+					childNames,
 				)
 			}
 			if (definition.reasoning === 'quantitative' && result.reasoning === 'quantitative') {
@@ -4918,7 +5246,7 @@ export class Narrator implements NarratorInterface {
 			),
 		]
 		return clauses.some((clause) =>
-			cues.some((cue) => findPhraseSpans(clause.text, cue).length > 0),
+			cues.some((cue) => this.#findPhraseSpans(clause.text, cue).length > 0),
 		)
 	}
 
@@ -4937,7 +5265,7 @@ export class Narrator implements NarratorInterface {
 				]),
 			]
 			return labels.flatMap((labelText) => {
-				const labelSpans = findPhraseSpans(clauseText, labelText)
+				const labelSpans = this.#findPhraseSpans(clauseText, labelText)
 				const valueSpans = labelSpans.flatMap((span) => {
 					const tail = clauseText.slice(span.end)
 					const regexLen = READBACK_VERDICT_MASK_LINK_PATTERN.exec(tail)?.[0].length ?? 0
@@ -4947,7 +5275,7 @@ export class Narrator implements NarratorInterface {
 					const valueStart = span.end + linkLen
 					const afterLink = clauseText.slice(valueStart)
 					return field.texts.flatMap((formatted) =>
-						findPhraseSpans(afterLink, formatted)
+						this.#findPhraseSpans(afterLink, formatted)
 							.filter((hit) => hit.start === 0)
 							.map((hit) => ({ start: valueStart + hit.start, end: valueStart + hit.end })),
 					)
@@ -4960,7 +5288,7 @@ export class Narrator implements NarratorInterface {
 	#findCustomLinkLength(tail: string): number | undefined {
 		const leading = tail.length - tail.trimStart().length
 		const lower = tail.slice(leading).toLowerCase()
-		const found = this.#collectForwardLinkPhrases().find(
+		const found = this.#forwardLinkPhrases.find(
 			(link) =>
 				lower.startsWith(link) &&
 				(lower.length === link.length || /\s/.test(lower[link.length] ?? '')),
@@ -4977,7 +5305,7 @@ export class Narrator implements NarratorInterface {
 		maskedSpans: readonly TextSpan[] = [],
 	): readonly TBucket[] {
 		const hits = candidates.flatMap((candidate) =>
-			findPhraseSpans(clauseText, candidate.phrase)
+			this.#findPhraseSpans(clauseText, candidate.phrase)
 				.filter(
 					(span) => !maskedSpans.some((mask) => mask.start <= span.start && mask.end >= span.end),
 				)
@@ -5004,6 +5332,167 @@ export class Narrator implements NarratorInterface {
 		})
 	}
 
+	#buildSubruleCandidates(
+		ruleId: string,
+		includeUnread: boolean,
+	): ReadonlyArray<{ readonly phrase: string; readonly bucket: CheckState }> {
+		const isBreachRule = findWord(this.#glossary.senses, ruleId) === 'breach'
+		return [
+			...this.#cues.met.map((phrase) => ({
+				phrase,
+				bucket: this.#mapCueBucket(isBreachRule, phrase, 'met'),
+			})),
+			...this.#cues.unmet.map((phrase) => ({
+				phrase,
+				bucket: this.#mapCueBucket(isBreachRule, phrase, 'unmet'),
+			})),
+			...(includeUnread
+				? this.#cues.unread.map((phrase) => ({ phrase, bucket: 'unread' as const }))
+				: []),
+			...(isBreachRule
+				? [
+						{ phrase: this.#lexicon.breaches.met, bucket: 'met' as const },
+						{ phrase: this.#lexicon.breaches.unmet, bucket: 'unmet' as const },
+						...(includeUnread
+							? [{ phrase: this.#lexicon.breaches.unread, bucket: 'unread' as const }]
+							: []),
+					]
+				: []),
+		].filter((candidate) => candidate.phrase.trim().length > 0)
+	}
+
+	#collectRuleVerdictTails(ruleId: string): readonly string[] {
+		const isBreachRule = findWord(this.#glossary.senses, ruleId) === 'breach'
+		const states: readonly CheckState[] = ['met', 'unmet', 'unread']
+		const verdicts = states.flatMap((state) => [
+			this.#ruleVerdict(ruleId, state),
+			this.#lexicon.rules[state],
+			this.#lexicon.verdicts[state],
+			...(isBreachRule ? [this.#lexicon.breaches[state]] : []),
+		])
+		const templates = [
+			...this.#frameTemplates('rule.settled'),
+			...this.#frameTemplates('reason.rule'),
+		]
+		const templateTails = templates.flatMap((template) => {
+			const nameIndex = template.indexOf('{{name}}')
+			if (nameIndex < 0) return []
+			const afterName = template.slice(nameIndex + '{{name}}'.length)
+			const verdictIndex = afterName.indexOf('{{verdict}}')
+			if (verdictIndex < 0) return []
+			const rawPrefix = afterName.slice(0, verdictIndex)
+			return verdicts.map((verdict) => collapseWhitespace(`${rawPrefix}${verdict}`).toLowerCase())
+		})
+		return [
+			...new Set(
+				[
+					...templateTails,
+					...verdicts,
+					...this.#cues.met,
+					...this.#cues.unmet,
+					...this.#cues.unread,
+				]
+					.map((phrase) => collapseWhitespace(phrase).toLowerCase())
+					.filter((phrase) => phrase.length > 0),
+			),
+		]
+	}
+
+	#isRuleMention(
+		clauseText: string,
+		nameSpan: TextSpan,
+		ruleId: string,
+		unitMentions: readonly ReadbackMention[],
+		fields: readonly ReadbackField[],
+	): boolean {
+		const collidingFields = unitMentions.flatMap((mention) => {
+			if (
+				mention.start !== nameSpan.start ||
+				mention.end !== nameSpan.end ||
+				mention.phrase.field === undefined
+			) {
+				return []
+			}
+			const key = formatField(mention.phrase.field)
+			const field = fields.find((entry) => entry.key === key)
+			return field === undefined ? [] : [field]
+		})
+		if (collidingFields.length === 0) return true
+		const tail = clauseText.slice(nameSpan.end)
+		const normalizedTail = collapseWhitespace(tail.trimStart()).toLowerCase()
+		const ruleTails = this.#collectRuleVerdictTails(ruleId)
+		const isVerdictHead = ruleTails.some(
+			(phrase) =>
+				normalizedTail === phrase ||
+				(normalizedTail.startsWith(phrase) &&
+					!/^[\p{L}\p{N}]/u.test(normalizedTail.slice(phrase.length))),
+		)
+		if (isVerdictHead) return true
+		const regexLen = READBACK_VERDICT_MASK_LINK_PATTERN.exec(tail)?.[0].length ?? 0
+		const customLen = this.#findCustomLinkLength(tail) ?? 0
+		const linkLen = Math.max(regexLen, customLen)
+		if (linkLen > 0) {
+			const afterLink = tail.slice(linkLen)
+			const matchesFieldText = collidingFields.some((field) =>
+				field.texts.some((formatted) =>
+					this.#findPhraseSpans(afterLink, formatted).some((hit) => hit.start === 0),
+				),
+			)
+			if (matchesFieldText) return false
+		}
+		return true
+	}
+
+	#collectScopeSubruleBuckets(
+		unit: ReadbackScope,
+		clauseText: string,
+		entry: { readonly id: string; readonly name: string },
+		mentions: readonly ReadbackMention[],
+		fields: readonly ReadbackField[],
+		candidates: ReadonlyArray<{ readonly phrase: string; readonly bucket: CheckState }>,
+	): ReadonlyArray<readonly CheckState[]> {
+		const ownLower = entry.name.trim().toLowerCase()
+		const unitMentions = mentions
+			.filter((mention) => mention.start >= unit.start && mention.end <= unit.end)
+			.map((mention) => ({
+				...mention,
+				start: mention.start - unit.start,
+				end: mention.end - unit.start,
+			}))
+		const nameSpans = unitMentions
+			.filter((mention) => mention.phrase.id?.trim().toLowerCase() === ownLower)
+			.filter((nameSpan) =>
+				this.#isRuleMention(clauseText, nameSpan, entry.id, unitMentions, fields),
+			)
+		if (nameSpans.length === 0) return []
+		const otherPartSpans = unitMentions.filter(
+			(mention) =>
+				mention.phrase.id !== undefined && mention.phrase.id.trim().toLowerCase() !== ownLower,
+		)
+		const fieldSpans = unitMentions.filter((mention) => mention.phrase.field !== undefined)
+		const boundaries: readonly TextSpan[] = [...otherPartSpans, ...fieldSpans]
+		return nameSpans.map((nameSpan) => {
+			const left = boundaries
+				.filter((span) => span.end <= nameSpan.start)
+				.reduce((max, span) => Math.max(max, span.end), 0)
+			const right = boundaries
+				.filter((span) => span.start >= nameSpan.end)
+				.reduce((min, span) => Math.min(min, span.start), clauseText.length)
+			const localSlice = clauseText.slice(left, right)
+			const localNameSpan: TextSpan = {
+				start: nameSpan.start - left,
+				end: nameSpan.end - left,
+			}
+			const masked = [localNameSpan, ...this.#collectMaskedVerdictSpans(localSlice, fields)]
+			return this.#classifyClausePhrases(
+				localSlice,
+				candidates,
+				(bucket) => (bucket === 'met' ? 'unmet' : bucket === 'unmet' ? 'met' : undefined),
+				masked,
+			)
+		})
+	}
+
 	#hasSubruleContradiction(
 		definition: AccountDefinition,
 		account: Account,
@@ -5013,7 +5502,7 @@ export class Narrator implements NarratorInterface {
 		unitScopes: readonly ReadbackScope[],
 		ownerOf: Int32Array,
 	): boolean {
-		const subrules = this.#collectDecisiveSubrules(account.lines, definition)
+		const subrules = this.#collectAccountSubrules(account.lines, definition, false)
 		if (subrules.length === 0) return false
 		const accountNameLower = account.name.trim().toLowerCase()
 		const stateByName = new Map<string, readonly CheckState[]>(
@@ -5043,96 +5532,86 @@ export class Narrator implements NarratorInterface {
 			const opposite = this.#ruleVerdict(entry.id, entry.state === 'met' ? 'unmet' : 'met')
 			const hasOppositeLine = settledTemplates.some((template) => {
 				const oppositeLine = this.#fill(template, { name: entry.name, verdict: opposite })
-				return findPhraseSpans(normalized, oppositeLine).length > 0
+				return this.#findPhraseSpans(normalized, oppositeLine).length > 0
 			})
 			if (hasOppositeLine) return true
-			const isBreachRule = findWord(this.#glossary.senses, entry.id) === 'breach'
-			const subruleCandidates: ReadonlyArray<{
-				readonly phrase: string
-				readonly bucket: 'met' | 'unmet'
-			}> = [
-				...this.#cues.met.map((phrase) => ({
-					phrase,
-					bucket:
-						this.#mapCueBucket(isBreachRule, phrase, 'met') === 'unmet'
-							? ('unmet' as const)
-							: ('met' as const),
-				})),
-				...this.#cues.unmet.map((phrase) => ({
-					phrase,
-					bucket:
-						this.#mapCueBucket(isBreachRule, phrase, 'unmet') === 'met'
-							? ('met' as const)
-							: ('unmet' as const),
-				})),
-				...(isBreachRule
-					? [
-							{ phrase: this.#lexicon.breaches.met, bucket: 'met' as const },
-							{ phrase: this.#lexicon.breaches.unmet, bucket: 'unmet' as const },
-						]
-					: []),
-			].filter((candidate) => candidate.phrase.trim().length > 0)
+			const subruleCandidates = this.#buildSubruleCandidates(entry.id, false)
 			return clauses.some((clause) =>
-				this.#hasScopeSubruleContradiction(
+				this.#collectScopeSubruleBuckets(
 					clause.unit,
 					clause.text,
 					entry,
 					mentions,
 					fields,
 					subruleCandidates,
-				),
+				).some((ownBuckets) => ownBuckets.some((bucket) => bucket !== entry.state)),
 			)
 		})
 	}
 
-	#hasScopeSubruleContradiction(
-		unit: ReadbackScope,
-		clauseText: string,
-		entry: { readonly name: string; readonly state: CheckState },
-		mentions: readonly ReadbackMention[],
+	#collectMissingFullRules(
+		definition: AccountDefinition,
+		result: ReasonResult | FamilyResult,
+		account: Account,
+		normalized: string,
 		fields: readonly ReadbackField[],
-		candidates: ReadonlyArray<{ readonly phrase: string; readonly bucket: 'met' | 'unmet' }>,
-	): boolean {
-		const ownLower = entry.name.trim().toLowerCase()
-		const unitMentions = mentions
-			.filter((mention) => mention.start >= unit.start && mention.end <= unit.end)
-			.map((mention) => ({
-				...mention,
-				start: mention.start - unit.start,
-				end: mention.end - unit.start,
-			}))
-		const nameSpans = unitMentions.filter(
-			(mention) => mention.phrase.id?.trim().toLowerCase() === ownLower,
+		mentions: readonly ReadbackMention[],
+		unitScopes: readonly ReadbackScope[],
+		ownerOf: Int32Array,
+	): readonly FieldPath[] {
+		const allSubrules = this.#collectAccountSubrules(account.lines, definition, true)
+		const uniqueSubrules = allSubrules.filter(
+			(entry, index) => allSubrules.findIndex((other) => other.id === entry.id) === index,
 		)
-		if (nameSpans.length === 0) return false
-		const otherPartSpans = unitMentions.filter(
-			(mention) =>
-				mention.phrase.id !== undefined && mention.phrase.id.trim().toLowerCase() !== ownLower,
+		const nonAside = unitScopes.flatMap((unit, unitIndex) =>
+			unit.bracket === 'aside'
+				? []
+				: [{ unit, text: this.#maskUnitText(normalized, unit, unitIndex, ownerOf) }],
 		)
-		const fieldSpans = unitMentions.filter((mention) => mention.phrase.field !== undefined)
-		const boundaries: readonly TextSpan[] = [...otherPartSpans, ...fieldSpans]
-		return nameSpans.some((nameSpan) => {
-			const left = boundaries
-				.filter((span) => span.end <= nameSpan.start)
-				.reduce((max, span) => Math.max(max, span.end), 0)
-			const right = boundaries
-				.filter((span) => span.start >= nameSpan.end)
-				.reduce((min, span) => Math.min(min, span.start), clauseText.length)
-			const localSlice = clauseText.slice(left, right)
-			const localNameSpan: TextSpan = {
-				start: nameSpan.start - left,
-				end: nameSpan.end - left,
-			}
-			const masked = [localNameSpan, ...this.#collectMaskedVerdictSpans(localSlice, fields)]
-			const ownBuckets = this.#classifyClausePhrases(
-				localSlice,
-				candidates,
-				(bucket) => (bucket === 'met' ? 'unmet' : 'met'),
-				masked,
+		const clauses =
+			nonAside.length > 0
+				? nonAside
+				: unitScopes.map((unit, unitIndex) => ({
+						unit,
+						text: this.#maskUnitText(normalized, unit, unitIndex, ownerOf),
+					}))
+		const settledTemplates = this.#frameTemplates('rule.settled')
+		const missingSubrules = uniqueSubrules.flatMap((entry) => {
+			const expectedVerdict = this.#ruleVerdict(entry.id, entry.state)
+			const hasSettledLine = settledTemplates.some((template) => {
+				const expectedLine = this.#fill(template, { name: entry.name, verdict: expectedVerdict })
+				return (
+					expectedLine.trim().length > 0 &&
+					this.#findPhraseSpans(normalized, expectedLine).length > 0
+				)
+			})
+			if (hasSettledLine) return []
+			const subruleCandidates = this.#buildSubruleCandidates(entry.id, true)
+			const asserted = clauses.some((clause) =>
+				this.#collectScopeSubruleBuckets(
+					clause.unit,
+					clause.text,
+					entry,
+					mentions,
+					fields,
+					subruleCandidates,
+				).some((ownBuckets) => ownBuckets.includes(entry.state)),
 			)
-			if (ownBuckets.length === 0) return false
-			return ownBuckets.some((bucket) => bucket !== entry.state)
+			return asserted ? [] : [entry.id]
 		})
+		const hasGoalCountLine =
+			'reasoning' in definition &&
+			definition.reasoning === 'logical' &&
+			'reasoning' in result &&
+			result.reasoning === 'logical' &&
+			result.success &&
+			findGoalRule(definition) !== undefined
+		if (!hasGoalCountLine) return missingSubrules
+		const expectedCountLine = this.#normalizeReadback(this.#countLine(definition, result).text)
+		const hasCountLine =
+			expectedCountLine.length === 0 ||
+			this.#findPhraseSpans(normalized, expectedCountLine).length > 0
+		return hasCountLine ? missingSubrules : [definition.id, ...missingSubrules]
 	}
 
 	#findDefinitionRuleName(
@@ -5167,14 +5646,16 @@ export class Narrator implements NarratorInterface {
 		return undefined
 	}
 
-	#readDecisiveSubrule(
+	#readAccountSubrule(
 		line: AccountLine,
 		definition: AccountDefinition,
+		includeUnread: boolean,
 	): ReadonlyArray<{ readonly id: string; readonly name: string; readonly state: CheckState }> {
+		if (line.role === 'verdict' || line.source.rule === undefined) return []
 		if (
-			line.role === 'verdict' ||
-			line.source.rule === undefined ||
-			(line.state !== 'met' && line.state !== 'unmet')
+			line.state !== 'met' &&
+			line.state !== 'unmet' &&
+			(!includeUnread || line.state !== 'unread')
 		) {
 			return []
 		}
@@ -5182,16 +5663,15 @@ export class Narrator implements NarratorInterface {
 		return name === undefined ? [] : [{ id: line.source.rule, name, state: line.state }]
 	}
 
-	#collectDecisiveSubrules(
+	#collectAccountSubrules(
 		lines: readonly AccountLine[],
 		definition: AccountDefinition,
+		includeUnread: boolean,
 	): ReadonlyArray<{ readonly id: string; readonly name: string; readonly state: CheckState }> {
-		return lines
-			.filter((line) => line.decisive)
-			.flatMap((line) => [
-				...this.#readDecisiveSubrule(line, definition),
-				...this.#collectDecisiveSubrules(line.lines, definition),
-			])
+		return lines.flatMap((line) => [
+			...this.#readAccountSubrule(line, definition, includeUnread),
+			...this.#collectAccountSubrules(line.lines, definition, includeUnread),
+		])
 	}
 
 	#collectAllDefinitionRuleNames(definition: AccountDefinition): readonly string[] {
@@ -5227,10 +5707,15 @@ export class Narrator implements NarratorInterface {
 		definition: AccountDefinition,
 		account: Account,
 		mentions: readonly ReadbackMention[],
+		fields: readonly ReadbackField[],
 	): readonly TextSpan[] {
+		const accountSubrules = this.#collectAccountSubrules(account.lines, definition, true)
+		const ruleIdByName = new Map<string, string>(
+			accountSubrules.map((entry) => [entry.name.trim().toLowerCase(), entry.id]),
+		)
 		const subruleNames = [
 			...new Set([
-				...this.#collectDecisiveSubrules(account.lines, definition).map((entry) => entry.name),
+				...accountSubrules.map((entry) => entry.name),
 				...this.#collectAllDefinitionRuleNames(definition),
 			]),
 		]
@@ -5250,10 +5735,16 @@ export class Narrator implements NarratorInterface {
 				start: mention.start - unit.start,
 				end: mention.end - unit.start,
 			}))
-		const subruleSpans = unitMentions.filter(
-			(mention) =>
-				mention.phrase.id !== undefined && subruleSet.has(mention.phrase.id.trim().toLowerCase()),
-		)
+		const subruleSpans = unitMentions
+			.filter(
+				(mention) =>
+					mention.phrase.id !== undefined && subruleSet.has(mention.phrase.id.trim().toLowerCase()),
+			)
+			.filter((nameSpan) => {
+				const ownLower = nameSpan.phrase.id?.trim().toLowerCase() ?? ''
+				const ruleId = ruleIdByName.get(ownLower) ?? nameSpan.phrase.id ?? ''
+				return this.#isRuleMention(clauseText, nameSpan, ruleId, unitMentions, fields)
+			})
 		const hasAccount = unitMentions.some(
 			(mention) => mention.phrase.id?.trim().toLowerCase() === accountNameLower,
 		)
@@ -5321,7 +5812,7 @@ export class Narrator implements NarratorInterface {
 		const hasExpected =
 			this.#hasRefusalCue(topLevelClauses, refusedStem) ||
 			topLevelClauses.some(
-				(clause) => findPhraseSpans(clause.text, this.#lexicon.missing).length > 0,
+				(clause) => this.#findPhraseSpans(clause.text, this.#lexicon.missing).length > 0,
 			)
 		const goal =
 			'reasoning' in definition && definition.reasoning === 'logical'
@@ -5356,7 +5847,7 @@ export class Narrator implements NarratorInterface {
 			if (this.#hasRefusalCue([clause], refusedStem)) return false
 			const maskedSpans = this.#collectMaskedVerdictSpans(clause.text, fields)
 			return positiveWords.some((word) =>
-				findPhraseSpans(clause.text, word).some(
+				this.#findPhraseSpans(clause.text, word).some(
 					(span) => !maskedSpans.some((mask) => mask.start <= span.start && mask.end >= span.end),
 				),
 			)
@@ -5387,7 +5878,7 @@ export class Narrator implements NarratorInterface {
 			verdictClauses.some(
 				(clause) =>
 					!this.#hasRefusalCue([clause], refusedStem) &&
-					derivedStems.some((stem) => findPhraseSpans(clause.text, stem).length > 0),
+					derivedStems.some((stem) => this.#findPhraseSpans(clause.text, stem).length > 0),
 			)
 		const hasRival = hasPositiveWord || hasNumericClaim || hasDerivedClaim
 		return combineReadbackPolarity(hasExpected, hasRival)
@@ -5421,6 +5912,7 @@ export class Narrator implements NarratorInterface {
 		ownerOf: Int32Array,
 		normalized: string,
 		refusedStem: string,
+		childNames: readonly string[],
 	): ReadbackPolarity {
 		const goal = findGoalRule(definition)
 		const goalResult =
@@ -5429,13 +5921,14 @@ export class Narrator implements NarratorInterface {
 			const metCount = result.rules.filter((entry) => entry.state === 'met').length
 			const totalCount = result.rules.length
 			const hasRefusal = this.#hasRefusalCue(topLevelClauses, refusedStem)
-			const childNames = this.#collectChildPartNames(definition, result, account.name)
 			const summaryCandidates = unitScopes.flatMap((unit, unitIndex) => {
 				const text = this.#maskUnitText(normalized, unit, unitIndex, ownerOf)
 				const ownsField = mentions.some(
 					(mention) => mention.phrase.field !== undefined && ownerOf[mention.start] === unitIndex,
 				)
-				const mentionsChild = childNames.some((child) => findPhraseSpans(text, child).length > 0)
+				const mentionsChild = childNames.some(
+					(child) => this.#findPhraseSpans(text, child).length > 0,
+				)
 				return ownsField || mentionsChild ? [] : [{ unitIndex, unit, text }]
 			})
 			const summaryScopes = summaryCandidates.length > 0 ? summaryCandidates : verdictClauses
@@ -5583,7 +6076,7 @@ export class Narrator implements NarratorInterface {
 				: lexiconCandidates
 			const maskedSpans = [
 				...this.#collectMaskedVerdictSpans(clause.text, fields),
-				...this.#collectMaskedSubruleSpans(clause, definition, account, mentions),
+				...this.#collectMaskedSubruleSpans(clause, definition, account, mentions, fields),
 			]
 			return this.#classifyClausePhrases(
 				clause.text,
@@ -5639,7 +6132,7 @@ export class Narrator implements NarratorInterface {
 		const hasExpected =
 			targetMatches.some((match) => !hasNegationBefore(match.clause.text, match.offset)) ||
 			verdictClauses.some((clause) =>
-				findPhraseSpans(clause.text, formatted).some(
+				this.#findPhraseSpans(clause.text, formatted).some(
 					(span) =>
 						!hasNegationBefore(clause.text, span.start) &&
 						(total <= 0 ||
@@ -5683,7 +6176,7 @@ export class Narrator implements NarratorInterface {
 		const outcomes = Object.entries(result.solutions).map(([target, value]) => {
 			const label = this.label(target)
 			const matchedClauses = clauses.filter(
-				(clause) => findPhraseSpans(clause.text, label).length > 0,
+				(clause) => this.#findPhraseSpans(clause.text, label).length > 0,
 			)
 			const scoped = matchedClauses.length > 0 ? matchedClauses : clauses
 			const formatted = this.value(target, value)
@@ -5744,7 +6237,7 @@ export class Narrator implements NarratorInterface {
 			const expectedText = account.lines[0]?.text ?? ''
 			const hasExpected = verdictClauses.some((clause) => {
 				const rawClause = normalized.slice(clause.unit.start, clause.unit.end)
-				return findPhraseSpans(rawClause, expectedText).some(
+				return this.#findPhraseSpans(rawClause, expectedText).some(
 					(span) => !hasNegationBefore(rawClause, span.start),
 				)
 			})

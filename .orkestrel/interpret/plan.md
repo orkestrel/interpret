@@ -21,7 +21,7 @@
 
 ## Repositories
 
-- **`@orkestrel/interpret`** (`https://github.com/orkestrel/interpret`): this campaign's changes (`0.0.33` published; `0.0.34` Wave 3A closed; `0.0.35` Wave 3B closed; `0.0.36` Wave 3C Phase 3 gate verification).
+- **`@orkestrel/interpret`** (`https://github.com/orkestrel/interpret`): this campaign's changes (`0.0.34` shipped Waves 3A–3C; current pass hardens readback verification, full-detail completeness, part-outcome links, `renderProse` line detail, uncapped decisive reasons, and `IL-E` Tier-1 hygiene).
 - **`@orkestrel/reason`**, **`@orkestrel/qualifier`**, **`@orkestrel/rater`**, **`@orkestrel/program`**, **`@orkestrel/brief`**, **`@orkestrel/infer`**, and **`@orkestrel/train`**: read-only reference consumers; zero runtime dependencies added.
 
 ## Governing skills
@@ -32,7 +32,7 @@
 
 Claims `T1`–`T32` stand beside `0.0.33` claims `C0`–`C10` (`designs/natural.md` and `tests/tree.test.ts`):
 
-- **C0.** Under default options, every `0.0.32` reverse `'standard'` line is byte-identical except `D17` (`fact.required`), `D18` (`result.partial`), and `D20` (`lexicon.neighbors`).
+- **C0.** Under default options, every `0.0.32` reverse `'standard'` line is byte-identical except `D17` (`fact.required`), `D18` (`result.partial`), `D20` (`lexicon.neighbors`), and 5+ decisive premises in `#writeOutcome`/`#writeRule` (uncapped by default unless `lexicon.limits.reasons` is explicitly set).
 - **C1.** Every engine-written line and prose output contains zero blanks (`BLANK_TEXT`), zero unfilled `{{...}}` slots, and zero doubled engine punctuation across all four registers (`T5`; `tests/src/core/FamilyNarrator.test.ts:699` preserves a caller-supplied `.;` sentence under `C0`).
 - **C2.** `Narrator.verify` holds `0.0%` false rejection across all four registers and both renderers, `<= 0.5%` false pass overall, and `0.0%` false pass on single-clause swaps, polarity inversions, and subrule contradictions.
 - **C3.** `renderProse` loses no field value or label present in its account at the chosen detail, and passes `Narrator.verify`.
@@ -77,7 +77,7 @@ Release bar for `0.0.33`: `M1`–`M11` (`designs/natural.md`) pass in `tests/tre
 | Action-mismatch recipe gating above domain floor | A consumer report where an action mismatch misroutes a recipe | interpret |
 | `findUnclaimedNumbers` foreign age loosening | A consumer report on unpunctuated age phrasing | interpret |
 | `was` / `were` / `are` link admission | Closed for `are` (promoted symmetrically after 0-false-claim Round 2 differential); `was`/`were` remain refused (`T1`) | closed / interpret |
-| `clause` verdict vs disposition overlap (`approved`/`rejected`) | A definition whose met state is unfavorable renders with `approved`/`rejected` | interpret |
+| `D33` phrasing strings (`constants.ts:703-937`: `plain` `source.fallback`, `concise` `fact.margin`, `clause` `fact.equal`, `clause` `fact.compared`, `clause` `fact.margin` / register templates) | User records dated approval lifting the `D33` wording provenance hold (`Rulings`) | the user |
 | `'guide'` gap kind, fifth register, `'d` contractions, article agreement | A concrete consumer report naming the gap | interpret |
 | Mined frame variants, worded account diff, and optional `Recipe.definition` | Wave 3A corpus parity or application requirement | the user |
 | Backward proof nested facts, equation input values, `repairs` and `defaulted` lines | Upstream `@orkestrel/reason` result fields or app screen need | `reason` / interpret |
