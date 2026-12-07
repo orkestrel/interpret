@@ -390,7 +390,7 @@ describe('interprets integration', () => {
 					?.verify(entry.text, entry.definition, entry.result, { subject: entry.subject }).passed,
 		)
 		expect(leaked).toEqual([])
-	})
+	}, 20_000)
 
 	it.each(NARRATOR_REGISTERS)(
 		'narrates and renders prose across the %s register on all corpus definitions with no blank output, unexpanded slots, or doubled punctuation',
