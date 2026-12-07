@@ -115,18 +115,195 @@ export type InterpretErrorCode =
 // === Recipe data model — pure JSON-serializable, versionable, diffable, hashable
 
 /**
+ * Names a closed physical, financial, counting, or ratio quantity axis for unit checking and conversion.
+ *
+ * @example
+ * ```ts
+ * import type { QuantityDimension } from '@orkestrel/interpret'
+ *
+ * const dimension: QuantityDimension = 'duration'
+ * ```
+ */
+export type QuantityDimension =
+	| 'count'
+	| 'ratio'
+	| 'currency'
+	| 'duration'
+	| 'length'
+	| 'mass'
+	| 'volume'
+	| 'temperature'
+
+/**
+ * Names a comparative endpoint or inclusive range relation carried by a {@link QuantityBound}.
+ *
+ * @example
+ * ```ts
+ * import type { BoundRelation } from '@orkestrel/interpret'
+ *
+ * const relation: BoundRelation = 'from'
+ * ```
+ */
+export type BoundRelation = 'above' | 'below' | 'from' | 'to' | 'between'
+
+/**
+ * Represents a structured scalar comparison bound or inclusive interval extracted from text.
+ *
+ * @remarks
+ * Lower relations (`'above'`, `'from'`) populate `minimum`; upper relations (`'below'`, `'to'`)
+ * populate `maximum`; `'between'` populates both endpoints with `minimum <= maximum`.
+ *
+ * @example
+ * ```ts
+ * import type { QuantityBound } from '@orkestrel/interpret'
+ *
+ * const bound: QuantityBound = { relation: 'between', minimum: 10, maximum: 20 }
+ * ```
+ */
+export interface QuantityBound {
+	readonly relation: BoundRelation
+	readonly minimum?: number
+	readonly maximum?: number
+}
+
+/**
+ * Defines one canonical measurement unit with its closed exact rational factor (and optional affine offset)
+ * into a shared dimension base unit.
+ *
+ * @example
+ * ```ts
+ * import type { QuantityUnit } from '@orkestrel/interpret'
+ *
+ * const minute: QuantityUnit = {
+ * 	unit: 'minute',
+ * 	dimension: 'duration',
+ * 	base: 'second',
+ * 	numerator: 60n,
+ * 	denominator: 1n,
+ * }
+ * ```
+ */
+export interface QuantityUnit {
+	readonly unit: string
+	readonly dimension: QuantityDimension
+	readonly base: string
+	readonly numerator: bigint
+	readonly denominator: bigint
+	readonly offset?: readonly [bigint, bigint]
+}
+
+/**
+ * Pairs a finite numeric quantity with a unit token for exact compound-unit summation in {@link computeQuantitySum}.
+ *
+ * @example
+ * ```ts
+ * import type { QuantityPart } from '@orkestrel/interpret'
+ *
+ * const part: QuantityPart = { value: 30, unit: 'minutes' }
+ * ```
+ */
+export interface QuantityPart {
+	readonly value: number
+	readonly unit: string
+}
+
+/**
+ * Declares expected measurement dimension, canonical target unit, and optional constituent count parts
+ * on an {@link EntityRule}.
+ *
+ * @remarks
+ * `parts` names constituent sub-group nouns (for instance `'adults'`, `'children'`) and is valid only
+ * when `dimension` is `'count'`.
+ *
+ * @example
+ * ```ts
+ * import type { EntityMeasure } from '@orkestrel/interpret'
+ *
+ * const measure: EntityMeasure = { dimension: 'duration', unit: 'hour' }
+ * ```
+ */
+export interface EntityMeasure {
+	readonly dimension: QuantityDimension
+	readonly unit: string
+	readonly parts?: readonly string[]
+}
+
+/**
+ * Maps one typed scalar outcome (`string`, `number`, or `boolean`) to its literal alias phrases on an
+ * {@link EntityRule}.
+ *
+ * @example
+ * ```ts
+ * import type { EntityValue } from '@orkestrel/interpret'
+ *
+ * const yes: EntityValue = { value: true, aliases: ['yes', 'confirmed'] }
+ * ```
+ */
+export interface EntityValue {
+	readonly value: string | number | boolean
+	readonly aliases: readonly string[]
+}
+
+/**
+ * Names the audit and dependency resolution status of one recipe field in {@link FieldStanding}.
+ *
+ * @example
+ * ```ts
+ * import type { FieldStatus } from '@orkestrel/interpret'
+ *
+ * const status: FieldStatus = 'missing'
+ * ```
+ */
+export type FieldStatus =
+	| 'settled'
+	| 'defaulted'
+	| 'optional'
+	| 'blocked'
+	| 'missing'
+	| 'doubted'
+	| 'faulted'
+
+/**
+ * Summarizes clarification resolution status and 3-valued Strong Kleene partition impact for one field.
+ *
+ * @example
+ * ```ts
+ * import type { FieldStanding } from '@orkestrel/interpret'
+ *
+ * const standing: FieldStanding = {
+ * 	field: 'age',
+ * 	status: 'missing',
+ * 	required: true,
+ * 	partitions: 2,
+ * 	gain: 2,
+ * }
+ * ```
+ */
+export interface FieldStanding {
+	readonly field: FieldPath
+	readonly status: FieldStatus
+	readonly required: boolean
+	readonly partitions: number
+	readonly gain: number
+}
+
+/**
  * Represents one entity-extraction rule inside a {@link Recipe}: which literal aliases
- * identify a value, and which subject field it lands on.
+ * identify a value, which subject field it lands on, and optional measure or discrete value matching.
  *
  * @remarks
  * `aliases` are literal strings (no `RegExp` — recipes stay JSON), matched exactly,
- * case-insensitively, as in-order token sequences surrounding an extracted number. Whether the
+ * case-insensitively, as in-order token sequences surrounding an extracted number. `measure` and
+ * `values` are mutually exclusive: `measure` declares expected unit conversion and compound-quantity
+ * checking, while `values` opts into closed boolean, number, or string alias extraction. Whether the
  * field is required is the {@link Recipe}'s `shape` to say.
  */
 export interface EntityRule {
 	readonly entity: string
 	readonly aliases: readonly string[]
 	readonly field: FieldPath
+	readonly measure?: EntityMeasure
+	readonly values?: readonly EntityValue[]
 }
 
 /**
@@ -156,9 +333,9 @@ export interface ComputedField {
 }
 
 /**
- * Represents a named, versionable interpretation recipe: which intents it answers,
+ * Represents a named, versionable mapping specification: which intents it answers,
  * how to mine entities for it, its computed fields, the shape of what it produces, and
- * the reasons `Definition` it ultimately produces a `Subject` for.
+ * the reasons `Definition` it ultimately builds a `Subject` for.
  *
  * @remarks
  * `definition` is inline and already expressed in `@orkestrel/reason`
@@ -220,10 +397,12 @@ export interface Intent {
 }
 
 /**
- * Represents one value assigned to a recipe's entity mapping, with its provenance and confidence.
+ * Represents one value assigned to a recipe mapping, with its provenance, confidence, and optional normalized span.
  *
  * @remarks
- * `field` is where a value no mapping names lands, as a default or a computed field does.
+ * `field` is where a value no mapping names lands, as a default or a computed field does. `span` is
+ * present in normalized coordinates only on `'extracted'` values and omitted on carried, defaulted,
+ * proposed, or computed values.
  */
 export interface Entity {
 	readonly name: string
@@ -231,6 +410,7 @@ export interface Entity {
 	readonly value: unknown
 	readonly provenance: Provenance
 	readonly confidence: number
+	readonly span?: TextSpan
 }
 
 /**
@@ -322,6 +502,8 @@ export interface EntityAnchor {
  * `negation`: the anchor's clause is negated, refusing its numeric occurrences.
  * `unanchored`: compilation ends without a claim or an earlier refusal for the occurrence.
  * `collection`: a sole array mapping refuses its entire collection after one member fails.
+ * `dimension`: a unit or currency mismatch prevents conversion to the mapping's declared measure.
+ * `part`: a compound or part-noun join conflicts with whole-entity binding for the declared measure.
  */
 export type NumberRefusalReason =
 	| 'before'
@@ -333,6 +515,8 @@ export type NumberRefusalReason =
 	| 'negation'
 	| 'unanchored'
 	| 'collection'
+	| 'dimension'
+	| 'part'
 
 /**
  * Represents one refused numeric occurrence, its normalized position, and its first decision.
@@ -458,6 +642,8 @@ export interface ReadNumber extends TextSpan {
 	readonly phone?: boolean
 	readonly reference?: string
 	readonly unit?: string
+	readonly dimension?: QuantityDimension
+	readonly bound?: QuantityBound
 	readonly sentence: number
 	readonly segment: number
 }
@@ -477,8 +663,15 @@ export interface CardinalResult {
 	readonly part: number
 	readonly next: number
 	readonly last: string
+	readonly ceiling?: number
 	readonly unreadable?: NumberUnreadable
 	readonly money: boolean
+}
+
+/** Represents the outcome of scaling decimal digits in exact base-10 arithmetic. */
+export interface DecimalScaleResult {
+	readonly value?: number
+	readonly unreadable?: 'precision' | 'overflow'
 }
 
 /** Represents a written-out number, as the token it reads to and where the walk resumes. */
@@ -507,6 +700,12 @@ export interface ReaderTokenInterface {
 export interface TextChange {
 	readonly from: string
 	readonly to: string
+}
+
+/** Pairs one normalized text span with its matching raw input span. */
+export interface TextEdit {
+	readonly raw: TextSpan
+	readonly normalized: TextSpan
 }
 
 // === Per-stage record + failure marker
@@ -540,13 +739,14 @@ export interface StageFailure {
 export interface NormalizeResult {
 	readonly text: string
 	readonly changes: readonly TextChange[]
+	readonly edits?: readonly TextEdit[]
 }
 
 /**
  * Represents the `Extractor` stage's output: intent classification plus exact reader values.
  *
  * @remarks
- * Recipe-agnostic by design — extraction never sees a `Recipe`, only the
+ * Recipe-agnostic by design — extraction never reads a `Recipe`, only the
  * text. Unreadable occurrences contribute no value; word forms do. `numbers`, not recipe-named entities; entity assignment is a
  * separate orchestrator step run only after a recipe has matched (see
  * `assignEntities` in `compilers.ts`).
@@ -554,6 +754,7 @@ export interface NormalizeResult {
 export interface ExtractResult {
 	readonly intent: Intent
 	readonly numbers: readonly number[]
+	readonly occurrences?: readonly ReadNumber[]
 }
 
 /**
@@ -793,6 +994,7 @@ export type FrameName =
 	| 'fact.unread'
 	| 'fact.stated'
 	| 'fact.confidence'
+	| 'fact.margin'
 	| 'fault.type'
 	| 'fault.missing'
 	| 'fault.constraint'
@@ -913,6 +1115,62 @@ export type ProseLayout = 'sentence' | 'paragraph'
 /** Names each discourse connective key in {@link Lexicon#prose}. */
 export type ProseKey = 'stop' | 'because' | 'also' | 'contrast' | 'lead' | 'pair' | 'last'
 
+/** Names each read-back linking bridge table in {@link Lexicon#links}. */
+export type LinkKey = 'copulas' | 'participles' | 'verbs'
+
+/**
+ * Names the grammatical number declared for a field label in {@link Glossary#agreements}.
+ *
+ * @example
+ * ```ts
+ * import type { AgreementNumber } from '@orkestrel/interpret'
+ *
+ * const agreement: AgreementNumber = 'plural'
+ * ```
+ */
+export type AgreementNumber = 'singular' | 'plural'
+
+/**
+ * Names each inflected auxiliary verb slot offered in {@link Lexicon#agreements}.
+ *
+ * @example
+ * ```ts
+ * import type { AgreementKey } from '@orkestrel/interpret'
+ *
+ * const key: AgreementKey = 'be'
+ * ```
+ */
+export type AgreementKey = 'be' | 'do'
+
+/**
+ * Names each count-bearing frame that selects plural-category templates in {@link Lexicon#counts}.
+ *
+ * @example
+ * ```ts
+ * import type { CountKey } from '@orkestrel/interpret'
+ *
+ * const key: CountKey = 'result.count'
+ * ```
+ */
+export type CountKey =
+	| 'result.count'
+	| 'result.applied'
+	| 'result.derived'
+	| 'result.facts'
+	| 'fact.listed'
+
+/**
+ * Names the structural discourse relation between a child line and its parent verdict in {@link renderProse}.
+ *
+ * @example
+ * ```ts
+ * import type { ProseRelation } from '@orkestrel/interpret'
+ *
+ * const relation: ProseRelation = 'support'
+ * ```
+ */
+export type ProseRelation = 'support' | 'contrast' | 'addition'
+
 /**
  * Represents the general words of one language, complete.
  *
@@ -927,12 +1185,13 @@ export type ProseKey = 'stop' | 'because' | 'also' | 'contrast' | 'lead' | 'pair
  * `eligibilities`, `effects`, `statuses`, and `dispositions` word what other packages decide; `phrase`
  * reads them. `joins.reasons` stands between reasons, `joins.last` before the last one,
  * `joins.steps` between a factor's steps, and `joins.terms` between a fact's terms and between the
- * parts a refusal stands in. `frames` are
- * `@orkestrel/template` templates whose slots `FRAME_SLOTS` lists, and `WORD_SLOTS` lists those of
- * `operations`, `transforms`, `constraints`, `lengths`, and `refusals`. `limits.list` is the longest
- * list a fact prints in full, a longer one being counted, and `limits.reasons` the most reasons,
- * rules that apply, or derived facts one sentence gives. A condition prints every member of its
- * list.
+ * parts a refusal stands in. `agreements` supplies singular and plural inflections for optional
+ * auxiliary slots, and `counts` supplies plural frame templates keyed by `Intl.LDMLPluralRule`. `frames`
+ * are `@orkestrel/template` templates whose slots `FRAME_SLOTS` lists, and `WORD_SLOTS` lists those
+ * of `operations`, `transforms`, `constraints`, `lengths`, and `refusals`. `limits.list` is the
+ * longest list a fact prints in full, a longer one being counted, and `limits.reasons` the most
+ * reasons, rules that apply, or derived facts one sentence gives. A condition prints every member of
+ * its list.
  */
 export interface Lexicon {
 	readonly comparisons: Readonly<Record<Comparison, ComparisonPhrase>>
@@ -959,7 +1218,12 @@ export interface Lexicon {
 	readonly values: { readonly true: string; readonly false: string; readonly null: string }
 	readonly joins: Readonly<Record<'reasons' | 'last' | 'steps' | 'terms', string>>
 	readonly prose: Readonly<Record<ProseKey, string>>
-	readonly cues: Readonly<Record<CheckState, readonly string[]>>
+	readonly agreements: Readonly<Record<AgreementKey, Readonly<Record<AgreementNumber, string>>>>
+	readonly counts: Readonly<
+		Record<CountKey, Readonly<Partial<Record<Intl.LDMLPluralRule, string>>>>
+	>
+	readonly links: Readonly<Record<LinkKey, readonly string[]>>
+	readonly cues: Readonly<Record<CheckState | DispositionKey, readonly string[]>>
 	readonly frames: Readonly<Record<FrameName, string>>
 	readonly limits: { readonly list: number; readonly reasons: number }
 	readonly missing: string
@@ -991,6 +1255,11 @@ export interface LexiconInput {
 	readonly values?: Readonly<Partial<Lexicon['values']>>
 	readonly joins?: Readonly<Partial<Lexicon['joins']>>
 	readonly prose?: Readonly<Partial<Lexicon['prose']>>
+	readonly agreements?: Readonly<
+		Partial<Record<AgreementKey, Readonly<Partial<Record<AgreementNumber, string>>>>>
+	>
+	readonly counts?: Readonly<Partial<Lexicon['counts']>>
+	readonly links?: Readonly<Partial<Lexicon['links']>>
 	readonly cues?: Readonly<Partial<Lexicon['cues']>>
 	readonly frames?: Readonly<Partial<Lexicon['frames']>>
 	readonly limits?: Readonly<Partial<Lexicon['limits']>>
@@ -1007,14 +1276,17 @@ export interface LexiconInput {
  * a fact's sentence by its predicate, a template whose slots are `{{1}}`, `{{2}}`, and so on by
  * the term's position, and `{{terms}}`. `scopes` names a scope by its id, where no rating line of
  * that id supplies one. `phrases` and `templates` are the consumer's own tables and lines, under
- * names the lexicon does not own. `shorts`, `leads`, `questions`, `guides`, `senses`, and
- * `cues` hold optional domain overrides for short labels, prose leads, field questions,
- * slot-free guides, rule senses, and read-back polarity cues.
+ * names the lexicon does not own. `shorts`, `leads`, `agreements`, `heads`, `questions`, `guides`,
+ * `senses`, and `cues` hold optional domain overrides for short labels, prose leads, field grammatical
+ * numbers, sentence-initial head replacements, field questions, slot-free guides, rule senses, and
+ * read-back polarity cues.
  */
 export interface Glossary {
 	readonly labels: Readonly<Record<string, string>>
 	readonly shorts?: Readonly<Record<string, string>>
 	readonly leads?: Readonly<Record<string, string>>
+	readonly agreements?: Readonly<Record<string, AgreementNumber>>
+	readonly heads?: Readonly<Record<string, string>>
 	readonly questions?: Readonly<Record<string, string>>
 	readonly guides?: Readonly<Record<string, string>>
 	readonly senses?: Readonly<Record<string, RuleSense>>
@@ -1193,10 +1465,15 @@ export interface AccountOptions {
 	readonly detail?: AccountDetail
 }
 
-/** Represents the options for `renderProse`; `detail` defaults to `'reasons'` and `layout` defaults to `'paragraph'`. */
+/**
+ * Represents the options for `renderProse`; `detail` defaults to `'reasons'`, `layout` defaults to
+ * `'paragraph'`, `aggregated` defaults to `false`, and `shortened` defaults to `false`.
+ */
 export interface ProseOptions {
 	readonly detail?: AccountDetail
 	readonly layout?: ProseLayout
+	readonly aggregated?: boolean
+	readonly shortened?: boolean
 }
 
 /**
@@ -1250,7 +1527,8 @@ export type FramePool = Readonly<Partial<Record<FrameName, readonly string[]>>>
  * > register `variants` > register `lexicon` > `DEFAULT_LEXICON`. `lexicon` overrides the shipped
  * general words one by one. `glossary` supplies the domain's words. `formatters` maps a unit to a
  * function that wins over the unit's format. `locale` carries number grouping and list joining.
- * Default: `'en-US'`.
+ * Default: `'en-US'`. `minimal` selects minimal-cardinality deciding witnesses in settled expressions.
+ * Default: `false`.
  */
 export interface NarratorOptions {
 	readonly lexicon?: LexiconInput
@@ -1259,6 +1537,7 @@ export interface NarratorOptions {
 	readonly locale?: string
 	readonly register?: NarratorRegister
 	readonly variants?: FramePool
+	readonly minimal?: boolean
 }
 
 /** Names the verdict polarity outcome of a read-back verification check. */
@@ -1282,20 +1561,22 @@ export interface ReadbackSwap {
  * `subject` supplies additional known field values for swap detection and number grounding.
  * `labels` controls label verification: if `true`, every decisive field's glossary label must
  * appear; if `false`, skips label checks. Default: `true`.
+ * `strict` fails verification when unexpected finite numbers or reversed causal direction appear. Default: `false`.
  */
 export interface NarratorVerifyOptions {
 	readonly subject?: Subject
 	readonly labels?: boolean
+	readonly strict?: boolean
 }
 
 /**
  * Configures `scanAccountNarration`.
  *
  * @remarks
- * `lexicon`, `glossary`, `formatters`, `locale`, `register`, and `variants` configure the narrator
- * wording used during verification. `subject` supplies additional known field values for swap
- * detection and number grounding. `labels` controls label verification: if `true`, every decisive
- * field's glossary label must appear; if `false`, skips label checks. Default: `true`.
+ * `lexicon`, `glossary`, `formatters`, `locale`, `register`, `variants`, and `minimal` configure
+ * the narrator wording used during verification. `subject` supplies additional known field values
+ * for swap detection and number grounding. `labels` controls label verification: if `true`, every
+ * decisive field's glossary label must appear; if `false`, skips label checks. Default: `true`.
  */
 export interface ReadbackOptions extends NarratorVerifyOptions {
 	readonly lexicon?: LexiconInput
@@ -1304,11 +1585,43 @@ export interface ReadbackOptions extends NarratorVerifyOptions {
 	readonly locale?: string
 	readonly register?: NarratorRegister
 	readonly variants?: FramePool
+	readonly minimal?: boolean
 }
 
-/** Represents one clause slice and its span inside normalized read-back text. */
-export interface ReadbackClause extends TextSpan {
+/** Names the structural container kind of a normalized read-back scope. */
+export type ReadbackBracket = 'sentence' | 'clause' | 'aside' | 'heading'
+
+/** Names the syntactic discourse role of a read-back scope relative to its parent. */
+export type ReadbackRole = 'nucleus' | 'premise' | 'condition'
+
+/** Represents one balanced syntactic scope node inside normalized read-back text. */
+export interface ReadbackScope extends TextSpan {
+	readonly bracket: ReadbackBracket
+	readonly role?: ReadbackRole
+	readonly scopes: readonly ReadbackScope[]
+}
+
+/** Represents one identifiable phrase entry (account name, part, field label, or short label) matched during read-back. */
+export interface ReadbackPhrase {
 	readonly text: string
+	readonly field?: FieldPath
+	readonly id?: string
+}
+
+/** Represents one longest-matched phrase occurrence in normalized read-back text. */
+export interface ReadbackMention extends TextSpan {
+	readonly phrase: ReadbackPhrase
+}
+
+/** Represents one structured truth proposition derived from an `Account` line's source. */
+export interface AccountClaim {
+	readonly field?: FieldPath
+	readonly rule?: string
+	readonly comparison?: Comparison
+	readonly actual?: unknown
+	readonly expected?: unknown
+	readonly state?: CheckState
+	readonly decisive: boolean
 }
 
 /** Represents one parsed numeric literal and whether it carried a percent sign. */
@@ -1365,8 +1678,10 @@ export interface ReadbackAnchorLink<TAnchor extends TextSpan = TextSpan> {
  *
  * @remarks
  * `passed` is `true` when `polarity` is `'matched'`, `values.missing` and `values.swaps` are empty,
- * and `labels` is empty. `values` holds missing decisive fields, swapped field values, and
- * unexpected finite numbers. `labels` lists decisive fields whose glossary label tokens are absent.
+ * `labels` is empty, `comparisons` is empty, and `strict` checks report no failures.
+ * `values` holds missing decisive fields, swapped field values, and unexpected finite numbers.
+ * `labels` lists decisive fields whose glossary label tokens are absent, and `comparisons` lists
+ * fields whose comparator orientation contradicted the definition.
  */
 export interface ReadbackResult {
 	readonly passed: boolean
@@ -1377,6 +1692,7 @@ export interface ReadbackResult {
 		readonly unexpected: readonly number[]
 	}
 	readonly labels: readonly FieldPath[]
+	readonly comparisons: readonly FieldPath[]
 }
 
 // === The family's definitions and results, as an account reads them
@@ -1654,12 +1970,14 @@ export interface ClarifierOptions {
  * `defaults` is not `false`. `narrator` supplies the rest of the wording seam: every prompt
  * clause renders through `narrator.line('prompt.…', …)`, so a caller rewords the clause assembly
  * by overriding those frames in a {@link LexiconInput}. A fresh `Narrator` over
- * `DEFAULT_LEXICON` is constructed when omitted.
+ * `DEFAULT_LEXICON` is constructed when omitted. `limit` optionally caps the count of clarification
+ * questions rendered into `prompt` without removing entries from `Interpretation.ambiguities`.
  */
 export interface FormatterOptions {
 	readonly verbs?: Readonly<Record<string, string>>
 	readonly narrator?: NarratorInterface
 	readonly defaults?: boolean
+	readonly limit?: number
 }
 
 /** Represents the options for `createRecipeManager` and the `RecipeManager` constructor — the initial seed collection. */
@@ -1829,7 +2147,7 @@ export interface InterpretContextOptions {
  * the instance. There are no per-stage option keys here: `floor` is the one
  * value threaded into a built-in stage, reaching the `Clarifier`.
  * `floor` sets the intent confidence floor (default `DEFAULT_INTERPRET_FLOOR`).
- * `history` caps a newly constructed context's `previous()` ring buffer (default 0,
+ * `history` caps an internally constructed context's `previous()` ring buffer (default 0,
  * no carry from it). Configure a supplied context's history on that context. `narrator` groups the
  * wording settings the orchestrator builds its own {@link NarratorInterface}
  * from, keeping them clear of the `formatter` stage slot beside them. `on` —
@@ -1898,6 +2216,7 @@ export interface ClarifierInterface {
 	 * @param context - The cross-turn context carry-over reads from, or `undefined` for none
 	 * @param intent - The classified intent, whose domain gates carry-over
 	 * @param unclaimed - The numbers read that no mapping's anchor claimed, none when omitted
+	 * @param refusals - Number binding refusals from extraction to prefix relevant clarification questions
 	 * @returns The resolved entities plus every remaining ambiguity
 	 */
 	clarify(
@@ -1906,6 +2225,7 @@ export interface ClarifierInterface {
 		context: InterpretContextInterface | undefined,
 		intent: Intent,
 		unclaimed?: ReadonlyArray<number | string>,
+		refusals?: readonly NumberRefusal[],
 	): ClarifyResult
 }
 
@@ -2008,6 +2328,14 @@ export interface NarratorInterface {
 	 * @returns The rendered value
 	 */
 	value(field: FieldPath, raw: unknown): string
+	/**
+	 * Formats candidate values for a field in the field's unit and joins them as a localized disjunction.
+	 *
+	 * @param field - The field path the candidate values belong to
+	 * @param values - The candidate values to format and disjoin
+	 * @returns The locale-formatted disjunction string
+	 */
+	choice(field: FieldPath, values: readonly unknown[]): string
 	/**
 	 * Fills a glossary template or a lexicon frame with values, falling back to an empty string
 	 * when neither carries the id.

@@ -1,3 +1,4 @@
+import type { ContractShape, FieldPath } from '@orkestrel/contract'
 import type { EmitterInterface } from '@orkestrel/emitter'
 import type { Definition, ReasonResult } from '@orkestrel/reason'
 import type {
@@ -8,6 +9,8 @@ import type {
 	ClarifierInterface,
 	ClarifyResult,
 	Entity,
+	EntityMeasure,
+	EntityRule,
 	ExtractorInterface,
 	ExtractResult,
 	FamilyProgram,
@@ -34,6 +37,8 @@ import type {
 	NormalizeResult,
 	NumberRefusals,
 	NormalizerInterface,
+	QuantityBound,
+	ReadNumber,
 	StageFailure,
 	StageRecord,
 	Recipe,
@@ -41,6 +46,7 @@ import type {
 } from './types.js'
 import {
 	attempt,
+	createContract,
 	describeFaults,
 	errorToMessage,
 	isError,
@@ -48,26 +54,39 @@ import {
 	pickDefined,
 	preview,
 } from '@orkestrel/contract'
+import { findFieldShape, formatField } from '@orkestrel/reason'
 import { Emitter } from '@orkestrel/emitter'
 import { compileEntities, scanNumbers } from './compilers.js'
-import { INTERPRET_STAGES } from './constants.js'
+import {
+	BOUND_CUES,
+	CONFIDENCE_EXACT,
+	INTERPRET_STAGES,
+	QUANTITY_UNITS,
+	REVISION_CUES,
+} from './constants.js'
 import { amendmentContract } from './contracts.js'
 import { InterpretError, isInterpretError } from './errors.js'
 import {
 	amendEntities,
 	assertInterpretation,
 	assertRecipe,
+	canonicalize,
 	collectClaims,
 	collectKeywordDomains,
+	computeQuantityValue,
 	digestValue,
+	findEntityField,
 	findUnclaimedNumbers,
 	inheritIntent,
 	matchRecipe,
+	matchesArrayField,
 	resolveIntent,
 	resolveInterpretOptions,
 	resolveInterpretTurnOptions,
 } from './helpers.js'
 import { InterpretContext } from './InterpretContext.js'
+import { parseQuantityUnit } from './parsers.js'
+import { quantityBoundShape } from './shapers.js'
 import { RecipeManager } from './managers/RecipeManager.js'
 import { Narrator } from './Narrator.js'
 import { Clarifier } from './stages/Clarifier.js'
@@ -196,23 +215,109 @@ export class Interpret implements InterpretInterface {
 		assertInterpretation(interpretation)
 		const record = this.#findRecord(interpretation)
 		const changes = this.#admit(amendment)
-		const { normalized, entities } = interpretation
-		const numbers = scanNumbers(normalized)
+		const { normalized, entities, ambiguities } = interpretation
 		const { mappings, shape } = record.recipe
-		const compiled = compileEntities(numbers, mappings, normalized, shape)
-		const stated = amendEntities(entities, compiled.entities, changes, record.recipe)
+		const hasRevision = entities.some(
+			(entity) =>
+				entity.provenance.category === 'extracted' && entity.provenance.detail === 'revision',
+		)
+		const allRecipes = this.#recipes.recipes().map((item) => item.recipe)
+		const ownIntent = hasRevision
+			? resolveIntent(this.#extractor.extract(normalized).intent, normalized, allRecipes)
+			: undefined
+		const revisionOffset = hasRevision ? this.#stripRevisionPrefix(normalized) : 0
+		const revisedBody = revisionOffset > 0 ? normalized.slice(revisionOffset) : ''
+		const activeRevision =
+			revisionOffset > 0 &&
+			revisedBody.trim() !== '' &&
+			ownIntent !== undefined &&
+			matchRecipe(ownIntent, allRecipes, 0) === undefined
+		const numbers = activeRevision ? scanNumbers(revisedBody) : scanNumbers(normalized)
+		const rawCompiled = compileEntities(
+			numbers,
+			mappings,
+			activeRevision ? revisedBody : normalized,
+			shape,
+		)
+		const hasReplyEntity = entities.some(
+			(entity) =>
+				entity.provenance.category === 'extracted' && entity.provenance.detail === 'reply',
+		)
+		const coveredByPrior = new Set(
+			entities
+				.filter(
+					(entity) =>
+						entity.provenance.category === 'carried' || entity.provenance.category === 'proposed',
+				)
+				.map((entity) => formatField(findEntityField(entity, mappings))),
+		)
+		const replyFields = hasReplyEntity
+			? [
+					...mappings
+						.map((mapping) => mapping.field)
+						.filter((field) => !coveredByPrior.has(formatField(field))),
+					...ambiguities
+						.map((ambiguity) => ambiguity.field)
+						.filter((field) => !coveredByPrior.has(formatField(field))),
+				]
+			: []
+		const replyMatched =
+			!activeRevision && rawCompiled.entities.length === 0 && replyFields.length > 0
+				? this.#matchStandaloneReply(normalized, numbers, mappings, shape, replyFields)
+				: []
+		const assigned = activeRevision
+			? rawCompiled.entities.map<Entity>((entity) => ({
+					...entity,
+					provenance: { category: 'extracted', detail: 'revision' },
+					...(entity.span === undefined
+						? {}
+						: {
+								span: {
+									start: entity.span.start + revisionOffset,
+									end: entity.span.end + revisionOffset,
+								},
+							}),
+				}))
+			: replyMatched.length === 1
+				? replyMatched
+				: rawCompiled.entities
+		const amendedRefusals =
+			activeRevision && rawCompiled.refusals !== undefined
+				? {
+						...rawCompiled.refusals,
+						items: rawCompiled.refusals.items.map((item) => ({
+							...item,
+							start: item.start + revisionOffset,
+							end: item.end + revisionOffset,
+						})),
+					}
+				: replyMatched.length === 1
+					? undefined
+					: rawCompiled.refusals
+		const stated = amendEntities(entities, assigned, changes, record.recipe)
 		const removed = new Set(changes.removed)
 		// What was stated is settled, so only what the turn itself carried is left to carry.
 		const carried = entities.filter(
 			(entity) => entity.provenance.category === 'carried' && !removed.has(entity.name),
 		)
+		const claimNumbers = activeRevision
+			? numbers.map((number) => ({
+					...number,
+					start: number.start + revisionOffset,
+					end: number.end + revisionOffset,
+				}))
+			: numbers
+		const unclaimed =
+			replyMatched.length === 1
+				? []
+				: findUnclaimedNumbers(claimNumbers, collectClaims(assigned, stated))
 		const result = this.#settle(
 			interpretation.text,
 			normalized,
 			interpretation.intent,
 			record,
 			stated,
-			findUnclaimedNumbers(numbers, collectClaims(compiled.entities, stated)),
+			unclaimed,
 			this.#seed({ ...interpretation, entities: carried }),
 			// A phase before clarify keeps its record, and one the interpretation holds none of did not run.
 			INTERPRET_STAGES.slice(0, INTERPRET_STAGES.indexOf('clarify')).map(
@@ -224,7 +329,7 @@ export class Interpret implements InterpretInterface {
 						failed: false,
 					},
 			),
-			compiled.refusals,
+			amendedRefusals,
 		)
 		this.#emitter.emit('interpret', result)
 		return result
@@ -393,7 +498,7 @@ export class Interpret implements InterpretInterface {
 		const primary = matched === undefined ? undefined : this.#recipes.recipe(matched.id)
 
 		if (primary !== undefined) {
-			const numbers = scanNumbers(normalized.text)
+			const numbers = extract.occurrences ?? scanNumbers(normalized.text)
 			const { mappings, shape } = primary.recipe
 			const compiled = compileEntities(numbers, mappings, normalized.text, shape)
 			return this.#settle(
@@ -409,7 +514,13 @@ export class Interpret implements InterpretInterface {
 			)
 		}
 
-		const continued = this.#continue(normalized.text, resolved, recipes, context)
+		const continued = this.#continue(
+			normalized.text,
+			resolved,
+			recipes,
+			context,
+			extract.occurrences,
+		)
 		if (continued === undefined) {
 			return this.#gate(
 				text,
@@ -436,14 +547,14 @@ export class Interpret implements InterpretInterface {
 		)
 	}
 
-	// Open-turn continuation when no fresh domain matched: inherits only onto a still-open held
-	// recipe when the follow-up states a mapped entity of that recipe or a standalone scalar
-	// reply for an open question.
+	// Continuation when no fresh domain matched: handles open single-slot compatible replies,
+	// open mapped follow-ups, and explicit-cue anchored verbal revisions on settled turns.
 	#continue(
 		normalized: string,
 		resolved: Intent,
 		recipes: readonly Recipe[],
 		context: InterpretContextInterface,
+		occurrences?: readonly ReadNumber[],
 	):
 		| {
 				readonly intent: Intent
@@ -460,7 +571,6 @@ export class Interpret implements InterpretInterface {
 			latest === undefined ||
 			latest.recipe === undefined ||
 			latest.failures.length > 0 ||
-			latest.subject !== undefined ||
 			latest.intent.domain === undefined
 		) {
 			return undefined
@@ -473,6 +583,72 @@ export class Interpret implements InterpretInterface {
 		) {
 			return undefined
 		}
+		const { mappings, shape } = candidate.recipe
+
+		// Explicit-cue anchored verbal revision on an already settled prior turn (`continuation-13` / `14`).
+		if (latest.subject !== undefined) {
+			const offset = this.#stripRevisionPrefix(normalized)
+			if (offset === 0) return undefined
+			const prefixLower = normalized.slice(0, offset).toLowerCase()
+			const prefixActionCreate = resolved.action === 'create' && /\bmake\b/i.test(prefixLower)
+			const actionCompatible =
+				resolved.action === undefined ||
+				resolved.action === 'update' ||
+				prefixActionCreate ||
+				candidate.recipe.intents.length === 0 ||
+				candidate.recipe.intents.some(
+					(action) => action.toLowerCase() === resolved.action?.toLowerCase(),
+				)
+			if (!actionCompatible) return undefined
+			const revisedBody = normalized.slice(offset)
+			if (revisedBody.trim() === '') return undefined
+			const revisedNumbers = scanNumbers(revisedBody)
+			const revisedCompiled = compileEntities(revisedNumbers, mappings, revisedBody, shape)
+			if (revisedCompiled.entities.length === 0) return undefined
+			const intentForRevision: Intent =
+				(resolved.action === 'update' || prefixActionCreate) &&
+				candidate.recipe.intents.length > 0 &&
+				!candidate.recipe.intents.some(
+					(action) => action.toLowerCase() === resolved.action?.toLowerCase(),
+				)
+					? {
+							...(resolved.domain === undefined ? {} : { domain: resolved.domain }),
+							confidence: resolved.confidence,
+						}
+					: resolved
+			const { subject: _omittedSubject, ...unsettled } = latest
+			const inherited = inheritIntent(intentForRevision, unsettled)
+			if (matchRecipe(inherited, recipes, 0)?.id !== candidate.recipe.id) return undefined
+			return {
+				intent: inherited,
+				record: candidate,
+				entities: revisedCompiled.entities.map((entity) => ({
+					...entity,
+					provenance: { category: 'extracted', detail: 'revision' },
+					...(entity.span === undefined
+						? {}
+						: {
+								span: {
+									start: entity.span.start + offset,
+									end: entity.span.end + offset,
+								},
+							}),
+				})),
+				unclaimed: findUnclaimedNumbers(revisedNumbers, revisedCompiled.entities),
+				refusals:
+					revisedCompiled.refusals === undefined
+						? undefined
+						: {
+								...revisedCompiled.refusals,
+								items: revisedCompiled.refusals.items.map((item) => ({
+									...item,
+									start: item.start + offset,
+									end: item.end + offset,
+								})),
+							},
+			}
+		}
+
 		if (
 			resolved.action !== undefined &&
 			candidate.recipe.intents.length > 0 &&
@@ -482,9 +658,40 @@ export class Interpret implements InterpretInterface {
 		) {
 			return undefined
 		}
-		const numbers = scanNumbers(normalized)
-		const { mappings, shape } = candidate.recipe
+		const numbers = occurrences ?? scanNumbers(normalized)
 		const compiled = compileEntities(numbers, mappings, normalized, shape)
+		const inherited = inheritIntent(resolved, latest)
+		if (matchRecipe(inherited, recipes, 0)?.id !== candidate.recipe.id) return undefined
+		if (compiled.entities.length > 0) {
+			return {
+				intent: inherited,
+				record: candidate,
+				entities: compiled.entities,
+				unclaimed: findUnclaimedNumbers(numbers, compiled.entities),
+				refusals: compiled.refusals,
+			}
+		}
+
+		// Open-turn single-slot reply settlement (`continuation-11a` / `11b`).
+		if (latest.ambiguities.length > 0) {
+			const replyMatches = this.#matchStandaloneReply(
+				normalized,
+				numbers,
+				mappings,
+				shape,
+				latest.ambiguities.map((ambiguity) => ambiguity.field),
+			)
+			if (replyMatches.length === 1 && replyMatches[0] !== undefined) {
+				return {
+					intent: inherited,
+					record: candidate,
+					entities: [replyMatches[0]],
+					unclaimed: [],
+					refusals: undefined,
+				}
+			}
+		}
+
 		const soleNumber = numbers.length === 1 ? numbers[0] : undefined
 		const openScalarReply =
 			latest.ambiguities.length > 0 &&
@@ -494,9 +701,7 @@ export class Interpret implements InterpretInterface {
 			soleNumber.foreign === undefined &&
 			normalized.slice(0, soleNumber.start).trim() === '' &&
 			/^[.,!?]*$/.test(normalized.slice(soleNumber.end).trim())
-		if (compiled.entities.length === 0 && !openScalarReply) return undefined
-		const inherited = inheritIntent(resolved, latest)
-		if (matchRecipe(inherited, recipes, 0)?.id !== candidate.recipe.id) return undefined
+		if (!openScalarReply) return undefined
 		return {
 			intent: inherited,
 			record: candidate,
@@ -535,7 +740,7 @@ export class Interpret implements InterpretInterface {
 		}
 
 		const clarifiedResult = attempt(() =>
-			this.#clarifier.clarify(stated, recipe, context, intent, unclaimed),
+			this.#clarifier.clarify(stated, recipe, context, intent, unclaimed, refusals?.items),
 		)
 		if (!clarifiedResult.success) {
 			const error = clarifiedResult.error
@@ -800,6 +1005,273 @@ export class Interpret implements InterpretInterface {
 			confidence: 0,
 			digest,
 		}
+	}
+
+	#matchRevisionLead(slice: string, cueOrder: readonly string[]): number {
+		const leadingWs = /^\s*/.exec(slice)?.[0].length ?? 0
+		const trimmedSlice = slice.slice(leadingWs)
+		const matchedCue = cueOrder.find((cue) =>
+			new RegExp(`^${cue.replace(/\s+/g, '\\s+')}(?=$|[\\s,:])`, 'i').test(trimmedSlice),
+		)
+		if (matchedCue === undefined) return 0
+		const cueMatch = new RegExp(`^${matchedCue.replace(/\s+/g, '\\s+')}[\\s,:]*`, 'i').exec(
+			trimmedSlice,
+		)
+		return cueMatch === null ? 0 : leadingWs + cueMatch[0].length
+	}
+
+	#stripRevisionPrefix(normalized: string): number {
+		const cueOrder = [...REVISION_CUES].sort((left, right) => right.length - left.length)
+		const firstOffset = this.#matchRevisionLead(normalized, cueOrder)
+		if (firstOffset === 0) return 0
+		return firstOffset + this.#matchRevisionLead(normalized.slice(firstOffset), cueOrder)
+	}
+
+	#resolveReplySourceUnit(
+		number: ReadNumber,
+		rawUnit: string | undefined,
+		measure: EntityMeasure,
+	): string | undefined {
+		if (number.money === true && measure.unit !== 'usd') return undefined
+		if (number.percent === true && measure.dimension !== 'ratio') return undefined
+		if (rawUnit !== undefined) {
+			const stripped = rawUnit.replace(/\.+$/u, '')
+			if (
+				/^(?:watts?|kilowatts?|kw|megawatts?|mw|sqft|acres?|hectares?|tons?|tonnes?|pints?|cups?|floz)$/i.test(
+					stripped,
+				)
+			) {
+				return undefined
+			}
+		}
+		const parsedUnit =
+			rawUnit === undefined
+				? undefined
+				: parseQuantityUnit(
+						rawUnit.toLowerCase() === 'in.' ? 'in.' : rawUnit.replace(/\.+$/u, ''),
+						measure,
+					)
+		const targetUnit = Object.hasOwn(QUANTITY_UNITS, measure.unit)
+			? QUANTITY_UNITS[measure.unit]
+			: undefined
+		if (
+			parsedUnit !== undefined &&
+			(targetUnit === undefined ||
+				parsedUnit.dimension !== measure.dimension ||
+				parsedUnit.base !== targetUnit.base)
+		) {
+			return undefined
+		}
+		return parsedUnit !== undefined
+			? parsedUnit.unit
+			: number.percent === true
+				? 'percent'
+				: measure.unit
+	}
+
+	#matchStandaloneReply(
+		normalized: string,
+		numbers: readonly ReadNumber[],
+		mappings: readonly EntityRule[],
+		shape: ContractShape,
+		targetFields: readonly FieldPath[],
+	): readonly Entity[] {
+		const boundCanonical = canonicalize(quantityBoundShape)
+		const soleNumber =
+			numbers.length === 1
+				? numbers[0]
+				: numbers.length === 2 && numbers[0]?.bound?.relation === 'between'
+					? numbers[0]
+					: undefined
+		const upperPair =
+			numbers.length === 2 && soleNumber?.bound?.relation === 'between' ? numbers[1] : undefined
+		if (soleNumber !== undefined) {
+			const endSpanNum = upperPair ?? soleNumber
+			const beforeNum = normalized
+				.slice(0, soleNumber.start)
+				.trim()
+				.toLowerCase()
+				.replace(/\s+/g, ' ')
+			const leadAllowed =
+				beforeNum === '' ||
+				(soleNumber.bound !== undefined &&
+					[
+						...BOUND_CUES.above,
+						...BOUND_CUES.below,
+						...BOUND_CUES.from,
+						...BOUND_CUES.to,
+						...BOUND_CUES.between,
+					].includes(beforeNum))
+			const afterLead = normalized.slice(endSpanNum.end)
+			const rawAfter = afterLead.trim()
+			const unitSpaceMatch = /^(\s*)([a-z\p{L}°]+\.?)/iu.exec(afterLead)
+			const unitToken = unitSpaceMatch?.[2]
+			const tailCueRegex =
+				/^,?\s*(?:or more|and up|or less|or fewer|at least|at most|minimum|min|maximum|max|tops)\b/iu
+			if (leadAllowed) {
+				const compatible: Entity[] = []
+				const seenFields = new Set<string>()
+				for (const targetField of targetFields) {
+					const key = formatField(targetField)
+					if (seenFields.has(key)) continue
+					seenFields.add(key)
+					const mapping = mappings.find((item) => formatField(item.field) === key)
+					const fieldShape = findFieldShape(shape, targetField)
+					if (!fieldShape.declared || fieldShape.shape === undefined) continue
+					const cleanedUnit =
+						unitToken === undefined
+							? undefined
+							: unitToken.toLowerCase() === 'in.'
+								? 'in.'
+								: unitToken.replace(/\.+$/u, '')
+					const parsedUnit =
+						cleanedUnit === undefined ? undefined : parseQuantityUnit(cleanedUnit, mapping?.measure)
+					const consumedUnit = parsedUnit !== undefined && unitSpaceMatch !== null
+					const tailAfterUnit = consumedUnit
+						? afterLead.slice(unitSpaceMatch[0].length).trim()
+						: rawAfter
+					const tailCueMatch =
+						soleNumber.bound === undefined ? null : tailCueRegex.exec(tailAfterUnit)
+					const residualTail =
+						tailCueMatch === null
+							? tailAfterUnit
+							: tailAfterUnit.slice(tailCueMatch[0].length).trim()
+					if (!/^[.,!?]*$/u.test(residualTail)) continue
+					const resolvedEnd = consumedUnit
+						? endSpanNum.end + unitSpaceMatch[0].length
+						: endSpanNum.end
+					const targetBound = canonicalize(fieldShape.shape) === boundCanonical
+					if (soleNumber.bound !== undefined) {
+						if (!targetBound) continue
+						const measure = mapping?.measure
+						if (measure !== undefined) {
+							const srcUnit = this.#resolveReplySourceUnit(
+								soleNumber,
+								consumedUnit ? unitToken : undefined,
+								measure,
+							)
+							if (srcUnit === undefined) continue
+							const cMin =
+								soleNumber.bound.minimum === undefined
+									? undefined
+									: computeQuantityValue(soleNumber.bound.minimum, srcUnit, measure.unit)
+							const cMax =
+								soleNumber.bound.maximum === undefined
+									? undefined
+									: computeQuantityValue(soleNumber.bound.maximum, srcUnit, measure.unit)
+							if (cMin?.unreadable !== undefined || cMax?.unreadable !== undefined) continue
+							const convertedBound: QuantityBound = {
+								relation: soleNumber.bound.relation,
+								...(cMin?.value === undefined ? {} : { minimum: cMin.value }),
+								...(cMax?.value === undefined ? {} : { maximum: cMax.value }),
+							}
+							compatible.push({
+								name: mapping?.entity ?? key,
+								...(mapping === undefined ? { field: targetField } : {}),
+								value: convertedBound,
+								provenance: { category: 'extracted', detail: 'reply' },
+								confidence: CONFIDENCE_EXACT,
+								span: { start: soleNumber.start, end: resolvedEnd },
+							})
+						} else {
+							if (consumedUnit) continue
+							compatible.push({
+								name: mapping?.entity ?? key,
+								...(mapping === undefined ? { field: targetField } : {}),
+								value: soleNumber.bound,
+								provenance: { category: 'extracted', detail: 'reply' },
+								confidence: CONFIDENCE_EXACT,
+								span: { start: soleNumber.start, end: endSpanNum.end },
+							})
+						}
+						continue
+					}
+					if (
+						targetBound ||
+						soleNumber.value === undefined ||
+						soleNumber.unreadable !== undefined ||
+						soleNumber.foreign !== undefined
+					) {
+						continue
+					}
+					const measure = mapping?.measure
+					const srcUnit =
+						measure === undefined
+							? undefined
+							: this.#resolveReplySourceUnit(
+									soleNumber,
+									consumedUnit ? unitToken : undefined,
+									measure,
+								)
+					const convertedScalar =
+						measure !== undefined && srcUnit !== undefined
+							? computeQuantityValue(soleNumber.value, srcUnit, measure.unit)
+							: undefined
+					if (
+						measure !== undefined &&
+						(convertedScalar === undefined ||
+							convertedScalar.unreadable !== undefined ||
+							convertedScalar.value === undefined)
+					) {
+						continue
+					}
+					if (measure === undefined && consumedUnit) continue
+					const resolvedScalar = convertedScalar?.value ?? soleNumber.value
+					const targetFieldShape = fieldShape.shape
+					const contract = attempt(() => createContract(targetFieldShape))
+					const wrappedValue = matchesArrayField(shape, targetField)
+						? [resolvedScalar]
+						: resolvedScalar
+					if (contract.success && contract.value.is(wrappedValue)) {
+						compatible.push({
+							name: mapping?.entity ?? key,
+							...(mapping === undefined ? { field: targetField } : {}),
+							value: wrappedValue,
+							provenance: { category: 'extracted', detail: 'reply' },
+							confidence: CONFIDENCE_EXACT,
+							span: { start: soleNumber.start, end: resolvedEnd },
+						})
+					}
+				}
+				return compatible
+			}
+		}
+
+		// Standalone discrete value reply (`numbers.length === 0`).
+		if (numbers.length === 0) {
+			const trimmed = normalized.trim()
+			const bare = trimmed
+				.replace(/[.,!?]+$/u, '')
+				.trim()
+				.toLowerCase()
+				.replace(/\s+/g, ' ')
+			if (bare !== '') {
+				const compatibleValues: Entity[] = []
+				const seenFields = new Set<string>()
+				for (const targetField of targetFields) {
+					const key = formatField(targetField)
+					if (seenFields.has(key)) continue
+					seenFields.add(key)
+					const mapping = mappings.find((item) => formatField(item.field) === key)
+					const foundEntry = mapping?.values?.find((entry) =>
+						entry.aliases.some((alias) => alias.trim().toLowerCase().replace(/\s+/g, ' ') === bare),
+					)
+					if (foundEntry !== undefined) {
+						const start = normalized.indexOf(trimmed)
+						compatibleValues.push({
+							name: mapping?.entity ?? key,
+							...(mapping === undefined ? { field: targetField } : {}),
+							value: matchesArrayField(shape, targetField) ? [foundEntry.value] : foundEntry.value,
+							provenance: { category: 'extracted', detail: 'reply' },
+							confidence: CONFIDENCE_EXACT,
+							span: { start, end: start + trimmed.replace(/[.,!?]+$/u, '').trim().length },
+						})
+					}
+				}
+				return compatibleValues
+			}
+		}
+		return []
 	}
 
 	#ensureAlive(): void {

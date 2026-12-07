@@ -60,6 +60,7 @@ import { Narrator } from '../Narrator.js'
 export class Formatter implements FormatterInterface {
 	readonly #verbs: Readonly<Record<string, string>>
 	readonly #narrator: NarratorInterface
+	readonly #limit: number | undefined
 
 	constructor(options?: FormatterOptions) {
 		const resolved = resolveFormatterOptions(options)
@@ -67,6 +68,7 @@ export class Formatter implements FormatterInterface {
 			? { ...DEFAULT_VERBS, ...resolved.verbs }
 			: { ...resolved.verbs }
 		this.#narrator = resolved.narrator ?? new Narrator()
+		this.#limit = resolved.limit
 	}
 
 	format(
@@ -106,10 +108,11 @@ export class Formatter implements FormatterInterface {
 			parts.push(this.#narrator.line('prompt.defaults', { fields: defaults.join(', ') }))
 		}
 
-		if (ambiguities.length > 0) {
+		const visible = this.#limit === undefined ? ambiguities : ambiguities.slice(0, this.#limit)
+		if (visible.length > 0) {
 			parts.push(
 				this.#narrator.line('prompt.ambiguities', {
-					questions: ambiguities.map((ambiguity) => ambiguity.question).join(' '),
+					questions: visible.map((ambiguity) => ambiguity.question).join(' '),
 				}),
 			)
 		}

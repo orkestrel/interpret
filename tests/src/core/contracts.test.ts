@@ -1,5 +1,16 @@
-import { admitValue, createContract, isRecord, seededRandom } from '@orkestrel/contract'
-import { createLogicalReasoner, projectValue } from '@orkestrel/reason'
+import {
+	admitValue,
+	arrayShape,
+	booleanShape,
+	createContract,
+	isRecord,
+	numberShape,
+	objectShape,
+	optionalShape,
+	seededRandom,
+	stringShape,
+} from '@orkestrel/contract'
+import { createLogicalDefinition, createLogicalReasoner, projectValue } from '@orkestrel/reason'
 import {
 	ACCOUNT_SHAPE_DEPTH,
 	accountContract,
@@ -7,14 +18,25 @@ import {
 	buildAccountLine,
 	createAccountLineShape,
 	createNarrator,
+	entityMeasureShape,
+	entityRuleShape,
+	entityValueShape,
+	fieldStandingShape,
 	interpretationContract,
 	isAccount,
 	isAccountLine,
 	isAmendment,
+	isEntityMeasure,
+	isEntityRule,
+	isEntityValue,
+	isFieldStanding,
+	isQuantityBound,
 	isReadbackResult,
+	isTextSpan,
 	projectAccount,
 	projectAccountLine,
 	projectInterpretation,
+	quantityBoundShape,
 	readbackResultContract,
 	readbackResultShape,
 	readNumberShape,
@@ -22,12 +44,15 @@ import {
 	renderAccount,
 	scanAccountNarration,
 	scanNumbers,
+	scanRecipeShape,
+	textSpanShape,
 } from '@src/core'
 import { createHostileValues } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	buildCorpusInterpret,
 	buildInterpretContractCases,
+	buildInterpretRecipe,
 	buildRuleChain,
 	collectEvidenceAccounts,
 	collectFamilyAccounts,
@@ -263,5 +288,171 @@ describe('readbackResultContract', () => {
 		const roundTripped: unknown = JSON.parse(JSON.stringify(verified))
 		expect(readbackResultContract.audit(roundTripped)).toEqual([])
 		expect(isReadbackResult(roundTripped)).toBe(true)
+	})
+})
+
+describe('Wave 3C contracts, shapes, and scanRecipeShape validation', () => {
+	it('maintains wire.is implies guard across 100 generated seeds for closed Wave 3C wire shapes and validates relational cross-field guards', () => {
+		const pairs = [
+			{ name: 'entityMeasureShape', shape: entityMeasureShape, guard: isEntityMeasure },
+			{ name: 'entityValueShape', shape: entityValueShape, guard: isEntityValue },
+			{ name: 'entityRuleShape', shape: entityRuleShape, guard: isEntityRule },
+		] as const
+		for (const pair of pairs) {
+			const contract = createContract(pair.shape)
+			const misses = Array.from({ length: 100 }, (_, seed) => {
+				const value = contract.generate(seededRandom(seed))
+				return { seed, admitted: contract.is(value), guarded: pair.guard(value) }
+			}).filter((entry) => !entry.admitted || !entry.guarded)
+			expect({ name: pair.name, misses }).toEqual({ name: pair.name, misses: [] })
+		}
+
+		const spanContract = createContract(textSpanShape)
+		expect(spanContract.is({ start: 2, end: 5 }) && isTextSpan({ start: 2, end: 5 })).toBe(true)
+		expect(isTextSpan({ start: 5, end: 2 })).toBe(false)
+
+		const boundContract = createContract(quantityBoundShape)
+		expect(
+			boundContract.is({ relation: 'between', minimum: 5, maximum: 20 }) &&
+				isQuantityBound({ relation: 'between', minimum: 5, maximum: 20 }),
+		).toBe(true)
+		expect(isQuantityBound({ relation: 'between', minimum: 20, maximum: 5 })).toBe(false)
+
+		const standingContract = createContract(fieldStandingShape)
+		const validStanding = {
+			field: 'age',
+			status: 'missing',
+			required: true,
+			partitions: 4,
+			gain: 2,
+		} as const
+		expect(standingContract.is(validStanding) && isFieldStanding(validStanding)).toBe(true)
+		expect(isFieldStanding({ ...validStanding, gain: 5 })).toBe(false)
+	})
+
+	it('rejects blank or duplicate measure.parts, values, and off-shape entry values in scanRecipeShape', () => {
+		const baseDef = createLogicalDefinition('r', 'Recipe', [])
+		expect(
+			scanRecipeShape(
+				buildInterpretRecipe({
+					mappings: [
+						{
+							entity: 'people',
+							aliases: [],
+							field: 'people',
+							measure: { dimension: 'count', unit: 'each', parts: ['  ', 'child', 'CHILD'] },
+						},
+					],
+					computations: [],
+					definition: baseDef,
+					shape: objectShape({ people: numberShape() }),
+				}),
+			).length,
+		).toBeGreaterThanOrEqual(2)
+
+		expect(
+			scanRecipeShape(
+				buildInterpretRecipe({
+					mappings: [
+						{
+							entity: 'tier',
+							aliases: [],
+							field: 'tier',
+							values: [
+								{ value: 'gold', aliases: ['gold', 'prime'] },
+								{ value: 'gold', aliases: ['PRIME', '   '] },
+							],
+						},
+					],
+					computations: [],
+					definition: baseDef,
+					shape: objectShape({ tier: stringShape() }),
+				}),
+			).length,
+		).toBeGreaterThanOrEqual(2)
+
+		expect(
+			scanRecipeShape(
+				buildInterpretRecipe({
+					mappings: [
+						{
+							entity: 'ok',
+							aliases: [],
+							field: 'ok',
+							values: [{ value: 'not-a-boolean', aliases: ['yes'] }],
+						},
+					],
+					computations: [],
+					definition: baseDef,
+					shape: objectShape({ ok: booleanShape() }),
+				}),
+			).length,
+		).toBe(1)
+
+		expect(
+			scanRecipeShape(
+				buildInterpretRecipe({
+					mappings: [
+						{
+							entity: 'tags',
+							aliases: [],
+							field: 'tags',
+							values: [{ value: 'vip', aliases: ['vip'] }],
+						},
+						{
+							entity: 'notes',
+							aliases: [],
+							field: 'notes',
+							values: [{ value: 'urgent', aliases: ['urgent'] }],
+						},
+					],
+					computations: [],
+					definition: baseDef,
+					shape: objectShape({
+						tags: arrayShape(stringShape()),
+						notes: optionalShape(arrayShape(stringShape())),
+					}),
+				}),
+			),
+		).toEqual([])
+
+		expect(
+			scanRecipeShape(
+				buildInterpretRecipe({
+					mappings: [
+						{
+							entity: 'tier',
+							aliases: [],
+							field: 'tier',
+							values: [
+								{ value: 'gold', aliases: ['gold  plus'] },
+								{ value: 'silver', aliases: ['gold plus'] },
+							],
+						},
+					],
+					computations: [],
+					definition: baseDef,
+					shape: objectShape({ tier: stringShape() }),
+				}),
+			).length,
+		).toBe(1)
+
+		expect(
+			scanRecipeShape(
+				buildInterpretRecipe({
+					mappings: [
+						{
+							entity: 'people',
+							aliases: [],
+							field: 'people',
+							measure: { dimension: 'count', unit: 'each', parts: ['adult  guest', 'adult guest'] },
+						},
+					],
+					computations: [],
+					definition: baseDef,
+					shape: objectShape({ people: numberShape() }),
+				}),
+			).length,
+		).toBe(1)
 	})
 })

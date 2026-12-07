@@ -50,6 +50,7 @@ describe('Normalizer', () => {
 		expect(normalizer.normalize('see e.g this')).toEqual({
 			text: 'see for example this',
 			changes: [{ from: 'e.g', to: 'for example' }],
+			edits: [{ raw: { start: 4, end: 7 }, normalized: { start: 4, end: 15 } }],
 		})
 	})
 
@@ -58,6 +59,11 @@ describe('Normalizer', () => {
 		const result = normalizer.normalize('  a    b  ')
 		expect(result.text).toBe('a b')
 		expect(result.changes).toEqual([])
+		expect(result.edits).toEqual([
+			{ raw: { start: 0, end: 2 }, normalized: { start: 0, end: 0 } },
+			{ raw: { start: 3, end: 7 }, normalized: { start: 1, end: 2 } },
+			{ raw: { start: 8, end: 10 }, normalized: { start: 3, end: 3 } },
+		])
 	})
 
 	it('records no changes when no map key matches', () => {
@@ -94,6 +100,10 @@ describe('Normalizer', () => {
 				{ from: "can't", to: 'cannot' },
 				{ from: "i'm", to: 'i am' },
 			],
+			edits: [
+				{ raw: { start: 0, end: 3 }, normalized: { start: 0, end: 4 } },
+				{ raw: { start: 11, end: 16 }, normalized: { start: 12, end: 18 } },
+			],
 		})
 		expect(
 			normalizer.normalize("that'll help, there'll be news, who'll go, what'll happen, shan't wait")
@@ -106,5 +116,21 @@ describe('Normalizer', () => {
 			const refused = captureError(() => Reflect.construct(Normalizer, [bad]))
 			expect(isInterpretError(refused) && refused.code).toBe('OPTIONS')
 		}
+	})
+
+	it('preserves raw spans on re-edited changed segments and treats $& literally', () => {
+		const chainNormalizer = new Normalizer({ corrections: { will: 'shall' } })
+		const chain = chainNormalizer.normalize("won't go")
+		expect(chain.text).toBe('shall not go')
+		expect(chain.edits).toEqual([{ raw: { start: 0, end: 5 }, normalized: { start: 0, end: 9 } }])
+
+		const trimmedAbbr = new Normalizer({ abbreviations: { amt: '  amount' } }).normalize('amt 50')
+		expect(trimmedAbbr.text).toBe('amount 50')
+		expect(trimmedAbbr.edits).toEqual([
+			{ raw: { start: 0, end: 3 }, normalized: { start: 0, end: 6 } },
+		])
+
+		const literalDollar = new Normalizer({ corrections: { cost: '$&!' } }).normalize('cost is high')
+		expect(literalDollar.text).toBe('$&! is high')
 	})
 })

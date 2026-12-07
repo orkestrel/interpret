@@ -1,14 +1,21 @@
 import type { Check, CheckResult } from '@orkestrel/reason'
 import type {
 	Account,
+	AccountClaim,
 	AccountLine,
 	AccountSource,
+	AgreementKey,
+	AgreementNumber,
 	Ambiguity,
 	Amendment,
+	BoundRelation,
 	ComputedField,
+	CountKey,
 	Entity,
 	EntityInput,
+	EntityMeasure,
 	EntityRule,
+	EntityValue,
 	FamilyDerivation,
 	FamilyFinding,
 	FamilyLine,
@@ -26,6 +33,8 @@ import type {
 	FamilyWorksheetFactor,
 	FamilyWorksheetGroup,
 	FieldRecord,
+	FieldStanding,
+	FieldStatus,
 	FrameName,
 	FramePool,
 	Glossary,
@@ -33,31 +42,44 @@ import type {
 	Intent,
 	Interpretation,
 	LexiconInput,
+	NarratorInterface,
 	NarratorRegister,
 	NumberRefusal,
 	NumberRefusals,
 	ProseKey,
 	ProseLayout,
 	ProseOptions,
+	ProseRelation,
 	Provenance,
+	QuantityBound,
+	QuantityDimension,
+	ReadbackBracket,
 	ReadbackResult,
+	ReadbackRole,
+	ReadbackScope,
 	RuleSense,
 	StageFailure,
 	StageRecord,
+	TextEdit,
+	TextSpan,
 	Recipe,
 } from './types.js'
 import {
 	arrayOf,
+	attempt,
+	GUARD_DEPTH_LIMIT,
 	holds,
 	isAuditFault,
 	isBoolean,
 	isFiniteNumber,
+	isFunction,
 	isJSONValue,
 	isNumber,
 	isNonNegativeInteger,
 	isObject,
 	whereOf,
 	isString,
+	isSuccess,
 	literalOf,
 	nullableOf,
 	objectOf,
@@ -66,6 +88,7 @@ import {
 } from '@orkestrel/contract'
 import {
 	isCheckState,
+	isComparison,
 	isContractShape,
 	isDefinition,
 	isFieldPath,
@@ -75,6 +98,11 @@ import {
 	isSymbolicExpression,
 } from '@orkestrel/reason'
 import {
+	AGREEMENT_KEYS,
+	AGREEMENT_NUMBERS,
+	BOUND_RELATIONS,
+	COUNT_KEYS,
+	FIELD_STATUSES,
 	FRAME_SLOTS,
 	GAP_PARTS,
 	GAP_WORDS,
@@ -83,8 +111,13 @@ import {
 	NARRATOR_REGISTERS,
 	PROSE_KEYS,
 	PROSE_LAYOUTS,
+	PROSE_RELATIONS,
 	PROVENANCE_CATEGORIES,
+	QUANTITY_DIMENSIONS,
+	QUANTITY_UNITS,
+	READBACK_BRACKETS,
 	READBACK_POLARITIES,
+	READBACK_ROLES,
 	RULE_SENSES,
 	NUMBER_REFUSAL_LIMIT,
 	NUMBER_REFUSAL_REASONS,
@@ -105,9 +138,224 @@ import { matchesAccountLines, scanGlossary, scanLexicon, scanVariants } from './
 // gate. `interprets` therefore owns no recursive expression guard of its own.
 
 /**
+ * Determines whether a value is an exact ordered {@link TextSpan} (`0 <= start <= end`).
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a non-negative integer span with `start <= end`; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isTextSpan } from '@orkestrel/interpret'
+ *
+ * isTextSpan({ start: 0, end: 5 }) // true
+ * isTextSpan({ start: 5, end: 0 }) // false
+ * ```
+ */
+export function isTextSpan(value: unknown): value is TextSpan {
+	return whereOf(
+		recordOf({ start: isNonNegativeInteger, end: isNonNegativeInteger }),
+		(span): span is TextSpan => span.start <= span.end,
+	)(value)
+}
+
+/**
+ * Determines whether a value names one of the closed {@link QuantityDimension} axes.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link QuantityDimension}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isQuantityDimension } from '@orkestrel/interpret'
+ *
+ * isQuantityDimension('duration') // true
+ * isQuantityDimension('power')    // false
+ * ```
+ */
+export function isQuantityDimension(value: unknown): value is QuantityDimension {
+	return literalOf(QUANTITY_DIMENSIONS)(value)
+}
+
+/**
+ * Determines whether a value names one of the {@link BoundRelation} comparison labels.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link BoundRelation}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isBoundRelation } from '@orkestrel/interpret'
+ *
+ * isBoundRelation('between') // true
+ * isBoundRelation('outside') // false
+ * ```
+ */
+export function isBoundRelation(value: unknown): value is BoundRelation {
+	return literalOf(BOUND_RELATIONS)(value)
+}
+
+/**
+ * Determines whether a value is a coherent {@link QuantityBound} record for its `relation`.
+ *
+ * @param value - The value to test
+ * @returns True if `value` carries valid finite endpoint(s) matching its `relation`; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isQuantityBound } from '@orkestrel/interpret'
+ *
+ * isQuantityBound({ relation: 'from', minimum: 18 })               // true
+ * isQuantityBound({ relation: 'between', minimum: 20, maximum: 5 }) // false — reversed bounds
+ * ```
+ */
+export function isQuantityBound(value: unknown): value is QuantityBound {
+	return whereOf(
+		recordOf(
+			{
+				relation: isBoundRelation,
+				minimum: isFiniteNumber,
+				maximum: isFiniteNumber,
+			},
+			['minimum', 'maximum'],
+		),
+		(bound): bound is QuantityBound => {
+			if (bound.relation === 'above' || bound.relation === 'from') {
+				return bound.minimum !== undefined && bound.maximum === undefined
+			}
+			if (bound.relation === 'below' || bound.relation === 'to') {
+				return bound.maximum !== undefined && bound.minimum === undefined
+			}
+			return (
+				bound.minimum !== undefined && bound.maximum !== undefined && bound.minimum <= bound.maximum
+			)
+		},
+	)(value)
+}
+
+/**
+ * Determines whether a value is a valid {@link EntityMeasure} record whose canonical unit belongs to
+ * `dimension` and whose optional `parts` appear only on `'count'`.
+ *
+ * @remarks
+ * Whitespace-only or duplicate case-insensitive `parts` are checked semantically by {@link scanRecipeShape}.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a well-formed entity measure; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isEntityMeasure } from '@orkestrel/interpret'
+ *
+ * isEntityMeasure({ dimension: 'duration', unit: 'hour' }) // true
+ * isEntityMeasure({ dimension: 'duration', unit: 'hour', parts: ['minutes'] }) // false
+ * ```
+ */
+export function isEntityMeasure(value: unknown): value is EntityMeasure {
+	return whereOf(
+		recordOf(
+			{
+				dimension: isQuantityDimension,
+				unit: isString,
+				parts: arrayOf(isString),
+			},
+			['parts'],
+		),
+		(measure): measure is EntityMeasure => {
+			if (!Object.hasOwn(QUANTITY_UNITS, measure.unit)) return false
+			if (QUANTITY_UNITS[measure.unit]?.dimension !== measure.dimension) return false
+			if (measure.parts === undefined) return true
+			return (
+				measure.dimension === 'count' &&
+				measure.parts.length >= 1 &&
+				measure.parts.every((part) => part.length > 0)
+			)
+		},
+	)(value)
+}
+
+/**
+ * Determines whether a value is a structurally valid {@link EntityValue} entry carrying at least
+ * one non-empty alias.
+ *
+ * @remarks
+ * Whitespace-only aliases and duplicates across entries are checked semantically by {@link scanRecipeShape}.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a valid discrete value entry; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isEntityValue } from '@orkestrel/interpret'
+ *
+ * isEntityValue({ value: true, aliases: ['yes', 'yep'] }) // true
+ * isEntityValue({ value: true, aliases: [] })             // false
+ * ```
+ */
+export function isEntityValue(value: unknown): value is EntityValue {
+	return whereOf(
+		recordOf({
+			value: unionOf(isString, isFiniteNumber, isBoolean),
+			aliases: arrayOf(isString),
+		}),
+		(entry): entry is EntityValue =>
+			entry.aliases.length >= 1 && entry.aliases.every((alias) => alias.length > 0),
+	)(value)
+}
+
+/**
+ * Determines whether a value names one of the closed {@link FieldStatus} states.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link FieldStatus}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFieldStatus } from '@orkestrel/interpret'
+ *
+ * isFieldStatus('settled') // true
+ * isFieldStatus('unknown') // false
+ * ```
+ */
+export function isFieldStatus(value: unknown): value is FieldStatus {
+	return literalOf(FIELD_STATUSES)(value)
+}
+
+/**
+ * Determines whether a value is a structurally valid {@link FieldStanding} summary record
+ * (`0 <= gain <= partitions`).
+ *
+ * @param value - The value to test
+ * @returns True if `value` conforms to {@link FieldStanding}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFieldStanding } from '@orkestrel/interpret'
+ *
+ * isFieldStanding({ field: 'age', status: 'missing', required: true, partitions: 2, gain: 2 }) // true
+ * isFieldStanding({ field: 'age', status: 'missing', required: true, partitions: 1, gain: 2 }) // false
+ * ```
+ */
+export function isFieldStanding(value: unknown): value is FieldStanding {
+	return whereOf(
+		recordOf({
+			field: isFieldPath,
+			status: isFieldStatus,
+			required: isBoolean,
+			partitions: isNonNegativeInteger,
+			gain: isNonNegativeInteger,
+		}),
+		(standing): standing is FieldStanding => standing.gain <= standing.partitions,
+	)(value)
+}
+
+/**
  * Determines whether a value is an exact {@link EntityRule} input
  * record — a literal alias-phrase extraction rule pointing at a subject
- * field.
+ * field, with optional mutually exclusive `measure` or non-empty `values` rules.
+ *
+ * @remarks
+ * Duplicate `values` entries, blank-trimmed aliases, or duplicate aliases across entries are checked
+ * semantically by {@link scanRecipeShape}.
  *
  * @param value - The value to test
  * @returns True if `value` is a well-formed entity rule; false otherwise
@@ -121,11 +369,21 @@ import { matchesAccountLines, scanGlossary, scanLexicon, scanVariants } from './
  * ```
  */
 export function isEntityRule(value: unknown): value is EntityRule {
-	return recordOf({
-		entity: isString,
-		aliases: arrayOf(isString),
-		field: isFieldPath,
-	})(value)
+	return whereOf(
+		recordOf(
+			{
+				entity: isString,
+				aliases: arrayOf(isString),
+				field: isFieldPath,
+				measure: isEntityMeasure,
+				values: arrayOf(isEntityValue),
+			},
+			['measure', 'values'],
+		),
+		(rule): rule is EntityRule =>
+			!(rule.measure !== undefined && rule.values !== undefined) &&
+			(rule.values === undefined || rule.values.length >= 1),
+	)(value)
 }
 
 /**
@@ -280,8 +538,14 @@ export function isIntent(value: unknown): value is Intent {
  */
 export function isEntity(value: unknown): value is Entity {
 	return objectOf(
-		{ name: isString, field: isFieldPath, provenance: isProvenance, confidence: isNumber },
-		['field'],
+		{
+			name: isString,
+			field: isFieldPath,
+			provenance: isProvenance,
+			confidence: isNumber,
+			span: isTextSpan,
+		},
+		['field', 'span'],
 	)(value)
 }
 
@@ -583,6 +847,74 @@ export function isProseKey(value: unknown): value is ProseKey {
 }
 
 /**
+ * Determines whether a value is an {@link AgreementNumber} literal (`'singular'` or `'plural'`).
+ *
+ * @param value - The value to test
+ * @returns True if `value` is an {@link AgreementNumber}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isAgreementNumber } from '@orkestrel/interpret'
+ *
+ * isAgreementNumber('plural') // true
+ * ```
+ */
+export function isAgreementNumber(value: unknown): value is AgreementNumber {
+	return literalOf(AGREEMENT_NUMBERS)(value)
+}
+
+/**
+ * Determines whether a value is an {@link AgreementKey} literal (`'be'` or `'do'`).
+ *
+ * @param value - The value to test
+ * @returns True if `value` is an {@link AgreementKey}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isAgreementKey } from '@orkestrel/interpret'
+ *
+ * isAgreementKey('be') // true
+ * ```
+ */
+export function isAgreementKey(value: unknown): value is AgreementKey {
+	return literalOf(AGREEMENT_KEYS)(value)
+}
+
+/**
+ * Determines whether a value is a {@link CountKey} literal.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link CountKey}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isCountKey } from '@orkestrel/interpret'
+ *
+ * isCountKey('result.count') // true
+ * ```
+ */
+export function isCountKey(value: unknown): value is CountKey {
+	return literalOf(COUNT_KEYS)(value)
+}
+
+/**
+ * Determines whether a value is a {@link ProseRelation} literal (`'support'`, `'contrast'`, or `'addition'`).
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link ProseRelation}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isProseRelation } from '@orkestrel/interpret'
+ *
+ * isProseRelation('contrast') // true
+ * ```
+ */
+export function isProseRelation(value: unknown): value is ProseRelation {
+	return literalOf(PROSE_RELATIONS)(value)
+}
+
+/**
  * Determines whether a value is a well-formed {@link ProseOptions} record.
  *
  * @param value - The value to test
@@ -593,8 +925,10 @@ export function isProseOptions(value: unknown): value is ProseOptions {
 		{
 			detail: literalOf(['line', 'reasons', 'full']),
 			layout: isProseLayout,
+			aggregated: isBoolean,
+			shortened: isBoolean,
 		},
-		['detail', 'layout'],
+		['detail', 'layout', 'aggregated', 'shortened'],
 	)(value)
 }
 
@@ -840,6 +1174,7 @@ export function isReadbackScalar(value: unknown): value is number | string | boo
  * 	polarity: 'matched',
  * 	values: { missing: [], swaps: [], unexpected: [] },
  * 	labels: [],
+ * 	comparisons: [],
  * }) // true
  * isReadbackResult({ passed: true }) // false
  * ```
@@ -864,7 +1199,182 @@ export function isReadbackResult(value: unknown): value is ReadbackResult {
 			unexpected: arrayOf(isFiniteNumber),
 		}),
 		labels: arrayOf(isFieldPath),
+		comparisons: arrayOf(isFieldPath),
 	})(value)
+}
+
+/**
+ * Determines whether a value is a {@link ReadbackBracket} literal.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link ReadbackBracket}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isReadbackBracket } from '@orkestrel/interpret'
+ *
+ * isReadbackBracket('aside') // true
+ * isReadbackBracket('paragraph') // false
+ * ```
+ */
+export function isReadbackBracket(value: unknown): value is ReadbackBracket {
+	return literalOf(READBACK_BRACKETS)(value)
+}
+
+/**
+ * Determines whether a value is a {@link ReadbackRole} literal.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link ReadbackRole}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isReadbackRole } from '@orkestrel/interpret'
+ *
+ * isReadbackRole('premise') // true
+ * isReadbackRole('other') // false
+ * ```
+ */
+export function isReadbackRole(value: unknown): value is ReadbackRole {
+	return literalOf(READBACK_ROLES)(value)
+}
+
+/**
+ * Determines whether a value is a depth-bounded {@link ReadbackScope} tree.
+ *
+ * @param value - The value to test
+ * @returns True if `value` and its nested scopes conform to {@link ReadbackScope}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isReadbackScope } from '@orkestrel/interpret'
+ *
+ * isReadbackScope({ start: 0, end: 10, bracket: 'sentence', scopes: [] }) // true
+ * isReadbackScope({ start: 5, end: 2, bracket: 'sentence', scopes: [] }) // false
+ * ```
+ */
+export function isReadbackScope(value: unknown): value is ReadbackScope {
+	return holds(() => {
+		const nodeGuard = whereOf(
+			recordOf(
+				{
+					start: isNonNegativeInteger,
+					end: isNonNegativeInteger,
+					bracket: isReadbackBracket,
+					role: isReadbackRole,
+					scopes: arrayOf(isObject),
+				},
+				['role'],
+			),
+			(candidate): candidate is ReadbackScope => candidate.start <= candidate.end,
+		)
+		const levels: unknown[][] = [[value]]
+		for (let depth = 1; depth <= GUARD_DEPTH_LIMIT; depth += 1) {
+			const level = levels[depth - 1]
+			if (level === undefined || level.length === 0) return true
+			const next: unknown[] = []
+			const seen = new Set<unknown>()
+			for (let index = 0; index < level.length; index += 1) {
+				const node = level[index]
+				if (seen.has(node)) continue
+				seen.add(node)
+				if (!nodeGuard(node)) return false
+				const children: unknown = Reflect.get(node, 'scopes')
+				if (!Array.isArray(children)) return false
+				for (let childIndex = 0; childIndex < children.length; childIndex += 1) {
+					next.push(children[childIndex])
+				}
+			}
+			if (next.length === 0) return true
+			levels.push(next)
+		}
+		return false
+	})
+}
+
+/**
+ * Determines whether a value is an exact {@link TextEdit} span-mapping record.
+ *
+ * @param value - The value to test
+ * @returns True if `value` carries ordered raw and normalized spans; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isTextEdit } from '@orkestrel/interpret'
+ *
+ * isTextEdit({ raw: { start: 0, end: 5 }, normalized: { start: 0, end: 6 } }) // true
+ * isTextEdit({ raw: { start: 5, end: 0 }, normalized: { start: 0, end: 1 } }) // false
+ * ```
+ */
+export function isTextEdit(value: unknown): value is TextEdit {
+	return recordOf({
+		raw: isTextSpan,
+		normalized: isTextSpan,
+	})(value)
+}
+
+/**
+ * Determines whether a value is an exact {@link AccountClaim} proposition record.
+ *
+ * @param value - The value to test
+ * @returns True if `value` conforms to {@link AccountClaim}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isAccountClaim } from '@orkestrel/interpret'
+ *
+ * isAccountClaim({ field: 'age', comparison: 'from', actual: 25, expected: 18, state: 'met', decisive: true }) // true
+ * isAccountClaim({ decisive: 'yes' }) // false
+ * ```
+ */
+export function isAccountClaim(value: unknown): value is AccountClaim {
+	return recordOf(
+		{
+			field: isFieldPath,
+			rule: isString,
+			comparison: isComparison,
+			actual: (_candidate): _candidate is unknown => true,
+			expected: (_candidate): _candidate is unknown => true,
+			state: isCheckState,
+			decisive: isBoolean,
+		},
+		['field', 'rule', 'comparison', 'actual', 'expected', 'state'],
+	)(value)
+}
+
+/**
+ * Determines whether a value implements {@link NarratorInterface}.
+ *
+ * @param value - The value to test
+ * @returns True if `value` exposes every narrator method; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createNarrator, isNarrator } from '@orkestrel/interpret'
+ *
+ * isNarrator(createNarrator()) // true
+ * isNarrator({}) // false
+ * ```
+ */
+export function isNarrator(value: unknown): value is NarratorInterface {
+	const checked = attempt(
+		() =>
+			isObject(value) &&
+			[
+				'label',
+				'short',
+				'value',
+				'choice',
+				'line',
+				'phrase',
+				'describe',
+				'narrate',
+				'explain',
+				'audit',
+				'verify',
+			].every((method) => isFunction(Reflect.get(value, method))),
+	)
+	return isSuccess(checked) && checked.value
 }
 
 /**

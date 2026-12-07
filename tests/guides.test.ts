@@ -40,8 +40,16 @@ await new GuideCommand({
 	reader: readInventory,
 	runner: createVitest,
 }).execute(async ({ files, report, rows }) => {
-	const { arrayShape, integerShape, isRecord, numberShape, objectShape, optionalShape, parseJSON } =
-		await import('@orkestrel/contract')
+	const {
+		arrayShape,
+		booleanShape,
+		integerShape,
+		isRecord,
+		numberShape,
+		objectShape,
+		optionalShape,
+		parseJSON,
+	} = await import('@orkestrel/contract')
 	const {
 		computeSymbolKey,
 		createSourceManager,
@@ -54,6 +62,7 @@ await new GuideCommand({
 	const { createProgram } = await import('@orkestrel/program')
 	const {
 		createAtom,
+		createCompound,
 		createEquation,
 		createFact,
 		createFactorGroup,
@@ -85,6 +94,11 @@ await new GuideCommand({
 		scanNumbers,
 		canonicalize,
 		canonicalizeNode,
+		collectFieldStandings,
+		computeAmbiguityOrder,
+		computeQuantitySum,
+		computeQuantityValue,
+		computeRationalDecimal,
 		CONFIDENCE_ALIAS,
 		CONFIDENCE_CARRIED,
 		CONFIDENCE_COLLECT,
@@ -115,6 +129,7 @@ await new GuideCommand({
 		FamilyNarrator,
 		findGoalRule,
 		findRefusedValue,
+		Formatter,
 		FRAME_SLOTS,
 		InterpretError,
 		isAccount,
@@ -140,11 +155,15 @@ await new GuideCommand({
 		projectAccount,
 		projectInterpretation,
 		NUMBER_PATTERN,
+		parseDecimalFraction,
+		parseQuantityUnit,
 		parseRecipe,
+		quantityBoundShape,
 		readbackResultContract,
 		RecordManager,
 		refusalToSource,
 		renderAccount,
+		renderProse,
 		renderRefusal,
 		renderSubject,
 		resolveExpression,
@@ -1905,6 +1924,10 @@ await new GuideCommand({
 			expect(createNormalizer().normalize("it's  cold")).toEqual({
 				text: 'it is cold',
 				changes: [{ from: "it's", to: 'it is' }],
+				edits: [
+					{ raw: { start: 0, end: 4 }, normalized: { start: 0, end: 5 } },
+					{ raw: { start: 4, end: 6 }, normalized: { start: 5, end: 6 } },
+				],
 			})
 
 			const recipes = createRecipeManager({ recipes: [ARITHMETIC] })
@@ -1929,6 +1952,10 @@ await new GuideCommand({
 			expect(normalizer.normalize("can't   stop")).toEqual({
 				text: 'cannot stop',
 				changes: [{ from: "can't", to: 'cannot' }],
+				edits: [
+					{ raw: { start: 0, end: 5 }, normalized: { start: 0, end: 6 } },
+					{ raw: { start: 5, end: 8 }, normalized: { start: 6, end: 7 } },
+				],
 			})
 		})
 
@@ -1941,6 +1968,7 @@ await new GuideCommand({
 			expect(extractor.extract('calculate my rate at 85')).toEqual({
 				intent: { action: 'compute', domain: 'rating', confidence: 1 },
 				numbers: [85],
+				occurrences: [{ raw: '85', value: 85, start: 21, end: 23, sentence: 0, segment: 0 }],
 			})
 		})
 
@@ -2295,10 +2323,10 @@ await new GuideCommand({
 			const clauseText = renderAccount(clause.narrate(definition, result))
 			expect(clauseText).toBe(
 				[
-					'Credit review is approved',
+					'Credit review is satisfied',
 					'  Age rule is satisfied',
-					'    Applicant age is recorded as 25, which is at least 21',
-					'  Credit score stands at 720, which is at least 640',
+					'    Applicant age is recorded as 25, which is at least 21 (margin of 4)',
+					'  Credit score stands at 720, which is at least 640 (margin of 80)',
 				].join('\n'),
 			)
 			expect(clause.verify(clauseText, definition, result, { subject }).passed).toBe(true)
@@ -2318,11 +2346,81 @@ await new GuideCommand({
 				[
 					'Credit review: passed',
 					'  Age rule: met',
-					'    Applicant age = 25 (meets 21)',
-					'  Credit score: 720 (meets 640)',
+					'    Applicant age = 25 (meets 21) (margin 4)',
+					'  Credit score: 720 (meets 640) (margin 80)',
 				].join('\n'),
 			)
 			expect(custom.verify(customText, definition, result, { subject }).passed).toBe(true)
+		})
+
+		it('executes the minimal-witnesses-agreement-and-prose-aggregation fence', () => {
+			const narrator = createNarrator({
+				register: 'plain',
+				minimal: true,
+				glossary: {
+					labels: { age: 'applicant age', items: 'line items', tier: 'customer tier' },
+					agreements: { items: 'plural' },
+					shorts: { age: 'age', items: 'items' },
+				},
+			})
+			const definition = createLogicalDefinition('review', 'Eligibility review', [
+				createRule(
+					'band',
+					[
+						createAtom('age', 'from', 21),
+						createAtom('age', 'to', 65),
+						createCompound('or', [
+							createCompound('and', [
+								createAtom('tier', 'equals', 'gold'),
+								createAtom('items', 'from', 1),
+							]),
+							createAtom('items', 'from', 3),
+						]),
+						createAtom('age', 'not', 99),
+					],
+					createAtom('approved', 'equals', true),
+					{ name: 'Eligibility rule' },
+				),
+			])
+			const subject = { age: 30, tier: 'gold', items: 4 }
+			const result = createLogicalReasoner().reason(subject, definition)
+			const prose = renderProse(narrator.narrate(definition, result), narrator, {
+				aggregated: true,
+				shortened: true,
+			})
+			expect(prose).toBe(
+				'Eligibility review passes because applicant age is 30, which is in the range 21 to 65, line items are 4, which is at least 3 (a difference of 1), and age equals 30, and that is not 99.',
+			)
+			expect(narrator.verify(prose, definition, result, { subject }).passed).toBe(true)
+
+			const headed = createNarrator({
+				glossary: {
+					labels: { a: 'Alpha', b: 'Beta', c: 'Gamma', score: 'applicant credit score' },
+					heads: { score: 'Credit score' },
+				},
+			})
+			const headRule = createLogicalDefinition('head-check', 'Head check', [
+				createRule(
+					'goal',
+					[
+						createAtom('score', 'from', 600),
+						createAtom('a', 'from', 1),
+						createAtom('b', 'from', 1),
+						createAtom('c', 'from', 1),
+					],
+					createAtom('ok', 'equals', true),
+					{ name: 'Head check' },
+				),
+			])
+			const headSubject = { score: 650, a: 2, b: 2, c: 2 }
+			const headResult = createLogicalReasoner().reason(headSubject, headRule)
+			const headProse = renderProse(headed.narrate(headRule, headResult), headed)
+			expect(headProse).toBe(
+				'Head check holds. Credit score is 650, which is at least 600. Alpha is 2, which is at least 1. Beta is 2, which is at least 1. Gamma is 2, which is at least 1.',
+			)
+			expect(headed.verify(headProse, headRule, headResult, { subject: headSubject }).passed).toBe(
+				true,
+			)
 		})
 
 		it('interprets, looks up, lists, and removes via `InterpretInterface`', () => {
@@ -2345,6 +2443,109 @@ await new GuideCommand({
 			).toBe('Arithmetic: 42')
 			expect(interpret.remove('t1')).toBe(true)
 			interpret.destroy()
+		})
+
+		it('executes the units, bounds, discrete values, and question ranking flagship fence', () => {
+			expect(parseQuantityUnit('hrs')?.unit).toBe('hour')
+			expect(parseDecimalFraction('1.25')).toEqual([125n, 100n])
+			expect(parseQuantityUnit('m', { dimension: 'duration', unit: 'hour' })?.unit).toBe('minute')
+			expect(computeQuantityValue(30, 'minutes', 'hour')).toEqual({ value: 0.5 })
+			expect(computeRationalDecimal(1n, 2n)).toEqual({ value: 0.5 })
+			expect(
+				computeQuantitySum(
+					[
+						{ value: 5, unit: 'hours' },
+						{ value: 30, unit: 'minutes' },
+					],
+					'hour',
+				),
+			).toEqual({ value: 5.5 })
+
+			const grantRecipe = {
+				id: 'grant',
+				name: 'Grant',
+				domain: 'grant',
+				intents: ['check'],
+				mappings: [
+					{ entity: 'extra', aliases: [], field: 'extra' },
+					{
+						entity: 'hours',
+						aliases: [],
+						field: 'hours',
+						measure: { dimension: 'duration', unit: 'hour' },
+					},
+					{
+						entity: 'clearance',
+						aliases: [],
+						field: 'clearance',
+						values: [
+							{ value: true, aliases: ['yes', 'granted'] },
+							{ value: false, aliases: ['no', 'denied'] },
+						],
+					},
+					{
+						entity: 'cap',
+						aliases: [],
+						field: 'cap',
+						measure: { dimension: 'currency', unit: 'usd' },
+					},
+				],
+				computations: [],
+				definition: createLogicalDefinition('grant', 'Grant', [
+					createRule(
+						'ok',
+						[
+							createAtom('hours', 'from', 4),
+							createAtom('clearance', 'equals', true),
+							createAtom('cap.maximum', 'to', 100000),
+						],
+						createAtom('ok', 'equals', true),
+					),
+				]),
+				shape: objectShape({
+					extra: numberShape(),
+					hours: numberShape(),
+					clearance: booleanShape(),
+					cap: quantityBoundShape,
+				}),
+			} as const
+
+			const interpret = createInterpret({
+				extractor: createExtractor({ actions: { check: 'check' }, domains: { grant: ['grant'] } }),
+				formatter: new Formatter({ limit: 1 }),
+				recipes: [grantRecipe],
+			})
+			try {
+				const mismatched = interpret.interpret('check grant cap 440 watts')
+				expect(mismatched.refusals?.items[0]?.reason).toBe('dimension')
+				expect(mismatched.ambiguities).toHaveLength(4)
+				expect(mismatched.prompt.match(/\?/g)).toHaveLength(1)
+
+				const solved = interpret.interpret(
+					'check grant extra 1, hours 5 hours and 30 minutes, clearance granted, cap at most 50000',
+				)
+				expect(solved.subject).toEqual({
+					extra: 1,
+					hours: 5.5,
+					clearance: true,
+					cap: { relation: 'to', maximum: 50000 },
+				})
+
+				expect(
+					collectFieldStandings(grantRecipe, {
+						entities: [],
+						ambiguities: mismatched.ambiguities,
+						repairs: [],
+						defaulted: [],
+					}).map((entry) => entry.field),
+				).toEqual(['extra', 'hours', 'clearance', 'cap'])
+
+				expect(computeAmbiguityOrder(mismatched.ambiguities, grantRecipe, [])[0]?.field).toBe(
+					'hours',
+				)
+			} finally {
+				interpret.destroy()
+			}
 		})
 	})
 })

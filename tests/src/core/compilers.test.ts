@@ -1,4 +1,12 @@
-import { arrayShape, numberShape, objectShape, preview } from '@orkestrel/contract'
+import {
+	arrayShape,
+	booleanShape,
+	numberShape,
+	objectShape,
+	optionalShape,
+	preview,
+	stringShape,
+} from '@orkestrel/contract'
 import {
 	createAtom,
 	createLogicalDefinition,
@@ -15,6 +23,7 @@ import {
 	isReadbackResult,
 	NARRATOR_REGISTERS,
 	NUMBER_REFUSAL_LIMIT,
+	quantityBoundShape,
 	readbackResultContract,
 	renderAccount,
 	scanAccountNarration,
@@ -162,8 +171,8 @@ describe('compileEntities — admitted neighbors', () => {
 			expect(result.entities.find((entity) => entity.name === 'years')?.value).toBe(3)
 		},
 	)
-	it.each(['amount:€ 50000', 'amount=€ 50000', 'amount:€50000', 'amount: € 50000', 'amount:50000'])(
-		'refuses the undeclared currency or glued token %s',
+	it.each(['amount:€ 50000', 'amount=€ 50000', 'amount:€50000', 'amount: € 50000'])(
+		'refuses the undeclared currency token %s',
 		(text) => {
 			expect(
 				compileEntities(
@@ -176,6 +185,17 @@ describe('compileEntities — admitted neighbors', () => {
 			expect(scanNumbers(text).every((number) => number.unreadable !== undefined)).toBe(true)
 		},
 	)
+	it.each(['amount:50000', 'amount=50000'])('binds the key-value delimited token %s', (text) => {
+		const result = compileEntities(
+			scanNumbers(text),
+			[{ entity: 'amount', aliases: [], field: 'amount' }],
+			text,
+			OPEN_SHAPE,
+		)
+		expect(result.entities).toHaveLength(1)
+		expect(result.entities[0]?.name).toBe('amount')
+		expect(result.entities[0]?.value).toBe(50000)
+	})
 	it.each([
 		'monthly payments',
 		'monthly',
@@ -1440,4 +1460,599 @@ describe('scanAccountNarration', () => {
 		},
 		20_000,
 	)
+
+	it('resolves Unicode anchors, anchor-protected and, post-anchor ish hedges, and bounds 65KB gap latency', () => {
+		const unicodeText = 'café 5, naïve 10'
+		const unicode = compileEntities(
+			scanNumbers(unicodeText),
+			[
+				{ entity: 'café', aliases: [], field: 'cafe' },
+				{ entity: 'naïve', aliases: [], field: 'naive' },
+			],
+			unicodeText,
+			OPEN_SHAPE,
+		)
+		expect(unicode.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['café', 5],
+			['naïve', 10],
+		])
+
+		const andText = 'research and development 50000'
+		const andCompiled = compileEntities(
+			scanNumbers(andText),
+			[{ entity: 'research and development', aliases: [], field: 'budget' }],
+			andText,
+			OPEN_SHAPE,
+		)
+		expect(andCompiled.entities.map((entity) => entity.value)).toEqual([50000])
+
+		const hedged = compileEntities(
+			scanNumbers('amount 50000ish'),
+			[{ entity: 'amount', aliases: [], field: 'amount' }],
+			'amount 50000ish',
+			OPEN_SHAPE,
+		)
+		expect(hedged.entities).toEqual([])
+		expect(hedged.refusals?.items[0]).toMatchObject({
+			reason: 'after',
+			word: '"ish"',
+			field: 'amount',
+		})
+
+		const longText = `loan: amount ${'='.repeat(60000)} 1 1 1 1`
+		const started = performance.now()
+		const longCompiled = compileEntities(
+			scanNumbers(longText),
+			[{ entity: 'amount', aliases: [], field: 'amount' }],
+			longText,
+			OPEN_SHAPE,
+		)
+		const elapsed = performance.now() - started
+		expect(elapsed).toBeLessThan(250)
+		expect(longCompiled.entities).toEqual([])
+
+		const hedgedUnit = compileEntities(
+			scanNumbers('amount 50000ish dollars'),
+			[{ entity: 'amount', aliases: [], field: 'amount' }],
+			'amount 50000ish dollars',
+			OPEN_SHAPE,
+		)
+		expect(hedgedUnit.entities).toEqual([])
+		expect(hedgedUnit.refusals?.items[0]).toMatchObject({
+			reason: 'after',
+			word: '"ish"',
+			field: 'amount',
+		})
+
+		const hedgedUpper = compileEntities(
+			scanNumbers('amount 50000ISH'),
+			[{ entity: 'amount', aliases: [], field: 'amount' }],
+			'amount 50000ISH',
+			OPEN_SHAPE,
+		)
+		expect(hedgedUpper.refusals?.items[0]).toMatchObject({
+			reason: 'after',
+			word: '"ISH"',
+			field: 'amount',
+		})
+
+		const backwardBold = compileEntities(
+			scanNumbers('**50000** amount'),
+			[{ entity: 'amount', aliases: [], field: 'amount' }],
+			'**50000** amount',
+			OPEN_SHAPE,
+		)
+		expect(backwardBold.entities.map((entity) => entity.value)).toEqual([50000])
+
+		const commaAnchor = compileEntities(
+			scanNumbers('profit, and loss 50000'),
+			[{ entity: 'profit and loss', aliases: [], field: 'pnl' }],
+			'profit, and loss 50000',
+			OPEN_SHAPE,
+		)
+		expect(commaAnchor.entities).toEqual([])
+
+		const spacedLink = `amount 50000 and${' '.repeat(100)}the${' '.repeat(100)}years 3`
+		const spacedCompiled = compileEntities(
+			scanNumbers(spacedLink),
+			[
+				{ entity: 'amount', aliases: [], field: 'amount' },
+				{ entity: 'years', aliases: [], field: 'years' },
+			],
+			spacedLink,
+			OPEN_SHAPE,
+		)
+		expect(spacedCompiled.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['amount', 50000],
+			['years', 3],
+		])
+	})
+})
+
+describe('compileEntities — Wave 3C units, Law G, bounds, repairs, and discrete values', () => {
+	it('resolves linear conversions, compound sums, non-descending parts, count parts, and trailing anchors', () => {
+		const durationMap = [
+			{
+				entity: 'duration',
+				aliases: [],
+				field: 'duration',
+				measure: { dimension: 'duration' as const, unit: 'hour' },
+			},
+			{
+				entity: 'minutes',
+				aliases: [],
+				field: 'minutes',
+				measure: { dimension: 'duration' as const, unit: 'minute' },
+			},
+		]
+		const compound = compileEntities(
+			scanNumbers('duration 5 hours and 30 minutes'),
+			durationMap.slice(0, 1),
+			'duration 5 hours and 30 minutes',
+			objectShape({ duration: numberShape() }),
+		)
+		expect(compound.entities).toEqual([
+			{
+				name: 'duration',
+				value: 5.5,
+				provenance: { category: 'extracted', detail: 'keyword' },
+				confidence: 1,
+				span: { start: 9, end: 31 },
+			},
+		])
+
+		const separateFields = compileEntities(
+			scanNumbers('duration 5 hours and minutes 30 minutes'),
+			durationMap,
+			'duration 5 hours and minutes 30 minutes',
+			objectShape({ duration: numberShape(), minutes: numberShape() }),
+		)
+		expect(separateFields.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['duration', 5],
+			['minutes', 30],
+		])
+
+		const nonDescending = compileEntities(
+			scanNumbers('duration 5 hours and 7 hours'),
+			durationMap.slice(0, 1),
+			'duration 5 hours and 7 hours',
+			objectShape({ duration: numberShape() }),
+		)
+		expect(nonDescending.entities).toEqual([])
+		expect(nonDescending.refusals?.items[0]?.reason).toBe('part')
+
+		const countMap = [
+			{
+				entity: 'people',
+				aliases: ['adults', 'guests'],
+				field: 'people',
+				measure: {
+					dimension: 'count' as const,
+					unit: 'each',
+					parts: ['adult', 'adults', 'child', 'children', 'kid', 'kids'],
+				},
+			},
+		]
+		const joinedPart = compileEntities(
+			scanNumbers('two adults and two children'),
+			countMap,
+			'two adults and two children',
+			objectShape({ people: numberShape() }),
+		)
+		expect(joinedPart.entities).toEqual([])
+		expect(joinedPart.refusals?.items[0]?.reason).toBe('part')
+
+		const standaloneAlias = compileEntities(
+			scanNumbers('two adults'),
+			countMap,
+			'two adults',
+			objectShape({ people: numberShape() }),
+		)
+		expect(standaloneAlias.entities.map((entity) => entity.value)).toEqual([2])
+
+		const nonPartJoin = compileEntities(
+			scanNumbers('Three people and two beds'),
+			countMap,
+			'Three people and two beds',
+			objectShape({ people: numberShape() }),
+		)
+		expect(nonPartJoin.entities.map((entity) => entity.value)).toEqual([3])
+
+		const arrayCollected = compileEntities(
+			scanNumbers('values 10 and values 20'),
+			[{ entity: 'values', aliases: [], field: 'values' }],
+			'values 10 and values 20',
+			objectShape({ values: arrayShape(numberShape()) }),
+		)
+		expect(arrayCollected.entities[0]?.span).toBeUndefined()
+	})
+
+	it('enforces D22 past-plan repairs, contrast cues, hesitant refusals, D24 absorption, D25 bounds, and dimension vetoes', () => {
+		const panelMap = [
+			{
+				entity: 'panels',
+				aliases: ['panel'],
+				field: 'panels',
+				measure: { dimension: 'count' as const, unit: 'each' },
+			},
+		]
+		const d22 = compileEntities(
+			scanNumbers('17 panels, though we first planned 31 panels'),
+			panelMap,
+			'17 panels, though we first planned 31 panels',
+			objectShape({ panels: numberShape() }),
+		)
+		expect(d22.entities.map((entity) => entity.value)).toEqual([17])
+		expect(d22.refusals?.items).toMatchObject([{ text: '"31"', reason: 'correction' }])
+
+		const watts = compileEntities(
+			scanNumbers('116 panels, and each panel is 440 watts'),
+			panelMap,
+			'116 panels, and each panel is 440 watts',
+			objectShape({ panels: numberShape() }),
+		)
+		expect(watts.entities.map((entity) => entity.value)).toEqual([116])
+		expect(watts.refusals?.items).toMatchObject([
+			{ text: '"440"', reason: 'dimension', field: 'panels' },
+		])
+
+		const boundAmount = compileEntities(
+			scanNumbers('amount 50000, and up'),
+			[
+				{
+					entity: 'amount',
+					aliases: [],
+					field: 'amount',
+					measure: { dimension: 'currency' as const, unit: 'usd' },
+				},
+			],
+			'amount 50000, and up',
+			objectShape({ amount: quantityBoundShape }),
+		)
+		expect(boundAmount.entities[0]?.value).toEqual({ relation: 'from', minimum: 50000 })
+
+		const scalarMeasuredAmount = compileEntities(
+			scanNumbers('amount 50000, and up'),
+			[
+				{
+					entity: 'amount',
+					aliases: [],
+					field: 'amount',
+					measure: { dimension: 'currency' as const, unit: 'usd' },
+				},
+			],
+			'amount 50000, and up',
+			objectShape({ amount: numberShape() }),
+		)
+		expect(scalarMeasuredAmount.entities).toEqual([])
+		expect(scalarMeasuredAmount.refusals?.items[0]?.reason).toBe('after')
+
+		const precisionRefused = compileEntities(
+			scanNumbers('temp 100 °F'),
+			[
+				{
+					entity: 'temp',
+					aliases: [],
+					field: 'temp',
+					measure: { dimension: 'temperature' as const, unit: 'celsius' },
+				},
+			],
+			'temp 100 °F',
+			objectShape({ temp: numberShape() }),
+		)
+		expect(precisionRefused.refusals?.items[0]).toMatchObject({
+			reason: 'unreadable',
+			unreadable: 'precision',
+			field: 'temp',
+		})
+
+		const lab = compileEntities(
+			scanNumbers('3.5 hours of training'),
+			[
+				{
+					entity: 'hours',
+					aliases: ['hour'],
+					field: 'hours',
+					measure: { dimension: 'duration' as const, unit: 'hour' },
+				},
+				{
+					entity: 'training',
+					aliases: [],
+					field: 'training',
+					measure: { dimension: 'duration' as const, unit: 'hour' },
+				},
+			],
+			'3.5 hours of training',
+			objectShape({
+				hours: optionalShape(numberShape()),
+				training: optionalShape(numberShape()),
+			}),
+		)
+		expect(lab.entities.map((entity) => [entity.name, entity.value])).toEqual([['training', 3.5]])
+	})
+
+	it('extracts discrete boolean and enum values with interrogative, negation, longest-match, and conflict checks', () => {
+		const mappings = [
+			{
+				entity: 'clearance',
+				aliases: ['clearance'],
+				field: 'clearance',
+				values: [
+					{ value: true, aliases: ['yes', 'granted', 'expressly granted'] },
+					{ value: false, aliases: ['no', 'denied'] },
+				],
+			},
+			{
+				entity: 'tier',
+				aliases: ['tier'],
+				field: 'tier',
+				values: [
+					{ value: 'gold', aliases: ['gold', 'gold plus'] },
+					{ value: 'silver', aliases: ['silver'] },
+				],
+			},
+		]
+		const shape = objectShape({
+			clearance: optionalShape(booleanShape()),
+			tier: optionalShape(stringShape()),
+		})
+		const ok = compileEntities(
+			[],
+			mappings,
+			'clearance expressly granted and tier gold plus',
+			shape,
+		)
+		expect(ok.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['clearance', true],
+			['tier', 'gold'],
+		])
+
+		const negatedBool = compileEntities([], mappings, 'clearance not granted', shape)
+		expect(negatedBool.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['clearance', false],
+		])
+
+		const negatedEnum = compileEntities([], mappings, 'tier is not gold', shape)
+		expect(negatedEnum.entities).toEqual([])
+
+		const questionOnly = compileEntities([], mappings, 'is clearance granted?', shape)
+		expect(questionOnly.entities).toEqual([])
+
+		const questionAnswered = compileEntities(
+			[],
+			mappings,
+			'is clearance granted: clearance granted',
+			shape,
+		)
+		expect(questionAnswered.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['clearance', true],
+		])
+
+		const conflicted = compileEntities([], mappings, 'tier gold and tier silver', shape)
+		expect(conflicted.entities).toEqual([])
+	})
+
+	it('enforces falsification edge guards across unit tails, bounds, D22 contrasts, Law G parts, compound hedges, mixed recipes, prototype units, and discrete values', () => {
+		const lenMap = [
+			{
+				entity: 'length',
+				aliases: [],
+				field: 'length',
+				measure: { dimension: 'length' as const, unit: 'meter' },
+			},
+		]
+		const hourMap = [
+			{
+				entity: 'hours',
+				aliases: [],
+				field: 'hours',
+				measure: { dimension: 'duration' as const, unit: 'hour' },
+			},
+		]
+		const lenShape = objectShape({ length: numberShape() })
+		const lenBoundShape = objectShape({ length: quantityBoundShape })
+		const hourShape = objectShape({ hours: numberShape() })
+
+		for (const [text, ruleMap, ruleShape, expectedReason] of [
+			['length 5 meters per second', lenMap, lenShape, 'after'],
+			['hours 40 hours a week', hourMap, hourShape, 'after'],
+			['length 5 meters bananas', lenMap, lenShape, 'after'],
+			['length 5 meters is wrong', lenMap, lenShape, 'after'],
+			['length between 10 and 20 watts', lenMap, lenBoundShape, 'dimension'],
+			['length between 10 and $20', lenMap, lenBoundShape, 'dimension'],
+			['length between 10 and 20%', lenMap, lenBoundShape, 'dimension'],
+			['length at least 10 bananas', lenMap, lenBoundShape, 'after'],
+			['wait, length at least 10', lenMap, lenBoundShape, 'correction'],
+			['hours 5 hours and 30 minutes or more', hourMap, hourShape, 'part'],
+			['hours 5 hours and 30ish minutes', hourMap, hourShape, 'part'],
+			['hours 5 hours and about 30 minutes', hourMap, hourShape, 'part'],
+			['hours 5 hours and 30 minutes bananas', hourMap, hourShape, 'after'],
+		] as const) {
+			const res = compileEntities(scanNumbers(text), ruleMap, text, ruleShape)
+			expect({
+				text,
+				entities: res.entities,
+				reason: res.refusals?.items[0]?.reason,
+			}).toMatchObject({
+				text,
+				entities: [],
+				reason: expectedReason,
+			})
+		}
+
+		const panelMap = [
+			{
+				entity: 'panels',
+				aliases: ['panel'],
+				field: 'panels',
+				measure: { dimension: 'count' as const, unit: 'each' },
+			},
+		]
+		const multiSent = 'Age is 25. 17 panels instead of 31 panels.'
+		expect(
+			compileEntities(
+				scanNumbers(multiSent),
+				panelMap,
+				multiSent,
+				objectShape({ panels: numberShape() }),
+			).entities[0]?.value,
+		).toBe(17)
+		const leadInstead = 'instead of 31 panels, 17 panels'
+		expect(
+			compileEntities(
+				scanNumbers(leadInstead),
+				panelMap,
+				leadInstead,
+				objectShape({ panels: numberShape() }),
+			).entities[0]?.value,
+		).toBe(17)
+
+		const mixedMappings = [...panelMap, { entity: 'score', aliases: [], field: 'score' }]
+		const mixedShape = objectShape({
+			panels: optionalShape(numberShape()),
+			score: optionalShape(numberShape()),
+		})
+		const mixedText = 'originally score 500'
+		expect(
+			compileEntities(scanNumbers(mixedText), mixedMappings, mixedText, mixedShape).entities,
+		).toMatchObject([{ name: 'score', value: 500 }])
+
+		const peopleMappings = [
+			{
+				entity: 'people',
+				aliases: ['adults'],
+				field: 'people',
+				measure: {
+					dimension: 'count' as const,
+					unit: 'each',
+					parts: ['adults', 'children', 'child'],
+				},
+			},
+		]
+		const peopleShape = objectShape({ people: numberShape() })
+		expect(
+			compileEntities(
+				scanNumbers('2 children and 2 adults'),
+				peopleMappings,
+				'2 children and 2 adults',
+				peopleShape,
+			).refusals?.items[0]?.reason,
+		).toBe('part')
+		expect(
+			compileEntities(
+				scanNumbers('2 people and 2 adults'),
+				peopleMappings,
+				'2 people and 2 adults',
+				peopleShape,
+			).refusals?.items[0]?.reason,
+		).toBe('part')
+		expect(
+			compileEntities(
+				scanNumbers('Two rooms and two people'),
+				peopleMappings,
+				'Two rooms and two people',
+				peopleShape,
+			).entities[0]?.value,
+		).toBe(2)
+
+		expect(
+			compileEntities(
+				scanNumbers('count 5'),
+				[
+					{
+						entity: 'count',
+						aliases: [],
+						field: 'count',
+						measure: { dimension: 'count', unit: 'toString' },
+					},
+				],
+				'count 5',
+				objectShape({ count: numberShape() }),
+			).entities,
+		).toHaveLength(1)
+
+		const valNumericMap = [
+			{ entity: 'amount', aliases: [], field: 'amount' },
+			{
+				entity: 'tier',
+				aliases: ['tier'],
+				field: 'tier',
+				values: [
+					{ value: 'gold', aliases: ['gold'] },
+					{ value: 'silver', aliases: ['silver'] },
+				],
+			},
+			{
+				entity: 'plan',
+				aliases: ['plan'],
+				field: 'plan',
+				values: [
+					{ value: 1, aliases: ['one'] },
+					{ value: 99, aliases: ['two'] },
+				],
+			},
+		]
+		const valNumericShape = objectShape({
+			amount: optionalShape(numberShape()),
+			tier: optionalShape(stringShape()),
+			plan: optionalShape(numberShape()),
+		})
+		const amountGold = compileEntities(
+			scanNumbers('amount 500 tier gold'),
+			valNumericMap,
+			'amount 500 tier gold',
+			valNumericShape,
+		)
+		expect(amountGold.entities.map((e) => [e.name, e.value])).toEqual([
+			['tier', 'gold'],
+			['amount', 500],
+		])
+		expect(
+			compileEntities(scanNumbers('tier 500'), valNumericMap, 'tier 500', valNumericShape).entities,
+		).toEqual([])
+		expect(
+			compileEntities(scanNumbers('gold tier 500'), valNumericMap, 'gold tier 500', valNumericShape)
+				.entities,
+		).toMatchObject([{ name: 'tier', value: 'gold' }])
+		expect(
+			compileEntities(scanNumbers('plan two'), valNumericMap, 'plan two', valNumericShape).entities,
+		).toMatchObject([{ name: 'plan', value: 99 }])
+
+		const twoBools = [
+			{
+				entity: 'insured',
+				aliases: ['insured'],
+				field: 'insured',
+				values: [
+					{ value: true, aliases: ['yes'] },
+					{ value: false, aliases: ['no'] },
+				],
+			},
+			{
+				entity: 'married',
+				aliases: ['married'],
+				field: 'married',
+				values: [
+					{ value: true, aliases: ['yes'] },
+					{ value: false, aliases: ['no'] },
+				],
+			},
+		]
+		const twoBoolShape = objectShape({
+			insured: optionalShape(booleanShape()),
+			married: optionalShape(booleanShape()),
+		})
+		for (const sample of ['insured yes, married no', 'insured yes and married no']) {
+			expect(
+				compileEntities([], twoBools, sample, twoBoolShape).entities.map((e) => [e.name, e.value]),
+			).toEqual([
+				['insured', true],
+				['married', false],
+			])
+		}
+		expect(compileEntities([], twoBools, 'Note: is insured yes?', twoBoolShape).entities).toEqual(
+			[],
+		)
+		expect(compileEntities([], twoBools, 'yes', twoBoolShape).entities).toEqual([])
+	})
 })

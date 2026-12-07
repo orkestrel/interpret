@@ -38,5 +38,5 @@ How `renderProse` realizes an `Account` across `detail`, `layout`, and restated 
 | prose-12 | full    | paragraph | unfolded   | preserved      | paragraph | included            | Full detail includes non-decisive leaves within distinct verdict paragraphs.                 | holds |       |
 | prose-13 | line    | sentence  | ended      | preserved      | space     | omitted             | A punctuated head sentence stands intact and opens lowercase reasons with `lead` cleanly.    | holds |       |
 | prose-14 | reasons | paragraph | ended      | preserved      | paragraph | omitted             | Nested punctuated reasons keep caller punctuation untouched and open lowercase subreasons.   | holds |       |
-| prose-15 | reasons | paragraph | multiLower | preserved      | paragraph | omitted             | Multi-child lowercase reasons open child 0 with `lead` and later children with `also`.       | holds |       |
+| prose-15 | reasons | paragraph | multiLower | preserved      | paragraph | omitted             | Multi-child lowercase reasons subordinate directly with `because` and `pair` cleanly.        | holds |       |
 | prose-16 | reasons | paragraph | section    | preserved      | paragraph | omitted             | Root verdicts with non-verdict sibling sections emit `verdict.text` without duplication.     | holds |       |

@@ -169,13 +169,21 @@ import {
 	buildFamilyWordedRating,
 	buildInterpretContractCases,
 	buildInterpretRecipe,
+	DIRECTION_SUBJECTS,
+	REVISION_SUBJECTS,
+	SCALING_SUBJECTS,
+	SCOPE_SUBJECTS,
 	buildLifecycleScenarios,
 	buildMatchingCases,
 	buildOptionsCases,
 	buildProseCases,
+	buildDirectionCases,
 	buildQuestionCases,
 	buildReadbackCases,
 	buildRegisterCases,
+	buildRevisionCases,
+	buildScalingCases,
+	buildScopeCases,
 	buildSenseCases,
 	buildSymbolicNode,
 	combineExpressions,
@@ -2110,10 +2118,14 @@ describe('remaining setup helpers and matrix builders', () => {
 		expect(buildClarifierCases(new Clarifier({ floor: 0.5 }))).toHaveLength(24)
 		expect(buildOptionsCases()).toHaveLength(11)
 		expect(buildRegisterCases()).toHaveLength(32)
-		expect(buildSenseCases()).toHaveLength(10)
+		expect(buildSenseCases()).toHaveLength(12)
 		expect(buildReadbackCases()).toHaveLength(11)
 		expect(buildProseCases()).toHaveLength(16)
 		expect(buildQuestionCases()).toHaveLength(11)
+		expect(buildScopeCases()).toHaveLength(SCOPE_SUBJECTS.length)
+		expect(buildDirectionCases()).toHaveLength(DIRECTION_SUBJECTS.length)
+		expect(buildRevisionCases()).toHaveLength(REVISION_SUBJECTS.length)
+		expect(buildScalingCases()).toHaveLength(SCALING_SUBJECTS.length)
 		const scenarios = buildLifecycleScenarios()
 		expect(scenarios).toHaveLength(5)
 		const instances: Array<ReturnType<typeof buildCorpusInterpret>> = []

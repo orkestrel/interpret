@@ -68,6 +68,7 @@ import type {
 	NarratorOptions,
 	RecordStamp,
 	Recipe,
+	TextSpan,
 } from '@src/core'
 import {
 	arrayShape,
@@ -195,6 +196,7 @@ export function buildInterpretContractCases() {
 					polarity: 'matched',
 					values: { missing: [], swaps: [], unexpected: [] },
 					labels: [],
+					comparisons: [],
 				},
 				negative: { passed: 'yes' },
 			},
@@ -476,6 +478,18 @@ export const REFUSAL_MAPPINGS = {
 	rate: { entity: 'rate', aliases: [], field: 'rate' },
 	years: { entity: 'years', aliases: [], field: ['plan', 'years'] },
 	values: { entity: 'values', aliases: [], field: 'values' },
+	hours: {
+		entity: 'hours',
+		aliases: [],
+		field: 'rate',
+		measure: { dimension: 'duration' as const, unit: 'hour' },
+	},
+	people: {
+		entity: 'people',
+		aliases: [],
+		field: 'rate',
+		measure: { dimension: 'count' as const, unit: 'each', parts: ['adults', 'children'] },
+	},
 } as const
 
 /** Holds, for each refusal reason, a real text, its mappings, and its sentence, with `rate` worded. */
@@ -551,6 +565,18 @@ export const REFUSAL_SENTENCES = [
 		'values 5 to 6',
 		[REFUSAL_MAPPINGS.values],
 		'"6" was not taken, because another number in the same list was not (considered for values)',
+	],
+	[
+		'dimension',
+		'hours 50 meters',
+		[REFUSAL_MAPPINGS.hours],
+		'"50" was not taken, because its unit does not match the expected measure (considered for the RATE)',
+	],
+	[
+		'part',
+		'people 2 adults and 2 children',
+		[REFUSAL_MAPPINGS.people],
+		'"2" was not taken, because it names only part of a combined quantity (considered for the RATE)',
 	],
 ] as const
 
@@ -4069,8 +4095,14 @@ export function buildTermsRecipe(): Recipe {
 }
 
 /** Builds an entity a text states, as an exact anchor assigns it. */
-export function buildStatedEntity(name: string, value: unknown): Entity {
-	return { name, value, provenance: { category: 'extracted', detail: 'keyword' }, confidence: 1 }
+export function buildStatedEntity(name: string, value: unknown, span?: TextSpan): Entity {
+	return {
+		name,
+		value,
+		provenance: { category: 'extracted', detail: 'keyword' },
+		confidence: 1,
+		...(span === undefined ? {} : { span }),
+	}
 }
 
 /** Builds an entity an amendment supplies, as the amended interpretation holds it. */
@@ -4200,7 +4232,7 @@ export const AMENDED_TURNS: ReadonlyArray<{
 		recipe: buildInsuranceRecipe,
 		text: 'calculate insurance age 25',
 		amendment: {},
-		stated: [buildStatedEntity('age', 25)],
+		stated: [buildStatedEntity('age', 25, { start: 24, end: 26 })],
 		carried: [],
 		unclaimed: [],
 		open: [],
@@ -4210,7 +4242,10 @@ export const AMENDED_TURNS: ReadonlyArray<{
 		recipe: buildInsuranceRecipe,
 		text: 'calculate insurance age 25 and accidents 2',
 		amendment: { entities: [{ name: 'accidents', value: 3 }] },
-		stated: [buildStatedEntity('age', 25), buildProposedEntity('accidents', 3)],
+		stated: [
+			buildStatedEntity('age', 25, { start: 24, end: 26 }),
+			buildProposedEntity('accidents', 3),
+		],
 		carried: [],
 		unclaimed: [],
 		open: [],
@@ -4230,7 +4265,10 @@ export const AMENDED_TURNS: ReadonlyArray<{
 		recipe: buildInsuranceRecipe,
 		text: 'calculate insurance age 25',
 		amendment: { entities: [{ name: 'coverage', value: 'gold' }] },
-		stated: [buildStatedEntity('age', 25), buildProposedEntity('coverage', 'gold')],
+		stated: [
+			buildStatedEntity('age', 25, { start: 24, end: 26 }),
+			buildProposedEntity('coverage', 'gold'),
+		],
 		carried: [],
 		unclaimed: [],
 		open: [],
@@ -4240,7 +4278,7 @@ export const AMENDED_TURNS: ReadonlyArray<{
 		recipe: buildInsuranceRecipe,
 		text: 'calculate insurance age 25 and accidents 2',
 		amendment: { removed: ['accidents'] },
-		stated: [buildStatedEntity('age', 25)],
+		stated: [buildStatedEntity('age', 25, { start: 24, end: 26 })],
 		carried: [],
 		unclaimed: [2],
 		open: ['accidents', 'coverage'],
@@ -4260,7 +4298,10 @@ export const AMENDED_TURNS: ReadonlyArray<{
 		recipe: buildInsuranceRecipe,
 		text: 'calculate insurance age 25 and accidents 3 and coverage 3',
 		amendment: { entities: [{ name: 'accidents', value: 3 }], removed: ['coverage'] },
-		stated: [buildStatedEntity('age', 25), buildProposedEntity('accidents', 3)],
+		stated: [
+			buildStatedEntity('age', 25, { start: 24, end: 26 }),
+			buildProposedEntity('accidents', 3),
+		],
 		carried: [],
 		unclaimed: [3],
 		open: ['coverage'],
@@ -4290,7 +4331,7 @@ export const AMENDED_TURNS: ReadonlyArray<{
 		recipe: buildInsuranceRecipe,
 		text: 'calculate insurance age 25',
 		amendment: { removed: ['coverage'] },
-		stated: [buildStatedEntity('age', 25)],
+		stated: [buildStatedEntity('age', 25, { start: 24, end: 26 })],
 		carried: [],
 		unclaimed: [],
 		open: [],
@@ -4301,7 +4342,7 @@ export const AMENDED_TURNS: ReadonlyArray<{
 		text: 'calculate insurance age 25',
 		amendment: { entities: [{ name: 'terms.total', value: 5 }] },
 		stated: [
-			buildStatedEntity('age', 25),
+			buildStatedEntity('age', 25, { start: 24, end: 26 }),
 			buildProposedEntity('terms.total', 5, ['terms', 'total']),
 		],
 		carried: [],
@@ -4323,7 +4364,10 @@ export const AMENDED_TURNS: ReadonlyArray<{
 		recipe: buildInsuranceRecipe,
 		text: 'calculate insurance age 25',
 		amendment: { entities: [{ name: 'colour', value: 'red' }] },
-		stated: [buildStatedEntity('age', 25), buildProposedEntity('colour', 'red')],
+		stated: [
+			buildStatedEntity('age', 25, { start: 24, end: 26 }),
+			buildProposedEntity('colour', 'red'),
+		],
 		carried: [],
 		unclaimed: [],
 		open: [['colour']],
@@ -4356,7 +4400,10 @@ export const AMENDED_TURNS: ReadonlyArray<{
 		earlier: 'calculate insurance age 25',
 		text: 'calculate insurance accidents 2',
 		amendment: { entities: [{ name: 'age', value: 31 }] },
-		stated: [buildStatedEntity('accidents', 2), buildProposedEntity('age', 31)],
+		stated: [
+			buildStatedEntity('accidents', 2, { start: 30, end: 31 }),
+			buildProposedEntity('age', 31),
+		],
 		carried: [],
 		unclaimed: [],
 		open: [],
@@ -4393,7 +4440,14 @@ export function composeInterpretation(
 ): Interpretation {
 	const { text, normalized, intent, version } = source
 	const context = seedInterpretContext([{ ...source, entities: carried }])
-	const clarified = new surface.Clarifier().clarify(stated, recipe, context, intent, unclaimed)
+	const clarified = new surface.Clarifier().clarify(
+		stated,
+		recipe,
+		context,
+		intent,
+		unclaimed,
+		source.refusals?.items,
+	)
 	const { entities, ambiguities, repairs, defaulted } = clarified
 	const formatted = new surface.Formatter().format(intent, recipe, entities, ambiguities)
 	const generated =
@@ -6807,10 +6861,12 @@ export function buildRegisterCases(): readonly MatrixCase[] {
 	})
 }
 
-/** Lists all 10 `(surface, context)` pairs covered by the `sense` decision matrix. */
+/** Lists all 12 `(surface, context)` pairs covered by the `sense` decision matrix. */
 export const SENSE_SUBJECTS: readonly MatrixSubject[] = [
 	{ surface: 'rule', context: 'requirement' },
 	{ surface: 'rule', context: 'breach' },
+	{ surface: 'verdict', context: 'breachNonStandard' },
+	{ surface: 'verdict', context: 'breachStandard' },
 	{ surface: 'fact', context: 'positiveUnmet' },
 	{ surface: 'fact', context: 'xorOrNegatedMet' },
 	{ surface: 'rating', context: 'partial' },
@@ -6826,7 +6882,7 @@ function measureSenseFrame(
 	surfaceName: string,
 	contextName: string,
 ): string {
-	if (surfaceName === 'rule') {
+	if (surfaceName === 'rule' || surfaceName === 'verdict') {
 		const definition = createLogicalDefinition('sense', 'Review', [
 			createRule('r1', [createAtom('late', 'equals', true)], createAtom('hit', 'equals', true), {
 				name: 'Late check',
@@ -6835,15 +6891,52 @@ function measureSenseFrame(
 				name: 'Final',
 			}),
 		])
-		const result = logicalReasoner.reason({ late: true }, definition)
+		const subject = surfaceName === 'verdict' ? { late: false } : { late: true }
+		const result = logicalReasoner.reason(subject, definition)
+		const register = contextName === 'breachStandard' ? 'standard' : 'plain'
+		const senses =
+			surfaceName === 'verdict'
+				? ({ goal: 'breach' } as const)
+				: contextName === 'breach'
+					? ({ r1: 'breach' } as const)
+					: undefined
 		const narrator = surface.createNarrator({
-			register: 'plain',
+			register,
 			glossary: {
 				labels: { late: 'After hours' },
-				...(contextName === 'breach' ? { senses: { r1: 'breach' } } : {}),
+				...(senses === undefined ? {} : { senses }),
 			},
 		})
 		const rendered = surface.renderAccount(narrator.narrate(definition, result))
+		if (surfaceName === 'verdict') {
+			if (contextName === 'breachStandard') {
+				return rendered.includes('triggered') ? 'lexicon.breaches' : 'lexicon.verdicts'
+			}
+			const conciseUnmet = surface.createNarrator({
+				register: 'concise',
+				glossary: { labels: { late: 'After hours' }, senses: { goal: 'breach' } },
+			})
+			const conciseRes = logicalReasoner.reason({ late: true }, definition)
+			const conciseText = surface.renderAccount(conciseUnmet.narrate(definition, conciseRes))
+			const clauseNarrator = surface.createNarrator({
+				register: 'clause',
+				glossary: { labels: { late: 'After hours' }, senses: { goal: 'breach' } },
+			})
+			const clauseText = surface.renderAccount(clauseNarrator.narrate(definition, conciseRes))
+			const settledOk = narrator.verify(rendered, definition, result, { subject }).passed
+			const cycleDef = createLogicalDefinition('sense', 'Final', [
+				createRule('goal', [createAtom('hit', 'equals', true)], createAtom('hit', 'equals', true)),
+			])
+			const cycleRes = logicalReasoner.reason({}, cycleDef)
+			const refusedOk = !narrator.verify('Final is triggered', cycleDef, cycleRes).passed
+			return rendered.includes('is triggered') &&
+				conciseText.includes('clear') &&
+				clauseText.includes('not triggered') &&
+				settledOk &&
+				refusedOk
+				? 'lexicon.breaches'
+				: 'mismatch'
+		}
 		return rendered.includes('is triggered') ? 'lexicon.breaches' : 'lexicon.rules'
 	}
 	if (surfaceName === 'fact') {
@@ -7310,7 +7403,8 @@ export function buildProseCases(): readonly MatrixCase[] {
 							prose.includes('lifejackets required? Here, vest count is 2.') &&
 							!prose.includes('because')
 					: children === 'multiLower'
-						? prose.includes('Here, dti is 0.35.') && prose.includes('In addition, tier is B2.')
+						? prose.includes('Tier review holds because dti is 0.35 and tier is B2.') &&
+							prose.includes('Reserve check holds because reserves exceed minimum.')
 						: children === 'section'
 							? prose.split('Referral: Harbor master reviews vessels.').length === 2 &&
 								prose.includes('Booking program: referral.') &&
@@ -7334,7 +7428,7 @@ export function buildProseCases(): readonly MatrixCase[] {
 	})
 }
 
-/** Lists all 12 policy scenarios covered by the `continuation` decision matrix. */
+/** Lists all 15 policy scenarios covered by the `continuation` decision matrix. */
 export const CONTINUATION_SUBJECTS: readonly MatrixSubject[] = [
 	{
 		namesDomain: true,
@@ -7409,7 +7503,14 @@ export const CONTINUATION_SUBJECTS: readonly MatrixSubject[] = [
 	{
 		namesDomain: false,
 		continued: 'open',
-		evidence: 'bareNumber',
+		evidence: 'singleReply',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'open',
+		evidence: 'multiReply',
 		keywordTie: false,
 		actionConflict: false,
 	},
@@ -7417,6 +7518,20 @@ export const CONTINUATION_SUBJECTS: readonly MatrixSubject[] = [
 		namesDomain: false,
 		continued: 'open',
 		evidence: 'anchored',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'settled',
+		evidence: 'cuedAnchored',
+		keywordTie: false,
+		actionConflict: false,
+	},
+	{
+		namesDomain: false,
+		continued: 'settled',
+		evidence: 'cuedBare',
 		keywordTie: false,
 		actionConflict: false,
 	},
@@ -7487,10 +7602,13 @@ function measureContinuationSubject(
 	})
 	try {
 		const continuedState = typeof entry.continued === 'string' ? entry.continued : 'open'
-		const previous = seedContinuationTurn(continuedState, interpret, loanRecipe)
+		const evidence = typeof entry.evidence === 'string' ? entry.evidence : 'ungrounded'
+		const previous =
+			continuedState === 'open' && evidence === 'multiReply'
+				? interpret.interpret('check loan credit score 100')
+				: seedContinuationTurn(continuedState, interpret, loanRecipe)
 
 		const namesDomain = entry.namesDomain === true
-		const evidence = typeof entry.evidence === 'string' ? entry.evidence : 'ungrounded'
 		const keywordTie = entry.keywordTie === true
 		const actionConflict = entry.actionConflict === true
 
@@ -7502,9 +7620,15 @@ function measureContinuationSubject(
 					? 'remove down payment is 60000'
 					: evidence === 'anchored'
 						? 'down payment is 60000'
-						: evidence === 'bareNumber'
+						: evidence === 'singleReply'
 							? '$60,000'
-							: 'hello there'
+							: evidence === 'multiReply'
+								? '500'
+								: evidence === 'cuedAnchored'
+									? 'actually change down payment to 80000'
+									: evidence === 'cuedBare'
+										? 'actually change to 80000'
+										: 'hello there'
 
 		const turn =
 			previous === undefined
@@ -7669,4 +7793,2103 @@ export function buildQuestionCases(): readonly MatrixCase[] {
 		subject,
 		observed: measureQuestionSubject(subject, intent),
 	}))
+}
+
+/** Lists all 8 syntactic-scope and longest-match scenarios covered by `scope.md` (`M12`). */
+export const SCOPE_SUBJECTS: readonly MatrixSubject[] = [
+	{ bracket: 'aside', origin: 'label', overlap: 'plain', truth: 'clean' },
+	{ bracket: 'aside', origin: 'label', overlap: 'plain', truth: 'swapped' },
+	{ bracket: 'heading', origin: 'part', overlap: 'plain', truth: 'clean' },
+	{ bracket: 'heading', origin: 'part', overlap: 'plain', truth: 'swapped' },
+	{ bracket: 'clause', origin: 'short', overlap: 'plain', truth: 'clean' },
+	{ bracket: 'clause', origin: 'short', overlap: 'plain', truth: 'swapped' },
+	{ bracket: 'sentence', origin: 'account', overlap: 'contained', truth: 'clean' },
+	{ bracket: 'sentence', origin: 'label', overlap: 'contained', truth: 'swapped' },
+]
+
+/** Evaluates read-back scope isolation, heading state binding, mention containment, and short swaps. */
+export function buildScopeCases(): readonly MatrixCase[] {
+	const reasoner = createLogicalReasoner()
+	const baseDef = createLogicalDefinition('loan', 'Loan review', [
+		createRule('age-rule', [createAtom('age', 'from', 21)], createAtom('adult', 'equals', true), {
+			name: 'Age rule',
+		}),
+		createRule(
+			'grant',
+			[createAtom('adult', 'equals', true), createAtom('score', 'from', 640)],
+			createAtom('approved', 'equals', true),
+			{ name: 'Final grant' },
+		),
+	])
+	const subject = { age: 25, score: 720 }
+	const metResult = reasoner.reason(subject, baseDef)
+	return SCOPE_SUBJECTS.map((entry, index) => {
+		const bracket = String(entry.bracket)
+		const origin = String(entry.origin)
+		const clean = entry.truth === 'clean'
+		const narrator =
+			origin === 'short'
+				? surface.createNarrator({
+						glossary: {
+							labels: { age: 'Applicant age', score: 'Applicant credit score' },
+							shorts: { age: 'Age', score: 'Score' },
+						},
+					})
+				: origin === 'label' && entry.overlap === 'contained'
+					? surface.createNarrator({
+							glossary: {
+								labels: { age: 'Applicant age', score: 'Applicant credit score' },
+								shorts: { age: 'age', score: 'score' },
+							},
+						})
+					: surface.createNarrator({
+							glossary: { labels: { age: 'Age', score: 'Score' } },
+						})
+		const def =
+			origin === 'account'
+				? createLogicalDefinition('age-review', 'Age review', baseDef.rules)
+				: baseDef
+		const res = origin === 'account' ? reasoner.reason(subject, def) : metResult
+		const text =
+			bracket === 'aside'
+				? clean
+					? 'Loan review holds (batch 25): Score is 720 and Age is 25'
+					: 'Loan review holds: Age is 25 (Score is 25) and Score is 720'
+				: bracket === 'heading'
+					? clean
+						? 'Loan review holds. Age rule: applies. Age is 25 and Score is 720'
+						: 'Loan review holds. Age rule: does not apply. Age is 25 and Score is 720'
+					: bracket === 'clause'
+						? clean
+							? 'Loan review holds: Age is 25 and Score is 720'
+							: 'Loan review holds: Age is 720 and Score is 25'
+						: origin === 'account'
+							? 'Age review holds: Age is 25 and Score is 720'
+							: 'Loan review holds: Applicant credit score is 25 and Applicant age is 720'
+		const verified = narrator.verify(text, def, res, { subject })
+		const scopes = surface.extractReadbackScopes(text)
+		const hasAside = scopes.some((sent) =>
+			sent.scopes.some((child) => child.scopes.some((inner) => inner.bracket === 'aside')),
+		)
+		const peerSwapMissing =
+			origin === 'short' &&
+			!clean &&
+			(verified.values.swaps.length !== 2 ||
+				verified.values.swaps.some((swap) => swap.peer === undefined))
+		return {
+			label: `scope-${String(index + 1)}`,
+			subject: entry,
+			observed: {
+				passed: peerSwapMissing ? 'missingPeers' : verified.passed ? 'pass' : 'reject',
+				isolated: hasAside ? 'yes' : 'no',
+			},
+		}
+	})
+}
+
+/** Lists all directional comparison and `strict` combinations covered by `direction.md` (`M13`). */
+export const DIRECTION_SUBJECTS: readonly MatrixSubject[] = [
+	...(['above', 'below', 'from', 'to', 'between', 'outside'] as const).flatMap((comparison) =>
+		(['holds', 'fails'] as const).flatMap((polarity) =>
+			(['clean', 'flip'] as const).flatMap((mutation) =>
+				[false, true].map((strict) => ({ comparison, polarity, mutation, strict })),
+			),
+		),
+	),
+	...(['above', 'below', 'from', 'to'] as const).flatMap((comparison) =>
+		(['holds', 'fails'] as const).flatMap((polarity) =>
+			[false, true].map((strict) => ({ comparison, polarity, mutation: 'swappedOrder', strict })),
+		),
+	),
+	{ comparison: 'structure', polarity: 'holds', mutation: 'causalReversal', strict: false },
+	{ comparison: 'structure', polarity: 'holds', mutation: 'causalReversal', strict: true },
+	{ comparison: 'structure', polarity: 'holds', mutation: 'unexpected', strict: false },
+	{ comparison: 'structure', polarity: 'holds', mutation: 'unexpected', strict: true },
+]
+
+/** Evaluates comparator direction verification, swapped order tolerance, causal order, and `strict`. */
+export function buildDirectionCases(): readonly MatrixCase[] {
+	const reasoner = createLogicalReasoner()
+	const quantifierByOp: Readonly<
+		Record<
+			'above' | 'below' | 'from' | 'to' | 'between' | 'outside',
+			{
+				readonly bound: number | readonly [number, number]
+				readonly pass: number
+				readonly fail: number
+			}
+		>
+	> = {
+		above: { bound: 20, pass: 30, fail: 10 },
+		below: { bound: 30, pass: 20, fail: 40 },
+		from: { bound: 20, pass: 25, fail: 15 },
+		to: { bound: 30, pass: 25, fail: 40 },
+		between: { bound: [18, 30], pass: 25, fail: 40 },
+		outside: { bound: [18, 30], pass: 40, fail: 25 },
+	}
+	const flippedWording = {
+		above: { holds: 'is less than', fails: 'is more than' },
+		below: { holds: 'is more than', fails: 'is less than' },
+		from: { holds: 'is less than', fails: 'is at least' },
+		to: { holds: 'is more than', fails: 'is at most' },
+		between: { holds: 'is outside the range', fails: 'is in the range' },
+		outside: { holds: 'is in the range', fails: 'is outside the range' },
+	}
+	return DIRECTION_SUBJECTS.map((entry, index) => {
+		const comparison = String(entry.comparison)
+		const polarity = String(entry.polarity)
+		const mutation = String(entry.mutation)
+		const strict = entry.strict === true
+		const narrator = surface.createNarrator({
+			glossary: { labels: { age: 'Age' } },
+		})
+		if (comparison === 'structure') {
+			const def = createLogicalDefinition('loan', 'Loan review', [
+				createRule('r1', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', true), {
+					name: 'Age check',
+				}),
+			])
+			const subject = { age: 25 }
+			const result = reasoner.reason(subject, def)
+			const text =
+				mutation === 'causalReversal'
+					? 'Age check applies and Age is 25 because Loan review holds'
+					: 'Loan review holds: Age is 25 (batch 999)'
+			const verified = narrator.verify(text, def, result, { subject, strict })
+			const reported =
+				verified.comparisons.length > 0
+					? 'comparisons'
+					: verified.polarity === 'ambiguous'
+						? 'ambiguous'
+						: verified.values.unexpected.length > 0
+							? 'unexpected'
+							: 'clear'
+			return {
+				label: `direction-${String(index + 1)}`,
+				subject: entry,
+				observed: { passed: verified.passed ? 'pass' : 'reject', reported },
+			}
+		}
+		const op =
+			comparison === 'above' ||
+			comparison === 'below' ||
+			comparison === 'from' ||
+			comparison === 'to' ||
+			comparison === 'between' ||
+			comparison === 'outside'
+				? comparison
+				: 'above'
+		const spec = quantifierByOp[op]
+		const holds = polarity === 'holds'
+		const age = holds ? spec.pass : spec.fail
+		const check = isArray(spec.bound)
+			? createAtom('age', op === 'outside' ? 'outside' : 'between', [...spec.bound])
+			: createAtom(
+					'age',
+					op === 'above' || op === 'below' || op === 'from' || op === 'to' ? op : 'above',
+					spec.bound,
+				)
+		const def = createLogicalDefinition('cmp', 'Check review', [
+			createRule('r1', [check], createAtom('ok', 'equals', true), { name: 'Age check' }),
+		])
+		const subject = { age }
+		const result = reasoner.reason(subject, def)
+		const cleanText = surface.renderAccount(narrator.narrate(def, result))
+		const verdictWord = holds ? 'Check review holds' : 'Check review does not hold'
+		const boundText = isArray(spec.bound)
+			? `${String(spec.bound[0])} and ${String(spec.bound[1])}`
+			: String(spec.bound)
+		const swappedPhrasing: Readonly<
+			Record<string, { readonly holds: string; readonly fails: string }>
+		> = {
+			above: { holds: '20 is below 30', fails: '20 is above 10' },
+			below: { holds: '30 is above 20', fails: '30 is below 40' },
+			from: { holds: '20 is at most 25', fails: '20 is above 15' },
+			to: { holds: '30 is at least 25', fails: '30 is below 40' },
+		}
+		const text =
+			mutation === 'swappedOrder'
+				? `${verdictWord}: for Age, ${holds ? (swappedPhrasing[op]?.holds ?? '30 is above 20') : (swappedPhrasing[op]?.fails ?? '30 is below 40')}`
+				: mutation === 'flip'
+					? `${verdictWord}: Age is ${String(age)}, which ${holds ? flippedWording[op].holds : flippedWording[op].fails} ${boundText}`
+					: cleanText
+		const verified = narrator.verify(text, def, result, { subject, strict })
+		const reported =
+			verified.comparisons.length > 0
+				? 'comparisons'
+				: verified.polarity === 'ambiguous'
+					? 'ambiguous'
+					: verified.values.unexpected.length > 0
+						? 'unexpected'
+						: 'clear'
+		return {
+			label: `direction-${String(index + 1)}`,
+			subject: entry,
+			observed: { passed: verified.passed ? 'pass' : 'reject', reported },
+		}
+	})
+}
+
+/** Lists all 8 history scenarios covered by `revision.md` (`M14`). */
+export const REVISION_SUBJECTS: readonly MatrixSubject[] = [
+	{ history: 'stated' },
+	{ history: 'restated' },
+	{ history: 'conflict' },
+	{ history: 'correction' },
+	{ history: 'negation' },
+	{ history: 'tie' },
+	{ history: 'otherFieldRefusal' },
+	{ history: 'amended' },
+]
+
+/** Evaluates multi-turn carry-over contraction across clean restatement, refusals, and amendment. */
+export function buildRevisionCases(): readonly MatrixCase[] {
+	const recipe: surface.Recipe = {
+		id: 'shift-check',
+		name: 'Shift check',
+		domain: 'shift',
+		intents: ['check'],
+		mappings: [
+			{ entity: 'hours', aliases: [], field: 'hours' },
+			{ entity: 'rate', aliases: [], field: 'rate' },
+		],
+		computations: [],
+		definition: createLogicalDefinition('shift', 'Shift', [
+			createRule(
+				'ok',
+				[createAtom('hours', 'from', 1), createAtom('rate', 'from', 1)],
+				createAtom('valid', 'equals', true),
+			),
+		]),
+		shape: objectShape({ hours: numberShape(), rate: numberShape() }),
+	}
+	return REVISION_SUBJECTS.map((entry, index) => {
+		const history = String(entry.history)
+		const interpret = new surface.Interpret({
+			recipes: [recipe],
+			history: 6,
+			extractor: new surface.Extractor({
+				actions: { check: 'check' },
+				domains: { shift: ['shift'] },
+				defaults: false,
+			}),
+		})
+		try {
+			const turn1 = interpret.interpret('check shift hours 40')
+			const turn2 =
+				history === 'stated'
+					? turn1
+					: history === 'restated'
+						? interpret.interpret('check shift hours 35')
+						: history === 'conflict'
+							? interpret.interpret('check shift hours 30 and hours 50')
+							: history === 'correction'
+								? interpret.interpret('check shift wait. changed hours 30')
+								: history === 'negation'
+									? interpret.interpret('check shift not hours 30')
+									: history === 'tie'
+										? interpret.interpret('check shift 30 hours 50')
+										: history === 'otherFieldRefusal'
+											? interpret.interpret('check shift rate 15 and rate 25')
+											: interpret.interpret('check shift hours 30 and hours 50')
+			const amended =
+				history === 'amended'
+					? interpret.amend(turn2, { entities: [{ name: 'hours', value: 35 }] })
+					: undefined
+			const followUp =
+				amended === undefined
+					? interpret.interpret('check shift rate 20')
+					: interpret.interpret('check shift rate 20', { previous: amended })
+			const carriedEntity = followUp.entities.find(
+				(entity) => entity.name === 'hours' && entity.provenance.category === 'carried',
+			)
+			const expectedKept = history === 'restated' || history === 'amended' ? 35 : 40
+			const hoursCarried = carriedEntity !== undefined && carriedEntity.value === expectedKept
+			const hoursAsked = followUp.ambiguities.some((item) => formatField(item.field) === 'hours')
+			return {
+				label: `revision-${String(index + 1)}`,
+				subject: entry,
+				observed: {
+					carried: hoursCarried ? 'kept' : 'retracted',
+					asked: hoursAsked ? 'asked' : 'quiet',
+				},
+			}
+		} finally {
+			interpret.destroy()
+		}
+	})
+}
+
+/** Lists all 13 numeric/delimiter constructs covered by `scaling.md` (`M15`). */
+export const SCALING_SUBJECTS: readonly MatrixSubject[] = [
+	{ construct: 'decimalScale' },
+	{ construct: 'precisionOverflow' },
+	{ construct: 'integerOverflow' },
+	{ construct: 'cardinalValid' },
+	{ construct: 'cardinalRepeatHundred' },
+	{ construct: 'cardinalAscendingScale' },
+	{ construct: 'keyColon' },
+	{ construct: 'parenthesized' },
+	{ construct: 'markdownBold' },
+	{ construct: 'unbalancedParen' },
+	{ construct: 'currencyColon' },
+	{ construct: 'hyphenModifier' },
+	{ construct: 'postAnchorHedge' },
+]
+
+/** Evaluates exact scaling, cardinal grammar, delimiter stripping, and refused hedges/modifiers. */
+export function buildScalingCases(): readonly MatrixCase[] {
+	const shape = objectShape({
+		amount: optionalShape(numberShape()),
+		years: optionalShape(numberShape()),
+	})
+	const mappings: readonly surface.EntityRule[] = [
+		{ entity: 'amount', aliases: [], field: 'amount' },
+		{ entity: 'years', aliases: [], field: 'years' },
+	]
+	const inputs: Readonly<Record<string, string>> = {
+		decimalScale: 'amount $2.05 million',
+		precisionOverflow: 'amount 0.0000000001 thousand',
+		integerOverflow: 'amount 9007199254740.9915 thousand',
+		cardinalValid: 'amount two hundred fifty thousand',
+		cardinalRepeatHundred: 'amount five hundred hundred',
+		cardinalAscendingScale: 'amount two thousand three thousand',
+		keyColon: 'amount:50000',
+		parenthesized: '(amount 50000, years 3)',
+		markdownBold: 'amount **50000**',
+		unbalancedParen: 'amount 50000)',
+		currencyColon: 'amount:$50000',
+		hyphenModifier: 'amount 6-battery',
+		postAnchorHedge: 'amount 50000ish',
+	}
+	const expectedAmount: Readonly<Record<string, number>> = {
+		decimalScale: 2_050_000,
+		cardinalValid: 250_000,
+		keyColon: 50_000,
+		parenthesized: 50_000,
+		markdownBold: 50_000,
+	}
+	return SCALING_SUBJECTS.map((entry, index) => {
+		const construct = String(entry.construct)
+		const text = requireSetupValue(inputs[construct])
+		const numbers = surface.scanNumbers(text)
+		const compiled = surface.compileEntities(numbers, mappings, text, shape)
+		const unreadableCause = numbers.find((n) => n.unreadable !== undefined)?.unreadable ?? 'clear'
+		const amountEntity = compiled.entities.find((entity) => entity.name === 'amount')
+		const yearsEntity = compiled.entities.find((entity) => entity.name === 'years')
+		const boundOk =
+			amountEntity !== undefined &&
+			amountEntity.value === expectedAmount[construct] &&
+			(construct !== 'parenthesized' || yearsEntity?.value === 3)
+		const hedgeRefusedOk =
+			construct !== 'postAnchorHedge' ||
+			(numbers[0]?.hedged === true &&
+				compiled.refusals?.items[0]?.reason === 'after' &&
+				compiled.refusals.items[0].word === '"ish"')
+		const outcome = boundOk
+			? 'bound'
+			: amountEntity !== undefined
+				? 'wrongValue'
+				: unreadableCause !== 'clear'
+					? 'unreadable'
+					: hedgeRefusedOk
+						? 'refused'
+						: 'missingRefusal'
+		return {
+			label: `scaling-${String(index + 1)}`,
+			subject: entry,
+			observed: { outcome, unreadableCause },
+		}
+	})
+}
+
+function measureReducedRuleState(
+	rule: ReturnType<typeof createRule>,
+	reasonChecks: readonly surface.RuleReason[],
+	subject: Subject,
+): CheckState | undefined {
+	const reduced: Record<string, unknown> = {}
+	for (const entry of reasonChecks) {
+		const field = entry.check.field
+		if (typeof field === 'string' && Object.hasOwn(subject, field)) {
+			reduced[field] = subject[field]
+		}
+	}
+	const def = createLogicalDefinition('reduced', 'Reduced', [rule])
+	const res = createLogicalReasoner().reason(reduced, def)
+	return 'rules' in res ? res.rules[0]?.state : undefined
+}
+
+/** Lists all 16 minimal-witness combinations covered by `witness.md` (`M16`). */
+export const WITNESS_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects({
+	mode: ['default', 'minimal'],
+	shape: [
+		'orSmallRight',
+		'orTie',
+		'andSingleUnmet',
+		'andSmallRight',
+		'impliesSmallRight',
+		'orAllUnread',
+		'mixedMetUnread',
+		'nestedXor',
+	],
+})
+
+/** Evaluates `M16` minimal-witness vs default reason selection and `T3` sufficiency. */
+export function buildWitnessCases(): readonly MatrixCase[] {
+	const reasoner = createLogicalReasoner()
+	const atomA = createAtom('a', 'from', 10)
+	const atomB = createAtom('b', 'from', 10)
+	const atomC = createAtom('c', 'from', 10)
+	const rules: Readonly<Record<string, ReturnType<typeof createRule>>> = {
+		orSmallRight: createRule(
+			'r',
+			[createCompound('or', [createCompound('and', [atomA, atomB]), atomC])],
+			createAtom('out', 'equals', true),
+		),
+		orTie: createRule(
+			'r',
+			[createCompound('or', [atomA, atomC])],
+			createAtom('out', 'equals', true),
+		),
+		andSingleUnmet: createRule('r', [atomA, atomB], createAtom('out', 'equals', true)),
+		andSmallRight: createRule(
+			'r',
+			[createCompound('and', [createCompound('or', [atomA, atomB]), atomC])],
+			createAtom('out', 'equals', true),
+		),
+		impliesSmallRight: createRule(
+			'r',
+			[createCompound('implies', [createCompound('or', [atomA, atomB]), atomC])],
+			createAtom('out', 'equals', true),
+		),
+		orAllUnread: createRule(
+			'r',
+			[createCompound('or', [atomA, atomB])],
+			createAtom('out', 'equals', true),
+		),
+		mixedMetUnread: createRule('r', [atomA, atomB], createAtom('out', 'equals', true)),
+		nestedXor: createRule(
+			'r',
+			[createCompound('xor', [atomA, atomB])],
+			createAtom('out', 'equals', true),
+		),
+	}
+	const subjects: Readonly<Record<string, Subject>> = {
+		orSmallRight: { a: 20, b: 20, c: 20 },
+		orTie: { a: 20, c: 20 },
+		andSingleUnmet: { a: 20, b: 5 },
+		andSmallRight: { a: 5, b: 5, c: 5 },
+		impliesSmallRight: { a: 5, b: 5, c: 20 },
+		orAllUnread: {},
+		mixedMetUnread: { a: 20 },
+		nestedXor: { a: 20, b: 5 },
+	}
+	return WITNESS_SUBJECTS.map((entry, index) => {
+		const mode = String(entry.mode)
+		const shapeKey = String(entry.shape)
+		const rule = requireSetupValue(rules[shapeKey])
+		const subject = requireSetupValue(subjects[shapeKey])
+		const result = reasoner.reason(subject, createLogicalDefinition('d', 'Decision', [rule]))
+		const ruleResult = requireSetupValue('rules' in result ? result.rules[0] : undefined)
+		const reasons =
+			mode === 'minimal'
+				? surface.collectMinimalReasons(rule, ruleResult)
+				: surface.collectReasons(rule, ruleResult)
+		const fields = reasons.map((reason) => formatField(reason.check.field))
+		const selected =
+			shapeKey === 'orSmallRight' ||
+			shapeKey === 'andSmallRight' ||
+			shapeKey === 'impliesSmallRight'
+				? fields.length === 1 && fields[0] === 'c'
+					? 'smallerBranch'
+					: fields.length === 2 && fields.includes('a') && fields.includes('b')
+						? 'firstBranch'
+						: 'otherBranch'
+				: shapeKey === 'orTie'
+					? fields.length === 1 && fields[0] === 'a'
+						? 'firstBranch'
+						: 'otherBranch'
+					: shapeKey === 'andSingleUnmet'
+						? fields.length === 1 && fields[0] === 'b'
+							? 'firstBranch'
+							: 'otherBranch'
+						: shapeKey === 'orAllUnread'
+							? fields.length === 2
+								? 'allUnread'
+								: 'subset'
+							: shapeKey === 'mixedMetUnread'
+								? fields.length === 1 && fields[0] === 'b'
+									? 'allUnread'
+									: 'subset'
+								: fields.length === 2
+									? 'allBranches'
+									: 'subset'
+		const reevaluated = measureReducedRuleState(rule, reasons, subject)
+		const witnessValid = reasons.length > 0 && reevaluated === ruleResult.state ? 'holds' : 'fails'
+		return {
+			label: `witness-${String(index + 1)}`,
+			subject: entry,
+			observed: { selected, witnessValid },
+		}
+	})
+}
+
+/** Lists all 22 Strong Kleene negation pushdown cases covered by `negation.md` (`M17`). */
+export const NEGATION_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects({
+	register: ['standard', 'plain'],
+	construct: [
+		'notAnd',
+		'notOr',
+		'doubleNot',
+		'notXor',
+		'notAtomDirect',
+		'notTypedOrdered',
+		'notUntypedOrdered',
+		'notNullableOrdered',
+		'notEquals',
+		'notAny',
+		'notBetweenTyped',
+	],
+})
+
+/** Evaluates `M17` guide negation pushdown and exhaustive 3-valued Strong Kleene parity. */
+export function buildNegationCases(): readonly MatrixCase[] {
+	const reasoner = createLogicalReasoner()
+	const flagAtom = createAtom('flag', 'equals', true)
+	const okAtom = createAtom('ok', 'equals', true)
+	const ageFromAtom = createAtom('age', 'from', 21)
+	const tierEqualsAtom = createAtom('tier', 'equals', 'gold')
+	const tierAnyAtom = createAtom('tier', 'any', ['gold'])
+	const ageBetweenAtom = createAtom('age', 'between', [18, 65])
+	const boolShape = objectShape({ flag: booleanShape(), ok: booleanShape() })
+	const typedAgeShape = objectShape({ age: numberShape(), flag: booleanShape() })
+	const nullableAgeShape = objectShape({
+		age: optionalShape(unionShape(numberShape(), nullShape())),
+		flag: booleanShape(),
+	})
+	const tierShape = objectShape({ tier: stringShape(), flag: booleanShape() })
+	const specs: Readonly<
+		Record<string, { readonly expr: Expression; readonly shape?: ContractShape }>
+	> = {
+		notAnd: {
+			expr: createCompound('not', [createCompound('and', [flagAtom, okAtom])]),
+			shape: boolShape,
+		},
+		notOr: {
+			expr: createCompound('not', [createCompound('or', [flagAtom, okAtom])]),
+			shape: boolShape,
+		},
+		doubleNot: {
+			expr: createCompound('not', [
+				createCompound('not', [createCompound('and', [flagAtom, okAtom])]),
+			]),
+			shape: boolShape,
+		},
+		notXor: {
+			expr: createCompound('not', [createCompound('xor', [flagAtom, okAtom])]),
+			shape: boolShape,
+		},
+		notAtomDirect: { expr: createCompound('not', [flagAtom]), shape: boolShape },
+		notTypedOrdered: {
+			expr: createCompound('not', [createCompound('and', [ageFromAtom, flagAtom])]),
+			shape: typedAgeShape,
+		},
+		notUntypedOrdered: {
+			expr: createCompound('not', [createCompound('and', [ageFromAtom, flagAtom])]),
+		},
+		notNullableOrdered: {
+			expr: createCompound('not', [createCompound('and', [ageFromAtom, flagAtom])]),
+			shape: nullableAgeShape,
+		},
+		notEquals: {
+			expr: createCompound('not', [createCompound('and', [tierEqualsAtom, flagAtom])]),
+			shape: tierShape,
+		},
+		notAny: {
+			expr: createCompound('not', [createCompound('and', [tierAnyAtom, flagAtom])]),
+			shape: tierShape,
+		},
+		notBetweenTyped: {
+			expr: createCompound('not', [createCompound('and', [ageBetweenAtom, flagAtom])]),
+			shape: typedAgeShape,
+		},
+	}
+	const boolGrid = [true, false, undefined] as const
+	const typedNums = [15, 21, 30, 70] as const
+	const nullableNums = [15, 21, 30, 70, undefined, null, 'unknown'] as const
+	const tierGrid = ['gold', 'silver', undefined] as const
+	return NEGATION_SUBJECTS.map((entry, index) => {
+		const register = String(entry.register)
+		const construct = String(entry.construct)
+		const spec = requireSetupValue(specs[construct])
+		const def = createLogicalDefinition(
+			'neg',
+			'Negation rule',
+			[createRule('r', [spec.expr], createAtom('out', 'equals', true), { name: 'Check' })],
+			spec.shape === undefined ? undefined : { shape: spec.shape },
+		)
+		const narrator = new surface.Narrator({
+			register: register === 'standard' ? 'standard' : 'plain',
+			glossary: { labels: { age: 'Age', flag: 'Flag', ok: 'Ready', tier: 'Tier' } },
+		})
+		const text = surface.renderAccount(narrator.describe(def))
+		const pushed =
+			register === 'standard'
+				? construct === 'notAtomDirect'
+					? text.includes('Flag is not true')
+						? 'preserved'
+						: 'other'
+					: construct === 'doubleNot'
+						? !text.includes('not (') && text.includes('Flag is true and Ready is true')
+							? 'preserved'
+							: 'other'
+						: text.includes('not (')
+							? 'preserved'
+							: 'other'
+				: construct === 'notAtomDirect'
+					? text.includes('Flag is not true')
+						? 'preserved'
+						: 'other'
+					: construct === 'notAnd'
+						? !text.includes('not (') && text.includes('Flag is not true or Ready is not true')
+							? 'deMorgan'
+							: 'keptNegated'
+						: construct === 'notOr'
+							? !text.includes('not (') && text.includes('Flag is not true and Ready is not true')
+								? 'deMorgan'
+								: 'keptNegated'
+							: construct === 'doubleNot'
+								? !text.includes('not (') && text.includes('Flag is true and Ready is true')
+									? 'cancelled'
+									: 'other'
+								: construct === 'notXor' ||
+									  construct === 'notUntypedOrdered' ||
+									  construct === 'notNullableOrdered'
+									? text.includes('not (')
+										? 'keptNegated'
+										: 'dualOperator'
+									: construct === 'notTypedOrdered'
+										? text.includes('Age is under 21')
+											? 'dualOperator'
+											: 'keptNegated'
+										: construct === 'notEquals'
+											? text.includes('Tier is not gold')
+												? 'dualOperator'
+												: 'keptNegated'
+											: construct === 'notAny'
+												? text.includes('is not one of')
+													? 'dualOperator'
+													: 'keptNegated'
+												: text.includes('is outside the range 18 to 65')
+													? 'dualOperator'
+													: 'keptNegated'
+		const normalized = surface.normalizeNegation(spec.expr, spec.shape)
+		const evalOrigDef = createLogicalDefinition('neg-eval', 'Negation eval', [
+			createRule('r', [spec.expr], createAtom('out', 'equals', true), { name: 'Check' }),
+		])
+		const evalNormDef = createLogicalDefinition('norm-eval', 'Normalized eval', [
+			createRule('r', [normalized], createAtom('out', 'equals', true), { name: 'Check' }),
+		])
+		const sampleSubjects: Subject[] = []
+		if (construct === 'notTypedOrdered' || construct === 'notBetweenTyped') {
+			for (const age of typedNums) {
+				for (const flag of boolGrid) {
+					const row: Record<string, unknown> = { age }
+					if (flag !== undefined) row.flag = flag
+					sampleSubjects.push(row)
+				}
+			}
+		} else if (construct === 'notUntypedOrdered' || construct === 'notNullableOrdered') {
+			for (const age of nullableNums) {
+				for (const flag of boolGrid) {
+					const row: Record<string, unknown> = {}
+					if (age !== undefined) row.age = age
+					if (flag !== undefined) row.flag = flag
+					sampleSubjects.push(row)
+				}
+			}
+		} else if (construct === 'notEquals' || construct === 'notAny') {
+			for (const tier of tierGrid) {
+				for (const flag of boolGrid) {
+					const row: Record<string, unknown> = {}
+					if (tier !== undefined) row.tier = tier
+					if (flag !== undefined) row.flag = flag
+					sampleSubjects.push(row)
+				}
+			}
+		} else {
+			for (const flag of boolGrid) {
+				for (const ok of boolGrid) {
+					const row: Record<string, unknown> = {}
+					if (flag !== undefined) row.flag = flag
+					if (ok !== undefined) row.ok = ok
+					sampleSubjects.push(row)
+				}
+			}
+		}
+		const equivalent = sampleSubjects.every((sample) => {
+			const origRes = reasoner.reason(sample, evalOrigDef)
+			const normRes = reasoner.reason(sample, evalNormDef)
+			const origState = 'rules' in origRes ? origRes.rules[0]?.state : undefined
+			const normState = 'rules' in normRes ? normRes.rules[0]?.state : undefined
+			return origState !== undefined && origState === normState
+		})
+		return {
+			label: `negation-${String(index + 1)}`,
+			subject: entry,
+			observed: { pushed, kleeneEquivalent: equivalent ? 'holds' : 'fails' },
+		}
+	})
+}
+
+/** Lists all 20 agreement and count combinations covered by `agreement.md` (`M18`). */
+export const AGREEMENT_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects({
+	register: ['standard', 'plain', 'concise', 'clause'],
+	kind: ['singularField', 'pluralField', 'countOne', 'countMany', 'pluralCustomComparison'],
+})
+
+/** Evaluates `M18` declared grammatical agreement, count frames, and `T7` comparison preservation. */
+export function buildAgreementCases(): readonly MatrixCase[] {
+	const logicalReasoner = createLogicalReasoner()
+	const deductiveReasoner = createDeductiveReasoner()
+	const singularDef = createLogicalDefinition('singular', 'Single check', [
+		createRule('r', [createAtom('tier', 'equals', 'gold')], createAtom('ok', 'equals', true)),
+	])
+	const pluralDef = createLogicalDefinition('plural', 'Item check', [
+		createRule('r', [createAtom('items', 'equals', 3)], createAtom('ok', 'equals', true)),
+	])
+	const customDef = createLogicalDefinition('custom', 'Minimum check', [
+		createRule('r', [createAtom('items', 'from', 2)], createAtom('ok', 'equals', true)),
+	])
+	const dedOneDef = createDeductiveDefinition(
+		'd1',
+		'One derivation',
+		[createFact('f-income', 'verified', ['income'], 1)],
+		[
+			createDeduction(
+				'd-score',
+				[createFact('p-income', 'verified', ['income'])],
+				createFact('c-score', 'qualified', ['score']),
+				{ name: 'Score derived' },
+			),
+		],
+		{ strategy: 'forward' },
+	)
+	const dedManyDef = createDeductiveDefinition(
+		'd2',
+		'Two derivations',
+		[createFact('f-income', 'verified', ['income'], 1)],
+		[
+			createDeduction(
+				'd-score',
+				[createFact('p-income', 'verified', ['income'])],
+				createFact('c-score', 'qualified', ['score']),
+				{ name: 'Score derived' },
+			),
+			createDeduction(
+				'd-tier',
+				[createFact('p-income-2', 'verified', ['income'])],
+				createFact('c-tier', 'tier', ['prime']),
+				{ name: 'Tier derived' },
+			),
+		],
+		{ strategy: 'forward' },
+	)
+	const glossary: Glossary = {
+		labels: { tier: 'Customer tier', items: 'Line items', income: 'Income', score: 'Score' },
+		agreements: { items: 'plural' },
+	}
+	return AGREEMENT_SUBJECTS.map((entry, index) => {
+		const register = String(entry.register)
+		const kind = String(entry.kind)
+		const typedRegister =
+			register === 'standard' || register === 'plain' || register === 'concise'
+				? register
+				: 'clause'
+		const def: surface.AccountDefinition =
+			kind === 'singularField'
+				? singularDef
+				: kind === 'pluralField'
+					? pluralDef
+					: kind === 'pluralCustomComparison'
+						? customDef
+						: kind === 'countOne'
+							? dedOneDef
+							: dedManyDef
+		const subject: Subject =
+			kind === 'singularField'
+				? { tier: 'gold' }
+				: kind === 'pluralField'
+					? { items: 3 }
+					: kind === 'pluralCustomComparison'
+						? { items: 5 }
+						: { income: 60000 }
+		const result =
+			'rules' in def ? logicalReasoner.reason(subject, def) : deductiveReasoner.reason(subject, def)
+		const options: NarratorOptions =
+			kind === 'pluralCustomComparison'
+				? {
+						register: typedRegister,
+						glossary,
+						lexicon: { comparisons: { from: { holds: 'meets floor' } } },
+					}
+				: { register: typedRegister, glossary }
+		const narrator = new surface.Narrator(options)
+		const account = narrator.narrate(def, result)
+		const text = surface.renderAccount(account, { detail: 'full' })
+		const check = narrator.verify(text, def, result, { subject })
+		const surfaceForm =
+			typedRegister === 'standard'
+				? (
+						kind === 'singularField'
+							? text.includes('Customer tier is gold')
+							: kind === 'pluralField'
+								? text.includes('Line items is 3')
+								: kind === 'countOne'
+									? text.includes('Facts derived: 1')
+									: kind === 'countMany'
+										? text.includes('Facts derived: 2')
+										: text.includes('Line items is 5, which meets floor 2')
+					)
+					? 'literalStandard'
+					: 'other'
+				: kind === 'singularField'
+					? typedRegister === 'concise'
+						? text.includes('Customer tier: gold')
+							? 'colonPreserved'
+							: 'other'
+						: text.includes('Customer tier is ')
+							? 'singularCopula'
+							: 'other'
+					: kind === 'pluralField'
+						? typedRegister === 'concise'
+							? text.includes('Line items: 3')
+								? 'colonPreserved'
+								: 'other'
+							: text.includes('Line items are ')
+								? 'pluralCopula'
+								: 'other'
+						: kind === 'countOne'
+							? /\b1 fact\b/.test(text)
+								? 'singularCount'
+								: 'other'
+							: kind === 'countMany'
+								? /\b2 facts\b/.test(text)
+									? 'pluralCount'
+									: 'other'
+								: (
+											typedRegister === 'concise'
+												? text.includes('Line items: 5, meets floor 2')
+												: (text.includes('Line items are recorded as 5') ||
+														text.includes('Line items are 5')) &&
+													!text.includes('stands at') &&
+													text.includes('meets floor 2')
+									  )
+									? 'comparisonPreserved'
+									: 'other'
+		return {
+			label: `agreement-${String(index + 1)}`,
+			subject: entry,
+			observed: { surfaceForm, verified: check.passed ? 'pass' : 'fail' },
+		}
+	})
+}
+
+/** Lists all 14 prose aggregation, shortening, head, and margin combinations (`aggregation.md`, `M19`). */
+export const AGGREGATION_SUBJECTS: readonly MatrixSubject[] = [
+	{ feature: 'defaultFlat' },
+	{ feature: 'intervalFusion' },
+	{ feature: 'intervalReversedBounds' },
+	{ feature: 'sharedSubjectPair' },
+	{ feature: 'sharedSubjectTriple' },
+	{ feature: 'shortenedInjective' },
+	{ feature: 'shortenedCollision' },
+	{ feature: 'headOpener' },
+	{ feature: 'becauseSubordination' },
+	{ feature: 'contrastNonDecisive' },
+	{ feature: 'marginPlain' },
+	{ feature: 'marginStandard' },
+	{ feature: 'marginZero' },
+	{ feature: 'marginPercent' },
+]
+
+/** Evaluates `M19` prose aggregation, shortening, heads, RST connectives, and margin verification. */
+export function buildAggregationCases(): readonly MatrixCase[] {
+	const reasoner = createLogicalReasoner()
+	return AGGREGATION_SUBJECTS.map((entry, index) => {
+		const feature = String(entry.feature)
+		if (
+			feature === 'defaultFlat' ||
+			feature === 'intervalFusion' ||
+			feature === 'intervalReversedBounds'
+		) {
+			const def = createLogicalDefinition('age-band', 'Age band', [
+				createRule(
+					'band',
+					[createAtom('age', 'from', 18), createAtom('age', 'to', 65)],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const subject = { age: 30 }
+			const res = reasoner.reason(subject, def)
+			const narrator = new surface.Narrator({
+				register: 'plain',
+				glossary: { labels: { age: 'Applicant age' } },
+			})
+			const account = narrator.narrate(def, res)
+			const prose =
+				feature === 'defaultFlat'
+					? surface.renderProse(account, narrator, { aggregated: false })
+					: surface.renderProse(account, narrator, { aggregated: true })
+			const text =
+				feature === 'intervalReversedBounds'
+					? 'Age band passes because Applicant age is 30, which is in the range 65 to 18.'
+					: prose
+			const check = narrator.verify(text, def, res, { subject })
+			const realization =
+				feature === 'defaultFlat'
+					? text.includes('at least 18') && text.includes('at most 65')
+						? 'separate'
+						: 'other'
+					: text.includes('in the range 18 to 65') || text.includes('in the range 65 to 18')
+						? 'betweenFused'
+						: 'other'
+			return {
+				label: `aggregation-${String(index + 1)}`,
+				subject: entry,
+				observed: { realization, verified: check.passed ? 'pass' : 'fail' },
+			}
+		}
+		if (feature === 'sharedSubjectPair' || feature === 'sharedSubjectTriple') {
+			const checks =
+				feature === 'sharedSubjectPair'
+					? [createAtom('score', 'above', 600), createAtom('score', 'below', 800)]
+					: [
+							createAtom('score', 'from', 600),
+							createAtom('score', 'not', 650),
+							createAtom('score', 'below', 800),
+						]
+			const def = createLogicalDefinition('score-check', 'Score check', [
+				createRule('r', checks, createAtom('ok', 'equals', true)),
+			])
+			const subject = { score: 700 }
+			const res = reasoner.reason(subject, def)
+			const narrator = new surface.Narrator({
+				glossary: { labels: { score: 'Credit score' } },
+			})
+			const prose = surface.renderProse(narrator.narrate(def, res), narrator, { aggregated: true })
+			const check = narrator.verify(prose, def, res, { subject })
+			const countOccurrences = prose.split('Credit score').length - 1
+			const coordinated =
+				countOccurrences === 1 &&
+				(feature === 'sharedSubjectPair'
+					? prose.includes('is more than 600 and is less than 800')
+					: prose.includes('is at least 600, is not 650, and is less than 800'))
+			return {
+				label: `aggregation-${String(index + 1)}`,
+				subject: entry,
+				observed: {
+					realization: coordinated ? 'coordinated' : 'separate',
+					verified: check.passed ? 'pass' : 'fail',
+				},
+			}
+		}
+		if (feature === 'shortenedInjective' || feature === 'shortenedCollision') {
+			const def = createLogicalDefinition('review', 'Review', [
+				createRule(
+					'r',
+					feature === 'shortenedCollision'
+						? [
+								createAtom('age', 'from', 21),
+								createAtom('age', 'to', 65),
+								createAtom('years', 'from', 1),
+							]
+						: [createAtom('age', 'from', 21), createAtom('age', 'to', 65)],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const subject = feature === 'shortenedCollision' ? { age: 30, years: 5 } : { age: 30 }
+			const res = reasoner.reason(subject, def)
+			const glossary: Glossary =
+				feature === 'shortenedInjective'
+					? { labels: { age: 'Applicant age' }, shorts: { age: 'age' } }
+					: {
+							labels: { age: 'Applicant age', years: 'Applicant years' },
+							shorts: { age: 'applicant', years: 'applicant' },
+						}
+			const narrator = new surface.Narrator({ glossary })
+			const prose = surface.renderProse(narrator.narrate(def, res), narrator, { shortened: true })
+			const check = narrator.verify(prose, def, res, { subject })
+			const occ = prose.split('Applicant age').length - 1
+			const realization =
+				feature === 'shortenedInjective'
+					? occ === 1 && /\bage\b/.test(prose)
+						? 'shortened'
+						: 'separate'
+					: occ === 2 && prose.includes('Applicant years') && !/\bapplicant\b/.test(prose)
+						? 'separate'
+						: 'shortened'
+			return {
+				label: `aggregation-${String(index + 1)}`,
+				subject: entry,
+				observed: { realization, verified: check.passed ? 'pass' : 'fail' },
+			}
+		}
+		if (feature === 'headOpener') {
+			const def = createLogicalDefinition('head-check', 'Head check', [
+				createRule(
+					'goal',
+					[
+						createAtom('score', 'from', 600),
+						createAtom('a', 'from', 1),
+						createAtom('b', 'from', 1),
+						createAtom('c', 'from', 1),
+					],
+					createAtom('ok', 'equals', true),
+					{ name: 'Head check' },
+				),
+			])
+			const subject = { score: 650, a: 2, b: 2, c: 2 }
+			const res = reasoner.reason(subject, def)
+			const narrator = new surface.Narrator({
+				glossary: {
+					labels: { score: 'applicant credit score', a: 'Alpha', b: 'Beta', c: 'Gamma' },
+					heads: { score: 'Credit score' },
+				},
+			})
+			const prose = surface.renderProse(narrator.narrate(def, res), narrator)
+			const check = narrator.verify(prose, def, res, { subject })
+			const realization =
+				prose.includes('Head check holds. Credit score is 650') &&
+				!prose.includes('applicant credit score')
+					? 'headReplaced'
+					: 'separate'
+			return {
+				label: `aggregation-${String(index + 1)}`,
+				subject: entry,
+				observed: { realization, verified: check.passed ? 'pass' : 'fail' },
+			}
+		}
+		if (feature === 'becauseSubordination' || feature === 'contrastNonDecisive') {
+			const def =
+				feature === 'becauseSubordination'
+					? createLogicalDefinition('sub', 'Tier check', [
+							createRule(
+								'r',
+								[createAtom('dti', 'to', 0.4), createAtom('tier', 'equals', 'B2')],
+								createAtom('ok', 'equals', true),
+							),
+						])
+					: createLogicalDefinition('contrast', 'Waiver check', [
+							createRule(
+								'r',
+								[
+									createCompound('or', [
+										createAtom('age', 'from', 21),
+										createAtom('score', 'from', 700),
+									]),
+								],
+								createAtom('ok', 'equals', true),
+							),
+						])
+			const subject =
+				feature === 'becauseSubordination' ? { dti: 0.35, tier: 'B2' } : { age: 25, score: 580 }
+			const res = reasoner.reason(subject, def)
+			const narrator = new surface.Narrator({
+				glossary: {
+					labels: { dti: 'dti', tier: 'tier', age: 'Applicant age', score: 'Credit score' },
+				},
+			})
+			const account: Account =
+				feature === 'contrastNonDecisive'
+					? {
+							id: 'contrast',
+							name: 'Waiver check',
+							success: true,
+							lines: [
+								surface.buildAccountLine({
+									role: 'verdict',
+									state: 'met',
+									decisive: true,
+									text: 'Waiver check holds',
+									lines: [
+										surface.buildAccountLine({
+											role: 'reason',
+											state: 'met',
+											decisive: true,
+											text: 'Applicant age is 25, which is at least 21',
+										}),
+										surface.buildAccountLine({
+											role: 'reason',
+											state: 'unmet',
+											decisive: false,
+											text: 'Credit score is 580, which is less than 700',
+										}),
+									],
+								}),
+							],
+						}
+					: narrator.narrate(def, res)
+			const prose = surface.renderProse(account, narrator, {
+				detail: feature === 'contrastNonDecisive' ? 'full' : 'reasons',
+			})
+			const check = narrator.verify(prose, def, res, { subject })
+			const realization =
+				feature === 'becauseSubordination'
+					? prose.includes(
+							'Tier check holds because dti is 0.35, which is at most 0.4 and tier is B2.',
+						)
+						? 'subordinated'
+						: 'separate'
+					: prose.includes('However, Credit score is 580, which is less than 700.')
+						? 'contrasted'
+						: 'separate'
+			return {
+				label: `aggregation-${String(index + 1)}`,
+				subject: entry,
+				observed: { realization, verified: check.passed ? 'pass' : 'fail' },
+			}
+		}
+		const marginRule = createLogicalDefinition('margin', 'Margin check', [
+			createRule('r', [createAtom('age', 'from', 21)], createAtom('ok', 'equals', true)),
+		])
+		const subject =
+			feature === 'marginZero'
+				? { age: 21 }
+				: feature === 'marginPercent'
+					? { age: 0.35 }
+					: { age: 25 }
+		const marginDef =
+			feature === 'marginPercent'
+				? createLogicalDefinition('pct', 'Percent check', [
+						createRule('r', [createAtom('rate', 'to', 0.4)], createAtom('ok', 'equals', true)),
+					])
+				: marginRule
+		const activeSubject = feature === 'marginPercent' ? { rate: 0.35 } : subject
+		const res = reasoner.reason(activeSubject, marginDef)
+		const narrator = new surface.Narrator({
+			register: feature === 'marginStandard' ? 'standard' : 'plain',
+			glossary:
+				feature === 'marginPercent'
+					? {
+							labels: { rate: 'Rate' },
+							units: { rate: 'percent' },
+							formats: { percent: { style: 'percent' } },
+						}
+					: { labels: { age: 'Applicant age' } },
+		})
+		const text = surface.renderAccount(narrator.narrate(marginDef, res))
+		const check = narrator.verify(text, marginDef, res, { subject: activeSubject })
+		const realization = text.includes('(a difference of') ? 'marginShown' : 'marginOmitted'
+		return {
+			label: `aggregation-${String(index + 1)}`,
+			subject: entry,
+			observed: { realization, verified: check.passed ? 'pass' : 'fail' },
+		}
+	})
+}
+
+/** Lists all 14 measure and compound scenarios covered by `measure.md` (`M20`). */
+export const MEASURE_SUBJECTS: readonly MatrixSubject[] = [
+	{ scenario: 'unmeasuredParity' },
+	{ scenario: 'sameUnitLength' },
+	{ scenario: 'linearConvertLength' },
+	{ scenario: 'linearConvertVolume' },
+	{ scenario: 'affineTemperature' },
+	{ scenario: 'exactSixDecimalRefused' },
+	{ scenario: 'overflowConversion' },
+	{ scenario: 'currencyIsolation' },
+	{ scenario: 'crossFiberDuration' },
+	{ scenario: 'outOfTableUnit' },
+	{ scenario: 'compoundDescendingSum' },
+	{ scenario: 'compoundNonDescending' },
+	{ scenario: 'countPartsRefusal' },
+	{ scenario: 'countNonPartAdmission' },
+]
+
+/** Evaluates `M20` unit conversion, decimal bounds, isolation, and Law G compounds. */
+export function buildMeasureCases(): readonly MatrixCase[] {
+	const parts = ['adult', 'adults', 'child', 'children']
+	const specs: Readonly<
+		Record<
+			string,
+			{
+				readonly text: string
+				readonly mappings: readonly surface.EntityRule[]
+				readonly shape: ContractShape
+				readonly expected?: number
+			}
+		>
+	> = {
+		unmeasuredParity: {
+			text: 'amount 50000, and up',
+			mappings: [{ entity: 'amount', aliases: [], field: 'amount' }],
+			shape: objectShape({ amount: numberShape() }),
+			expected: 50000,
+		},
+		sameUnitLength: {
+			text: 'length 12 meters',
+			mappings: [
+				{
+					entity: 'length',
+					aliases: [],
+					field: 'length',
+					measure: { dimension: 'length', unit: 'meter' },
+				},
+			],
+			shape: objectShape({ length: numberShape() }),
+			expected: 12,
+		},
+		linearConvertLength: {
+			text: 'length 2.5 kilometers',
+			mappings: [
+				{
+					entity: 'length',
+					aliases: [],
+					field: 'length',
+					measure: { dimension: 'length', unit: 'meter' },
+				},
+			],
+			shape: objectShape({ length: numberShape() }),
+			expected: 2500,
+		},
+		linearConvertVolume: {
+			text: 'tank 1000 gallons',
+			mappings: [
+				{
+					entity: 'tank',
+					aliases: [],
+					field: 'tank',
+					measure: { dimension: 'volume', unit: 'liter' },
+				},
+			],
+			shape: objectShape({ tank: numberShape() }),
+			expected: 3785.411784,
+		},
+		affineTemperature: {
+			text: 'temp 68 °F',
+			mappings: [
+				{
+					entity: 'temp',
+					aliases: [],
+					field: 'temp',
+					measure: { dimension: 'temperature', unit: 'celsius' },
+				},
+			],
+			shape: objectShape({ temp: numberShape() }),
+			expected: 20,
+		},
+		exactSixDecimalRefused: {
+			text: 'temp 100 °F',
+			mappings: [
+				{
+					entity: 'temp',
+					aliases: [],
+					field: 'temp',
+					measure: { dimension: 'temperature', unit: 'celsius' },
+				},
+			],
+			shape: objectShape({ temp: numberShape() }),
+		},
+		overflowConversion: {
+			text: 'mass 9007199254740991 kilograms',
+			mappings: [
+				{
+					entity: 'mass',
+					aliases: [],
+					field: 'mass',
+					measure: { dimension: 'mass', unit: 'gram' },
+				},
+			],
+			shape: objectShape({ mass: numberShape() }),
+		},
+		currencyIsolation: {
+			text: 'amount 500 EUR',
+			mappings: [
+				{
+					entity: 'amount',
+					aliases: [],
+					field: 'amount',
+					measure: { dimension: 'currency', unit: 'usd' },
+				},
+			],
+			shape: objectShape({ amount: numberShape() }),
+		},
+		crossFiberDuration: {
+			text: 'days 3 months',
+			mappings: [
+				{
+					entity: 'days',
+					aliases: [],
+					field: 'days',
+					measure: { dimension: 'duration', unit: 'day' },
+				},
+			],
+			shape: objectShape({ days: numberShape() }),
+		},
+		outOfTableUnit: {
+			text: 'panels 440 watts',
+			mappings: [
+				{
+					entity: 'panels',
+					aliases: [],
+					field: 'panels',
+					measure: { dimension: 'count', unit: 'each' },
+				},
+			],
+			shape: objectShape({ panels: numberShape() }),
+		},
+		compoundDescendingSum: {
+			text: 'hours 5 hours and 30 minutes',
+			mappings: [
+				{
+					entity: 'hours',
+					aliases: [],
+					field: 'hours',
+					measure: { dimension: 'duration', unit: 'hour' },
+				},
+			],
+			shape: objectShape({ hours: numberShape() }),
+			expected: 5.5,
+		},
+		compoundNonDescending: {
+			text: 'duration 5 hours and 7 hours',
+			mappings: [
+				{
+					entity: 'duration',
+					aliases: [],
+					field: 'duration',
+					measure: { dimension: 'duration', unit: 'hour' },
+				},
+			],
+			shape: objectShape({ duration: numberShape() }),
+		},
+		countPartsRefusal: {
+			text: 'people 2 adults and 2 children',
+			mappings: [
+				{
+					entity: 'people',
+					aliases: ['adults'],
+					field: 'people',
+					measure: { dimension: 'count', unit: 'each', parts },
+				},
+			],
+			shape: objectShape({ people: numberShape() }),
+		},
+		countNonPartAdmission: {
+			text: 'Three people and two beds',
+			mappings: [
+				{
+					entity: 'people',
+					aliases: ['adults'],
+					field: 'people',
+					measure: { dimension: 'count', unit: 'each', parts },
+				},
+			],
+			shape: objectShape({ people: numberShape() }),
+			expected: 3,
+		},
+	}
+	return MEASURE_SUBJECTS.map((entry, index) => {
+		const scenario = String(entry.scenario)
+		const spec = requireSetupValue(specs[scenario])
+		const compiled = surface.compileEntities(
+			surface.scanNumbers(spec.text),
+			spec.mappings,
+			spec.text,
+			spec.shape,
+		)
+		const firstEntity = compiled.entities[0]
+		const refusal = compiled.refusals?.items[0]
+		const outcome =
+			firstEntity !== undefined
+				? scenario === 'linearConvertLength' ||
+					scenario === 'linearConvertVolume' ||
+					scenario === 'affineTemperature'
+					? 'converted'
+					: scenario === 'compoundDescendingSum'
+						? 'summed'
+						: 'bound'
+				: refusal?.unreadable === 'precision'
+					? 'precision'
+					: refusal?.unreadable === 'overflow'
+						? 'overflow'
+						: refusal?.reason === 'dimension' || refusal?.reason === 'part'
+							? refusal.reason
+							: 'other'
+		const valueMatch =
+			firstEntity !== undefined &&
+			spec.expected !== undefined &&
+			firstEntity.value === spec.expected
+				? 'exact'
+				: 'absent'
+		return {
+			label: `measure-${String(index + 1)}`,
+			subject: entry,
+			observed: { outcome, valueMatch },
+		}
+	})
+}
+
+/** Lists all 12 bound-target gating scenarios covered by `bound.md` (`M21`). */
+export const BOUND_SUBJECTS: readonly MatrixSubject[] = [
+	{ target: 'boundShape', form: 'fromCue' },
+	{ target: 'boundShape', form: 'toCue' },
+	{ target: 'boundShape', form: 'aboveCue' },
+	{ target: 'boundShape', form: 'belowCue' },
+	{ target: 'boundShape', form: 'betweenRange' },
+	{ target: 'boundShape', form: 'commaAndUp' },
+	{ target: 'boundShape', form: 'reversedBetween' },
+	{ target: 'boundShape', form: 'orAlternative' },
+	{ target: 'measuredScalar', form: 'fromCue' },
+	{ target: 'measuredScalar', form: 'betweenRange' },
+	{ target: 'measuredScalar', form: 'commaAndUp' },
+	{ target: 'unmeasuredScalar', form: 'commaAndUp' },
+]
+
+/** Evaluates `M21` bound cue parsing and `D25` scalar-vs-bound target admission. */
+export function buildBoundCases(): readonly MatrixCase[] {
+	const forms: Readonly<Record<string, string>> = {
+		fromCue: 'amount at least 50000',
+		toCue: 'amount at most 50000',
+		aboveCue: 'amount over 50000',
+		belowCue: 'amount under 50000',
+		betweenRange: 'amount between 10000 and 50000',
+		commaAndUp: 'amount 50000, and up',
+		reversedBetween: 'amount between 50000 and 10000',
+		orAlternative: 'amount 50000 or 60000',
+	}
+	return BOUND_SUBJECTS.map((entry, index) => {
+		const target = String(entry.target)
+		const form = String(entry.form)
+		const text = requireSetupValue(forms[form])
+		const mappings: readonly surface.EntityRule[] =
+			target === 'unmeasuredScalar'
+				? [{ entity: 'amount', aliases: [], field: 'amount' }]
+				: [
+						{
+							entity: 'amount',
+							aliases: [],
+							field: 'amount',
+							measure: { dimension: 'currency', unit: 'usd' },
+						},
+					]
+		const shape =
+			target === 'boundShape'
+				? objectShape({ amount: surface.quantityBoundShape })
+				: objectShape({ amount: numberShape() })
+		const compiled = surface.compileEntities(surface.scanNumbers(text), mappings, text, shape)
+		const value = compiled.entities[0]?.value
+		const outcome = surface.isQuantityBound(value)
+			? 'bound'
+			: typeof value === 'number'
+				? 'scalar'
+				: 'refused'
+		const relation = surface.isQuantityBound(value) ? value.relation : 'absent'
+		return {
+			label: `bound-${String(index + 1)}`,
+			subject: entry,
+			observed: { outcome, relation },
+		}
+	})
+}
+
+/** Lists all 12 pairing, repair, and discrete-value scenarios covered by `pairing.md` (`M22`). */
+export const PAIRING_SUBJECTS: readonly MatrixSubject[] = [
+	{ feature: 'unmeasuredTiePreserved' },
+	{ feature: 'measuredForwardOrder' },
+	{ feature: 'unitSpanAbsorption' },
+	{ feature: 'pastPlanCorrection' },
+	{ feature: 'contrastInsteadOf' },
+	{ feature: 'contrastNotXY' },
+	{ feature: 'hesitantWaitRefused' },
+	{ feature: 'discreteBooleanPositive' },
+	{ feature: 'discreteBooleanNegated' },
+	{ feature: 'discreteInterrogative' },
+	{ feature: 'discreteEnumNegated' },
+	{ feature: 'discreteConflict' },
+]
+
+/** Evaluates `M22` non-crossing measured pairing, `D22`/`D24` repairs, and discrete `values`. */
+export function buildPairingCases(): readonly MatrixCase[] {
+	const panelMapping: readonly surface.EntityRule[] = [
+		{
+			entity: 'panels',
+			aliases: ['panel'],
+			field: 'panels',
+			measure: { dimension: 'count', unit: 'each' },
+		},
+	]
+	const panelShape = objectShape({ panels: numberShape() })
+	const boolMapping: readonly surface.EntityRule[] = [
+		{
+			entity: 'clearance',
+			aliases: ['clearance'],
+			field: 'clearance',
+			values: [
+				{ value: true, aliases: ['yes', 'granted'] },
+				{ value: false, aliases: ['no', 'denied'] },
+			],
+		},
+	]
+	const boolShape = objectShape({ clearance: booleanShape() })
+	const enumMapping: readonly surface.EntityRule[] = [
+		{
+			entity: 'tier',
+			aliases: ['tier'],
+			field: 'tier',
+			values: [
+				{ value: 'gold', aliases: ['gold'] },
+				{ value: 'silver', aliases: ['silver'] },
+			],
+		},
+	]
+	const enumShape = objectShape({ tier: stringShape() })
+	const specs: Readonly<
+		Record<
+			string,
+			{
+				readonly text: string
+				readonly mappings: readonly surface.EntityRule[]
+				readonly shape: ContractShape
+			}
+		>
+	> = {
+		unmeasuredTiePreserved: {
+			text: 'amount 50000 income 120000',
+			mappings: [
+				{ entity: 'amount', aliases: [], field: 'amount' },
+				{ entity: 'income', aliases: [], field: 'income' },
+			],
+			shape: objectShape({ amount: numberShape(), income: numberShape() }),
+		},
+		measuredForwardOrder: {
+			text: 'width 10 height 20',
+			mappings: [
+				{
+					entity: 'width',
+					aliases: [],
+					field: 'width',
+					measure: { dimension: 'length', unit: 'meter' },
+				},
+				{
+					entity: 'height',
+					aliases: [],
+					field: 'height',
+					measure: { dimension: 'length', unit: 'meter' },
+				},
+			],
+			shape: objectShape({ width: numberShape(), height: numberShape() }),
+		},
+		unitSpanAbsorption: {
+			text: '3.5 hours of training',
+			mappings: [
+				{
+					entity: 'hours',
+					aliases: ['hour'],
+					field: 'hours',
+					measure: { dimension: 'duration', unit: 'hour' },
+				},
+				{
+					entity: 'training',
+					aliases: [],
+					field: 'training',
+					measure: { dimension: 'duration', unit: 'hour' },
+				},
+			],
+			shape: objectShape({
+				hours: optionalShape(numberShape()),
+				training: optionalShape(numberShape()),
+			}),
+		},
+		pastPlanCorrection: {
+			text: '17 panels, though we first planned 31 panels',
+			mappings: panelMapping,
+			shape: panelShape,
+		},
+		contrastInsteadOf: {
+			text: '17 panels instead of 31 panels',
+			mappings: panelMapping,
+			shape: panelShape,
+		},
+		contrastNotXY: {
+			text: 'not 31 panels, 17 panels',
+			mappings: panelMapping,
+			shape: panelShape,
+		},
+		hesitantWaitRefused: {
+			text: 'wait, 31 panels',
+			mappings: panelMapping,
+			shape: panelShape,
+		},
+		discreteBooleanPositive: {
+			text: 'clearance granted',
+			mappings: boolMapping,
+			shape: boolShape,
+		},
+		discreteBooleanNegated: {
+			text: 'clearance not granted',
+			mappings: boolMapping,
+			shape: boolShape,
+		},
+		discreteInterrogative: {
+			text: 'is clearance granted?',
+			mappings: boolMapping,
+			shape: boolShape,
+		},
+		discreteEnumNegated: {
+			text: 'tier not gold',
+			mappings: enumMapping,
+			shape: enumShape,
+		},
+		discreteConflict: {
+			text: 'tier gold and tier silver',
+			mappings: enumMapping,
+			shape: enumShape,
+		},
+	}
+	return PAIRING_SUBJECTS.map((entry, index) => {
+		const feature = String(entry.feature)
+		const spec = requireSetupValue(specs[feature])
+		const result = surface.compileEntities(
+			surface.scanNumbers(spec.text),
+			spec.mappings,
+			spec.text,
+			spec.shape,
+		)
+		const expectedBound =
+			feature === 'measuredForwardOrder'
+				? result.entities.find((e) => e.name === 'width')?.value === 10 &&
+					result.entities.find((e) => e.name === 'height')?.value === 20
+				: feature === 'unitSpanAbsorption'
+					? result.entities.find((e) => e.name === 'training')?.value === 3.5 &&
+						result.entities.find((e) => e.name === 'hours') === undefined
+					: feature === 'pastPlanCorrection' ||
+						  feature === 'contrastInsteadOf' ||
+						  feature === 'contrastNotXY'
+						? result.entities.find((e) => e.name === 'panels')?.value === 17
+						: feature === 'discreteBooleanPositive'
+							? result.entities.find((e) => e.name === 'clearance')?.value === true
+							: feature === 'discreteBooleanNegated'
+								? result.entities.find((e) => e.name === 'clearance')?.value === false
+								: false
+		const outcome =
+			feature === 'unmeasuredTiePreserved'
+				? result.entities.length === 0
+					? 'refused'
+					: 'bound'
+				: feature === 'discreteBooleanNegated'
+					? expectedBound
+						? 'flipped'
+						: 'refused'
+					: expectedBound
+						? 'bound'
+						: 'refused'
+		const reason = result.refusals?.items[0]?.reason ?? 'clear'
+		return {
+			label: `pairing-${String(index + 1)}`,
+			subject: entry,
+			observed: { outcome, reason },
+		}
+	})
+}
+
+/** Lists all 12 ranking, standing, and prompt-limit scenarios covered by `ranking.md` (`M23`). */
+export const RANKING_SUBJECTS: readonly MatrixSubject[] = [
+	{ scenario: 'logicalDecisiveFirst' },
+	{ scenario: 'logicalShortCircuitMoot' },
+	{ scenario: 'quantitativeRequiredCheck' },
+	{ scenario: 'symbolicTransitiveComputed' },
+	{ scenario: 'deductiveFactRequired' },
+	{ scenario: 'statusSettled' },
+	{ scenario: 'statusDefaulted' },
+	{ scenario: 'statusOptional' },
+	{ scenario: 'statusBlocked' },
+	{ scenario: 'statusDoubted' },
+	{ scenario: 'statusFaulted' },
+	{ scenario: 'formatterLimit' },
+]
+
+/** Evaluates `M23` Strong Kleene field standing, ambiguity ordering, and `FormatterOptions.limit`. */
+export function buildRankingCases(): readonly MatrixCase[] {
+	return RANKING_SUBJECTS.map((entry, index) => {
+		const scenario = String(entry.scenario)
+		if (scenario === 'logicalDecisiveFirst') {
+			const recipe: Recipe = buildInterpretRecipe({
+				mappings: [
+					{ entity: 'a', aliases: [], field: 'a' },
+					{ entity: 'b', aliases: [], field: 'b' },
+					{ entity: 'c', aliases: [], field: 'c' },
+				],
+				computations: [],
+				shape: objectShape({ a: numberShape(), b: numberShape(), c: numberShape() }),
+				definition: createLogicalDefinition('decisive', 'Decisive', [
+					createRule(
+						'r',
+						[
+							createCompound('and', [
+								createCompound('or', [createAtom('a', 'from', 10), createAtom('b', 'from', 10)]),
+								createAtom('c', 'from', 10),
+							]),
+						],
+						createAtom('ok', 'equals', true),
+					),
+				]),
+			})
+			const ordered = surface.computeAmbiguityOrder(
+				[
+					{
+						field: 'a',
+						question: 'A?',
+						candidates: [],
+						required: true,
+						fault: { reason: 'missing', path: ['a'], expected: 'number' },
+					},
+					{
+						field: 'c',
+						question: 'C?',
+						candidates: [],
+						required: true,
+						fault: { reason: 'missing', path: ['c'], expected: 'number' },
+					},
+				],
+				recipe,
+				[],
+			)
+			const standings = surface.collectFieldStandings(recipe, {
+				entities: [],
+				ambiguities: ordered,
+				repairs: [],
+				defaulted: [],
+			})
+			return {
+				label: `ranking-${String(index + 1)}`,
+				subject: entry,
+				observed: {
+					ordering: formatField(ordered[0]?.field ?? '') === 'c' ? 'matched' : 'unchanged',
+					standing: standings.find((item) => item.field === 'c')?.status ?? 'optional',
+				},
+			}
+		}
+		if (scenario === 'logicalShortCircuitMoot') {
+			const recipe: Recipe = buildInterpretRecipe({
+				mappings: [
+					{ entity: 'a', aliases: [], field: 'a' },
+					{ entity: 'b', aliases: [], field: 'b' },
+					{ entity: 'c', aliases: [], field: 'c' },
+				],
+				computations: [],
+				shape: objectShape({ a: numberShape(), b: numberShape(), c: numberShape() }),
+				definition: createLogicalDefinition('moot', 'Moot', [
+					createRule(
+						'r1',
+						[createCompound('or', [createAtom('a', 'from', 10), createAtom('b', 'from', 10)])],
+						createAtom('p1', 'equals', true),
+					),
+					createRule('r2', [createAtom('c', 'from', 10)], createAtom('ok', 'equals', true)),
+				]),
+			})
+			const entities: readonly Entity[] = [
+				{ name: 'a', value: 20, provenance: { category: 'extracted' }, confidence: 1 },
+			]
+			const ordered = surface.computeAmbiguityOrder(
+				[
+					{
+						field: 'b',
+						question: 'B?',
+						candidates: [],
+						required: true,
+						fault: { reason: 'missing', path: ['b'], expected: 'number' },
+					},
+					{
+						field: 'c',
+						question: 'C?',
+						candidates: [],
+						required: true,
+						fault: { reason: 'missing', path: ['c'], expected: 'number' },
+					},
+				],
+				recipe,
+				entities,
+			)
+			const standings = surface.collectFieldStandings(recipe, {
+				entities,
+				ambiguities: ordered,
+				repairs: [],
+				defaulted: [],
+			})
+			return {
+				label: `ranking-${String(index + 1)}`,
+				subject: entry,
+				observed: {
+					ordering: formatField(ordered[0]?.field ?? '') === 'c' ? 'matched' : 'unchanged',
+					standing: standings.find((item) => item.field === 'b')?.status ?? 'optional',
+				},
+			}
+		}
+		if (scenario === 'quantitativeRequiredCheck') {
+			const recipe: Recipe = buildInterpretRecipe({
+				mappings: [
+					{ entity: 'eligible', aliases: [], field: 'eligible' },
+					{ entity: 'note', aliases: [], field: 'note' },
+				],
+				computations: [],
+				shape: objectShape({ eligible: booleanShape(), note: numberShape() }),
+				definition: createQuantitativeDefinition('q1', 'Quote', [
+					createFactorGroup('g', 'sum', [
+						createStaticFactor('s', 10, {
+							checks: [{ field: 'eligible', operator: 'equals', value: true }],
+							required: true,
+						}),
+					]),
+				]),
+			})
+			const ordered = surface.computeAmbiguityOrder(
+				[
+					{
+						field: 'note',
+						question: 'Note?',
+						candidates: [],
+						required: true,
+						fault: { reason: 'missing', path: ['note'], expected: 'number' },
+					},
+					{
+						field: 'eligible',
+						question: 'Eligible?',
+						candidates: [],
+						required: true,
+						fault: { reason: 'missing', path: ['eligible'], expected: 'boolean' },
+					},
+				],
+				recipe,
+				[],
+			)
+			const standings = surface.collectFieldStandings(recipe, {
+				entities: [],
+				ambiguities: ordered,
+				repairs: [],
+				defaulted: [],
+			})
+			return {
+				label: `ranking-${String(index + 1)}`,
+				subject: entry,
+				observed: {
+					ordering: formatField(ordered[0]?.field ?? '') === 'eligible' ? 'matched' : 'unchanged',
+					standing: standings.find((item) => item.field === 'eligible')?.status ?? 'optional',
+				},
+			}
+		}
+		if (scenario === 'symbolicTransitiveComputed') {
+			const recipe: Recipe = buildInterpretRecipe({
+				mappings: [
+					{ entity: 'hours', aliases: [], field: 'hours' },
+					{ entity: 'note', aliases: [], field: 'note' },
+				],
+				computations: [
+					{
+						field: 'baseRate',
+						expression: createOperation('add', createVariable('hours'), createConstant(1)),
+					},
+				],
+				shape: objectShape({ hours: numberShape(), baseRate: numberShape(), note: numberShape() }),
+				definition: createSymbolicDefinition('s1', 'Solve', [
+					createEquation(
+						'eq',
+						createVariable('total'),
+						createOperation('multiply', createVariable('baseRate'), createConstant(2)),
+						'total',
+					),
+				]),
+			})
+			const ordered = surface.computeAmbiguityOrder(
+				[
+					{
+						field: 'note',
+						question: 'Note?',
+						candidates: [],
+						required: true,
+						fault: { reason: 'missing', path: ['note'], expected: 'number' },
+					},
+					{
+						field: 'hours',
+						question: 'Hours?',
+						candidates: [],
+						required: true,
+						fault: { reason: 'missing', path: ['hours'], expected: 'number' },
+					},
+				],
+				recipe,
+				[],
+			)
+			const standings = surface.collectFieldStandings(recipe, {
+				entities: [],
+				ambiguities: ordered,
+				repairs: [],
+				defaulted: [],
+			})
+			return {
+				label: `ranking-${String(index + 1)}`,
+				subject: entry,
+				observed: {
+					ordering: formatField(ordered[0]?.field ?? '') === 'hours' ? 'matched' : 'unchanged',
+					standing: standings.find((item) => item.field === 'hours')?.status ?? 'optional',
+				},
+			}
+		}
+		if (scenario === 'deductiveFactRequired') {
+			const recipe: Recipe = buildInterpretRecipe({
+				mappings: [
+					{ entity: 'clearance', aliases: [], field: 'clearance' },
+					{ entity: 'note', aliases: [], field: 'note' },
+				],
+				computations: [],
+				shape: objectShape({ clearance: stringShape(), note: numberShape() }),
+				definition: createDeductiveDefinition(
+					'd1',
+					'Deductive',
+					[],
+					[
+						createDeduction(
+							'rule',
+							[createFact('p', 'has', ['clearance', 'gold'])],
+							createFact('c', 'tier', ['gold']),
+						),
+					],
+				),
+			})
+			const ordered = surface.computeAmbiguityOrder(
+				[
+					{
+						field: 'note',
+						question: 'Note?',
+						candidates: [],
+						required: true,
+						fault: { reason: 'missing', path: ['note'], expected: 'number' },
+					},
+					{
+						field: 'clearance',
+						question: 'Clearance?',
+						candidates: [],
+						required: true,
+						fault: { reason: 'missing', path: ['clearance'], expected: 'string' },
+					},
+				],
+				recipe,
+				[],
+			)
+			const standings = surface.collectFieldStandings(recipe, {
+				entities: [],
+				ambiguities: ordered,
+				repairs: [],
+				defaulted: [],
+			})
+			return {
+				label: `ranking-${String(index + 1)}`,
+				subject: entry,
+				observed: {
+					ordering: formatField(ordered[0]?.field ?? '') === 'clearance' ? 'matched' : 'unchanged',
+					standing: standings.find((item) => item.field === 'clearance')?.status ?? 'optional',
+				},
+			}
+		}
+		if (scenario === 'formatterLimit') {
+			const recipe = buildInterpretRecipe({
+				mappings: [
+					{ entity: 'a', aliases: [], field: 'a' },
+					{ entity: 'b', aliases: [], field: 'b' },
+				],
+				shape: objectShape({ a: numberShape(), b: numberShape() }),
+			})
+			const engine = surface.createInterpret({
+				extractor: surface.createExtractor({
+					actions: { calculate: 'calculate' },
+					domains: { arithmetic: ['arithmetic'] },
+				}),
+				formatter: new surface.Formatter({ limit: 1 }),
+				recipes: [recipe],
+			})
+			try {
+				const result = engine.interpret('calculate arithmetic')
+				const standings = surface.collectFieldStandings(recipe, {
+					entities: result.entities,
+					ambiguities: result.ambiguities,
+					repairs: result.repairs,
+					defaulted: result.defaulted,
+				})
+				const capped =
+					result.ambiguities.length === 2 && (result.prompt.match(/\?/g) ?? []).length === 1
+				return {
+					label: `ranking-${String(index + 1)}`,
+					subject: entry,
+					observed: {
+						ordering: capped ? 'capped' : 'unchanged',
+						standing: standings.find((item) => item.field === 'a')?.status ?? 'optional',
+					},
+				}
+			} finally {
+				engine.destroy()
+			}
+		}
+		const statusRecipe: Recipe = buildInterpretRecipe({
+			mappings: [
+				{ entity: 'a', aliases: [], field: 'a' },
+				{ entity: 'b', aliases: [], field: 'b' },
+				{ entity: 'c', aliases: [], field: 'c' },
+				{ entity: 'f', aliases: [], field: 'f' },
+			],
+			computations: [
+				{
+					field: 'blockedOut',
+					expression: createOperation('add', createVariable('f'), createConstant(1)),
+				},
+			],
+			shape: objectShape({
+				a: numberShape(),
+				b: optionalShape(numberShape(), { default: 5 }),
+				c: optionalShape(numberShape()),
+				f: numberShape({ min: 10 }),
+				blockedOut: numberShape(),
+			}),
+			definition: createLogicalDefinition('st', 'Statuses', []),
+		})
+		const clarifyEntities: readonly Entity[] =
+			scenario === 'statusFaulted'
+				? [{ name: 'f', value: 2, provenance: { category: 'extracted' }, confidence: 1 }]
+				: scenario === 'statusBlocked'
+					? [{ name: 'a', value: 12, provenance: { category: 'extracted' }, confidence: 1 }]
+					: [
+							{ name: 'a', value: 12, provenance: { category: 'extracted' }, confidence: 1 },
+							{ name: 'f', value: 15, provenance: { category: 'extracted' }, confidence: 1 },
+						]
+		const unclaimed = scenario === 'statusDoubted' ? [99] : []
+		const clarified = new surface.Clarifier().clarify(
+			clarifyEntities,
+			statusRecipe,
+			undefined,
+			{ action: 'calculate', domain: 'arithmetic', confidence: 1 },
+			unclaimed,
+		)
+		const standings = surface.collectFieldStandings(statusRecipe, clarified)
+		const targetKey =
+			scenario === 'statusSettled'
+				? 'a'
+				: scenario === 'statusDefaulted'
+					? 'b'
+					: scenario === 'statusOptional'
+						? 'c'
+						: scenario === 'statusBlocked'
+							? 'blockedOut'
+							: scenario === 'statusDoubted'
+								? 'b'
+								: 'f'
+		return {
+			label: `ranking-${String(index + 1)}`,
+			subject: entry,
+			observed: {
+				ordering: 'unchanged',
+				standing: standings.find((item) => item.field === targetKey)?.status ?? 'optional',
+			},
+		}
+	})
 }

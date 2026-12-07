@@ -5,23 +5,43 @@ import type {
 	EntityAnchor,
 	Entity,
 	EntityCompilation,
+	EntityMeasure,
 	EntityRule,
+	QuantityBound,
+	QuantityPart,
+	QuantityUnit,
 	ReadNumber,
 	NumberRefusal,
 	NumberRefusalDecision,
 	NumberRefusalReason,
+	NumberUnreadable,
 	TextSpan,
 } from './types.js'
 import { escapeRegExp, preview } from '@orkestrel/contract'
+import { findFieldShape } from '@orkestrel/reason'
 import {
+	BOUND_CUES,
 	CLAUSE_BREAK_PATTERN,
 	CONFIDENCE_ALIAS,
 	CONFIDENCE_COLLECT,
 	CONFIDENCE_EXACT,
+	CONTRAST_CUES,
+	CORRECTION_CUES,
 	NEGATION_PATTERN,
 	NUMBER_REFUSAL_LIMIT,
+	QUANTITY_JOINERS,
+	QUANTITY_UNITS,
 } from './constants.js'
-import { findLinkedNumbers, findSpanOffset, matchesArrayField, tokenize } from './helpers.js'
+import {
+	canonicalize,
+	computeQuantitySum,
+	computeQuantityValue,
+	findSpanOffset,
+	matchesArrayField,
+	tokenize,
+} from './helpers.js'
+import { parseQuantityUnit } from './parsers.js'
+import { quantityBoundShape } from './shapers.js'
 
 /**
  * Compiles one text's numeric occurrences into recipe assignments and bounded refusal evidence.
@@ -51,10 +71,21 @@ import { findLinkedNumbers, findSpanOffset, matchesArrayField, tokenize } from '
 export class EntityCompiler {
 	#boundary = Infinity
 	#owner: TextSpan | undefined
+	#badPrefix: Int32Array = new Int32Array(0)
+	#articlePrefix: Int32Array = new Int32Array(0)
+	#nextNonSpace: Int32Array = new Int32Array(0)
+	#numberStarts: ReadonlySet<number> = new Set()
+	#heads: RegExp = /^$/iu
+	#tailWindow = 80
+	#followingWords = new Map<ReadNumber, string>()
 	readonly #probes = new Map<string, AnchorProbe>()
 	readonly #entities: Entity[] = []
 	readonly #claimed = new Set<ReadNumber>()
+	readonly #superseded = new Set<ReadNumber>()
+	readonly #supersededReasons = new Map<ReadNumber, 'correction' | 'negation'>()
 	readonly #decisions = new Map<ReadNumber, NumberRefusalDecision>()
+	readonly #extraUnreadable = new Map<ReadNumber, NumberUnreadable>()
+	readonly #boundShapes = new Set<EntityRule>()
 
 	execute(
 		numbers: readonly ReadNumber[],
@@ -62,15 +93,75 @@ export class EntityCompiler {
 		text: string,
 		shape: ContractShape,
 	): EntityCompilation {
-		if (mappings.length === 0 || numbers.length === 0) return this.#finish(numbers)
+		if (mappings.length === 0) return this.#finish(numbers)
+		const valueMappings = mappings.filter((mapping) => mapping.values !== undefined)
+		const numericMappings = mappings.filter((mapping) => mapping.values === undefined)
+		if (numbers.length === 0 && valueMappings.length === 0) return this.#finish(numbers)
+		const boundCanonical = canonicalize(quantityBoundShape)
+		for (const mapping of mappings) {
+			const found = findFieldShape(shape, mapping.field)
+			if (
+				found.declared &&
+				found.shape !== undefined &&
+				canonicalize(found.shape) === boundCanonical
+			) {
+				this.#boundShapes.add(mapping)
+			}
+		}
+		if (valueMappings.length > 0) this.#compileValues(valueMappings, text, shape, numbers)
+		if (numbers.length === 0 || numericMappings.length === 0) return this.#finish(numbers)
+		const textLength = text.length
+		const allowed = new Uint8Array(textLength)
+		for (let pos = 0; pos < textLength; pos += 1) {
+			const code = text.charCodeAt(pos)
+			if (
+				code === 61 ||
+				code === 58 ||
+				code === 32 ||
+				code === 9 ||
+				code === 10 ||
+				code === 13 ||
+				/\s/.test(text.charAt(pos))
+			) {
+				allowed[pos] = 1
+			}
+		}
+		for (const found of text.matchAll(/\b(?:is|are|of|at|to|a|an|the)\b/gi)) {
+			const end = Math.min(textLength, found.index + found[0].length)
+			for (let pos = found.index; pos < end; pos += 1) allowed[pos] = 1
+		}
+		const badPrefix = new Int32Array(textLength + 1)
+		for (let pos = 0; pos < textLength; pos += 1) {
+			badPrefix[pos + 1] = (badPrefix[pos] ?? 0) + (allowed[pos] === 1 ? 0 : 1)
+		}
+		const articleMarks = new Uint8Array(textLength)
+		for (const found of text.matchAll(/\b(?:a|an|the)\b/gi)) {
+			const end = Math.min(textLength, found.index + found[0].length)
+			for (let pos = found.index; pos < end; pos += 1) articleMarks[pos] = 1
+		}
+		const articlePrefix = new Int32Array(textLength + 1)
+		for (let pos = 0; pos < textLength; pos += 1) {
+			articlePrefix[pos + 1] = (articlePrefix[pos] ?? 0) + (articleMarks[pos] ?? 0)
+		}
+		this.#badPrefix = badPrefix
+		this.#articlePrefix = articlePrefix
+		const nextNonSpace = new Int32Array(textLength + 1)
+		nextNonSpace[textLength] = textLength
+		for (let pos = textLength - 1; pos >= 0; pos -= 1) {
+			nextNonSpace[pos] = /\s/.test(text.charAt(pos)) ? (nextNonSpace[pos + 1] ?? textLength) : pos
+		}
 		const tokens = tokenize(text)
 		const spans = numbers
-		const numberStarts = new Set(numbers.map((number) => number.start))
+		const numberStarts = new Set(
+			numbers.filter((number) => !this.#claimed.has(number)).map((number) => number.start),
+		)
 		const followingWords = new Map<ReadNumber, string>()
 		const precedingWords = new Map<ReadNumber, string>()
 		const neighbors = [...text.matchAll(/\S+/g)]
 		const cursor = { index: 0 }
-		const numberEnds = new Set(numbers.map((number) => number.end))
+		const numberEnds = new Set(
+			numbers.filter((number) => !this.#claimed.has(number)).map((number) => number.end),
+		)
 		for (const number of numbers) {
 			while (cursor.index < neighbors.length) {
 				const word = neighbors[cursor.index]
@@ -85,40 +176,72 @@ export class EntityCompiler {
 			if (/^[\p{P}\p{S}]+$/u.test(prior[0]) || numberEnds.has(end) || number.hedged === true)
 				precedingWords.set(number, prior[0])
 		}
+		const anchorParts = mappings.flatMap((mapping) =>
+			[mapping.entity, ...mapping.aliases]
+				.map((anchor) => tokenize(anchor))
+				.filter((anchor) => anchor.length > 0),
+		)
+		const maxAnchorLength = Math.max(
+			32,
+			...mappings.flatMap((mapping) =>
+				[mapping.entity, ...mapping.aliases].map((anchor) => anchor.length + 16),
+			),
+		)
+		const tailWindow = maxAnchorLength + 48
 		const heads = new RegExp(
-			`^\\s*(?:${mappings
-				.flatMap((mapping) =>
-					[mapping.entity, ...mapping.aliases]
-						.map((anchor) => tokenize(anchor))
-						.filter((anchor) => anchor.length > 0)
-						.map((anchor) => anchor.map((word) => escapeRegExp(word)).join("[^a-z0-9./%$'-]+")),
+			`^\\s*(?:${anchorParts
+				.map((anchor) =>
+					anchor.map((word) => escapeRegExp(word)).join("[^\\p{L}\\p{N}./%$\\p{Sc}'-]+"),
 				)
-				.join('|')})[.,!?;:]*(?=\\s|$)`,
-			'i',
+				.join('|')})[.,!?;:]*\\s*(?=\\s|$|\\)|\\])`,
+			'iu',
 		)
 		const unbound = new Set(
 			numbers.filter((number) => {
-				const tail = text.slice(number.end)
-				const adjacent = numberStarts.has(number.end + (/^\s*/.exec(tail)?.[0].length ?? 0))
-				const following = (adjacent ? /^\s*(\S+)/ : /^\s*([.,!?;]|\S+)/).exec(tail)
-				const word = following?.[1]
-				if (word === undefined || (!adjacent && /^[.!?;]+(?=\s|$)/.test(tail))) return false
-				const comma = /^\s*,\s*/.exec(tail)
-				if (!adjacent && comma !== null && !numberStarts.has(number.end + comma[0].length))
-					return false
-				if (heads.test(tail)) return false
-				const link = /^\s*(?:is|are|of|at|to|a|an|the|and|with)\s+(?:(?:a|an|the)\s+)?/i.exec(tail)
-				const start = number.end + (link?.[0].length ?? 0)
-				if (link !== null && heads.test(text.slice(start))) return false
+				const wrapper = ['**', '*', '`'].find(
+					(mark) =>
+						text.slice(Math.max(0, number.start - mark.length), number.start) === mark &&
+						text.slice(number.end, number.end + mark.length) === mark,
+				)
+				const effectiveEnd = number.end + (wrapper?.length ?? 0)
+				const word = this.#followingRefusal(
+					effectiveEnd,
+					text,
+					nextNonSpace,
+					numberStarts,
+					heads,
+					tailWindow,
+				)
+				if (word === undefined) return false
 				followingWords.set(number, word)
 				return true
 			}),
 		)
+		this.#nextNonSpace = nextNonSpace
+		this.#numberStarts = numberStarts
+		this.#heads = heads
+		this.#tailWindow = tailWindow
+		this.#followingWords = followingWords
+		const hasMeasured = numericMappings.some((mapping) => mapping.measure !== undefined)
+		const hesitantCorrection =
+			/\b(?:wait(?!\s+to\b)|sorry(?!\s+(?:to|for)\b)|hang\s+on|actually|i\s+mean|make\s+that)\b/i.test(
+				text,
+			)
 		const correction =
 			/\b(?:wait(?!\s+to\b)|sorry(?!\s+(?:to|for)\b)|hang\s+on|used\s+to\s+be|(?:was|were)\s+going\s+to\s+be)\b/i.test(
 				text,
 			)
-		const located = Iterator.from(mappings)
+		const measuredInfo = hasMeasured
+			? this.#markMeasuredIslands(
+					numbers,
+					numericMappings,
+					text,
+					nextNonSpace,
+					unbound,
+					hesitantCorrection,
+				)
+			: undefined
+		const located = Iterator.from(numericMappings)
 			.map((mapping) => {
 				const entityToken = mapping.entity.toLowerCase()
 				return [mapping.entity, ...mapping.aliases].reduce<EntityAnchor>(
@@ -126,10 +249,13 @@ export class EntityCompiler {
 						const words = tokenize(token)
 						if (words.length === 0) return matched
 						const pattern = new RegExp(
-							`(?<![a-z0-9])${words.map((word) => escapeRegExp(word)).join("[^a-z0-9./%$'-]+")}(?![a-z0-9])`,
-							'gi',
+							`(?<![\\p{L}\\p{N}])${words.map((word) => escapeRegExp(word)).join("[^\\p{L}\\p{N}./%$\\p{Sc}'-]+")}(?![\\p{L}\\p{N}])`,
+							'giu',
 						)
-						const occurrences = Array.from(text.matchAll(pattern))
+						const occurrences = Array.from(text.matchAll(pattern)).filter(
+							(found) =>
+								!/[,!?;:\n]/.test(found[0]) && (token.includes('.') || !found[0].includes('.')),
+						)
 						const anchors = [
 							...matched.anchors,
 							...occurrences.map((found) => ({
@@ -164,6 +290,22 @@ export class EntityCompiler {
 				)
 			})
 			.toArray()
+		const andAnchorSpans = numericMappings.flatMap((mapping) =>
+			[mapping.entity, ...mapping.aliases].flatMap((token) => {
+				const words = tokenize(token)
+				if (!words.includes('and')) return []
+				const pattern = new RegExp(
+					`(?<![\\p{L}\\p{N}])${words.map((word) => escapeRegExp(word)).join("[^\\p{L}\\p{N}./%$\\p{Sc}'-]+")}(?![\\p{L}\\p{N}])`,
+					'giu',
+				)
+				return Array.from(text.matchAll(pattern))
+					.filter((found) => !/[.,!?;:\n]/.test(found[0]))
+					.map((found) => ({
+						start: found.index,
+						end: found.index + found[0].length,
+					}))
+			}),
+		)
 		const matches = located
 			.filter((match) => match.position >= 0)
 			.sort((left, right) => left.position - right.position)
@@ -180,31 +322,112 @@ export class EntityCompiler {
 			ends: [...positions].sort((left, right) => left.end - right.end),
 			breaks: [
 				...text.matchAll(new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)),
-			].map((found) => ({ start: found.index, end: found.index + found[0].length })),
+			]
+				.map((found) => ({ start: found.index, end: found.index + found[0].length }))
+				.filter(
+					(brk) =>
+						!/^and$/i.test(text.slice(brk.start, brk.end)) ||
+						!andAnchorSpans.some((anchor) => anchor.start <= brk.start && brk.end <= anchor.end),
+				),
 			negations: [
 				...text.matchAll(new RegExp(NEGATION_PATTERN.source, NEGATION_PATTERN.flags)),
 			].map((found) => ({ start: found.index, end: found.index + found[0].length })),
 		}
-		const claims = matches.flatMap((match) => {
-			const probe = this.#probe(lookup, { start: match.position, end: match.end })
+		const resolvedMatches = matches.map((match) => {
+			if (match.mapping.measure === undefined) return match
+			const primaryProbe = this.#probe(
+				lookup,
+				{ start: match.position, end: match.end },
+				match.mapping,
+			)
+			const primaryHasLive = primaryProbe.candidates.some((candidate) => {
+				const number = numbers[candidate.index]
+				if (number === undefined || this.#superseded.has(number)) return false
+				const veto = this.#measureVeto(number, match.mapping.measure, text, measuredInfo)
+				if (veto !== undefined) {
+					this.#refuse(number, veto, match.mapping.field)
+					return false
+				}
+				return true
+			})
+			if (primaryHasLive) return match
+			const fallbackSpan = [...match.anchors]
+				.sort((left, right) => right.start - left.start || right.end - left.end)
+				.find((anchor) =>
+					this.#probe(lookup, anchor, match.mapping).candidates.some((candidate) => {
+						const number = numbers[candidate.index]
+						if (number === undefined || this.#superseded.has(number)) return false
+						return (
+							this.#measureVeto(number, match.mapping.measure, text, measuredInfo) === undefined
+						)
+					}),
+				)
+			if (fallbackSpan === undefined) return match
+			const exact =
+				text.slice(fallbackSpan.start, fallbackSpan.end).toLowerCase() ===
+				match.mapping.entity.toLowerCase()
+			const detail: 'keyword' | 'alias' = exact ? 'keyword' : 'alias'
+			return {
+				...match,
+				position: fallbackSpan.start,
+				end: fallbackSpan.end,
+				confidence: exact ? CONFIDENCE_EXACT : CONFIDENCE_ALIAS,
+				detail,
+			}
+		})
+		const measuredAnchors = new Set(
+			resolvedMatches.filter((match) => match.mapping.measure !== undefined).map((match) => match),
+		)
+		const allMeasured =
+			resolvedMatches.length > 0 &&
+			resolvedMatches.every((match) => match.mapping.measure !== undefined)
+		const claims = resolvedMatches.flatMap((match) => {
+			const probe = this.#probe(lookup, { start: match.position, end: match.end }, match.mapping)
 			if (probe.negated) {
 				const start = findSpanOffset(lookup.starts, probe.clause.start)
 				const end = findSpanOffset(lookup.starts, probe.clause.end)
 				for (const position of lookup.starts.slice(start, end)) {
 					const number = numbers[position.index]
-					if (number !== undefined) this.#refuse(number, 'negation', match.mapping.field)
+					if (number !== undefined && !this.#superseded.has(number)) {
+						this.#refuse(number, 'negation', match.mapping.field)
+					}
 				}
 			}
-			if (probe.candidates.length > 1) {
-				for (const candidate of probe.candidates) {
+			const usableCandidates =
+				match.mapping.measure !== undefined
+					? probe.candidates.filter((candidate) => {
+							const number = numbers[candidate.index]
+							if (number === undefined || this.#superseded.has(number)) return false
+							const veto = this.#measureVeto(number, match.mapping.measure, text, measuredInfo)
+							if (veto !== undefined) {
+								this.#refuse(number, veto, match.mapping.field)
+								return false
+							}
+							return true
+						})
+					: probe.candidates
+			const narrowedCandidates =
+				usableCandidates.length > 1 && allMeasured && measuredAnchors.has(match)
+					? this.#narrowMeasuredCandidates(
+							usableCandidates,
+							match,
+							resolvedMatches,
+							lookup,
+							numbers,
+							text,
+							measuredInfo,
+						)
+					: usableCandidates
+			if (narrowedCandidates.length > 1) {
+				for (const candidate of narrowedCandidates) {
 					const number = numbers[candidate.index]
 					if (number !== undefined) this.#refuse(number, 'tie', match.mapping.field)
 				}
 			}
-			const anchored = probe.candidates.length === 1 ? probe.candidates[0] : undefined
+			const anchored = narrowedCandidates.length === 1 ? narrowedCandidates[0] : undefined
 			return anchored === undefined ? [] : [{ match, ...anchored }]
 		})
-		const lone = mappings.length === 1 ? mappings[0] : undefined
+		const lone = mappings.length === 1 ? numericMappings[0] : undefined
 		if (lone !== undefined && matchesArrayField(shape, lone.field) && claims.length > 0) {
 			if (
 				numbers.some((number) => {
@@ -215,6 +438,11 @@ export class EntityCompiler {
 					}
 					if (unbound.has(number)) {
 						this.#refuse(number, 'after', lone.field, followingWords.get(number))
+						return true
+					}
+					const ishMatch = /(?<=\d)(ish)(?=$|\s)/i.exec(number.raw)
+					if (number.hedged === true && ishMatch?.[1] !== undefined) {
+						this.#refuse(number, 'after', lone.field, ishMatch[1])
 						return true
 					}
 					if (number.unreadable !== undefined) {
@@ -245,66 +473,278 @@ export class EntityCompiler {
 			return this.#finish(numbers)
 		}
 		if (lone !== undefined && matchesArrayField(shape, lone.field)) return this.#finish(numbers)
-		const conflicts = this.#conflicts(located, lookup, correction)
+		const conflicts = this.#conflicts(
+			located,
+			resolvedMatches,
+			lookup,
+			correction,
+			hesitantCorrection,
+			allMeasured,
+			text,
+			measuredInfo,
+		)
 		for (const claim of claims) {
 			if (conflicts.has(claim.match.mapping)) continue
 			const number = spans[claim.index]
-			if (number === undefined) continue
+			if (number === undefined || this.#claimed.has(number)) continue
+			const mapping = claim.match.mapping
+			if (mapping.measure !== undefined && this.#superseded.has(number)) continue
+			const isBoundField = this.#boundShapes.has(mapping)
+			const isMeasured = mapping.measure !== undefined
 			// A number goes to the anchor nearest it, so a farther one cannot take it by coming first.
-			const rivals = matches.flatMap((other) => {
+			const rivals = resolvedMatches.flatMap((other) => {
+				if (other.mapping === mapping && other !== claim.match) return []
 				const assigned = claims.find((candidate) => candidate.match === other)
-				if (assigned !== undefined) return assigned.index === claim.index ? [assigned] : []
+				if (assigned !== undefined && assigned.index === claim.index) return [assigned]
 				const anchor = { start: other.position, end: other.end }
-				const probe = this.#probe(lookup, anchor)
+				const probe = this.#probe(lookup, anchor, other.mapping)
 				const contested = probe.negated
 					? undefined
-					: findLinkedNumbers(text, anchor, [number], probe.clause)[0]
+					: this.#findDirectLinks(text, anchor, [number], probe.clause, other.mapping)[0]
 				return contested === undefined
 					? []
 					: [{ match: other, index: claim.index, gap: contested.gap }]
 			})
-			const nearest = Math.min(...rivals.map((other) => other.gap))
-			const held = rivals.filter((other) => other.gap === nearest)
-			if (held.length !== 1) {
-				this.#refuse(number, 'tie')
+			const competingMeasures =
+				rivals.length > 1 && rivals.every((other) => other.match.mapping.measure !== undefined)
+			if (competingMeasures) {
+				const compatibleRivals = rivals.filter((other) => {
+					const veto = this.#measureVeto(number, other.match.mapping.measure, text, measuredInfo)
+					return veto === undefined
+				})
+				if (compatibleRivals.length === 0) {
+					if (mapping.measure !== undefined) {
+						const veto = this.#measureVeto(number, mapping.measure, text, measuredInfo)
+						if (veto !== undefined) this.#refuse(number, veto, mapping.field)
+					}
+					continue
+				}
+				const ranked = compatibleRivals
+					.map((other) => ({
+						rival: other,
+						tuple: this.#pairScore(number, other, text, measuredInfo),
+					}))
+					.sort((left, right) => {
+						for (let idx = 0; idx < left.tuple.length; idx += 1) {
+							const diff = (right.tuple[idx] ?? 0) - (left.tuple[idx] ?? 0)
+							if (diff !== 0) return diff
+						}
+						return 0
+					})
+				const best = ranked[0]
+				const runnerUp = ranked[1]
+				if (
+					best !== undefined &&
+					runnerUp !== undefined &&
+					best.tuple.every((val, idx) => val === runnerUp.tuple[idx])
+				) {
+					this.#refuse(number, 'tie')
+					continue
+				}
+				if (best?.rival !== claim) continue
+			} else {
+				const nearest = Math.min(...rivals.map((other) => other.gap))
+				const held = rivals.filter((other) => other.gap === nearest)
+				if (held.length !== 1) {
+					this.#refuse(number, 'tie')
+					continue
+				}
+				if (held[0] !== claim) continue
+			}
+			const before = precedingWords.get(number)
+			if (
+				before !== undefined &&
+				number.end <= claim.match.position &&
+				!(isBoundField && number.bound !== undefined)
+			) {
+				this.#refuse(number, 'before', mapping.field, before)
 				continue
 			}
-			if (held[0] !== claim) continue
-			const before = precedingWords.get(number)
-			if (before !== undefined && number.end <= claim.match.position) {
-				this.#refuse(number, 'before', claim.match.mapping.field, before)
+			if (isBoundField && number.bound !== undefined) {
+				if (correction && (number.suspect === true || number.changed === true)) {
+					this.#refuse(number, 'correction', mapping.field)
+					continue
+				}
+				const boundOutcome = this.#resolveBoundEntity(number, numbers, claim.index, mapping, text)
+				if (boundOutcome !== undefined) {
+					this.#claimed.add(number)
+					if (number.bound.relation === 'between') {
+						const upper = numbers[claim.index + 1]
+						if (upper !== undefined) this.#claimed.add(upper)
+					}
+					this.#entities.push({
+						name: mapping.entity,
+						value: boundOutcome.bound,
+						provenance: { category: 'extracted', detail: claim.match.detail },
+						confidence: claim.match.confidence,
+						span: boundOutcome.span,
+					})
+					continue
+				}
 				continue
+			}
+			if (isBoundField && number.bound === undefined) {
+				continue
+			}
+			if (!isBoundField && isMeasured && number.bound !== undefined) {
+				const leadCue = this.#leadingBoundWord(number, text)
+				const trailCue = this.#trailingBoundWord(number, text)
+				if (trailCue !== undefined) {
+					this.#refuse(number, 'after', mapping.field, trailCue)
+					continue
+				}
+				if (leadCue !== undefined) {
+					this.#refuse(number, 'before', mapping.field, leadCue)
+					continue
+				}
 			}
 			if (number.value === undefined) {
-				this.#refuse(number, 'unreadable', claim.match.mapping.field)
+				if (isMeasured && number.unreadable === 'foreign currency') {
+					this.#refuse(number, 'dimension', mapping.field)
+					continue
+				}
+				this.#refuse(number, 'unreadable', mapping.field)
+				continue
+			}
+			if (number.unreadable !== undefined && number.unreadable !== 'foreign currency') {
+				this.#refuse(number, 'unreadable', mapping.field)
+				continue
+			}
+			const veto = isMeasured
+				? this.#measureVeto(number, mapping.measure, text, measuredInfo)
+				: undefined
+			if (veto !== undefined) {
+				this.#refuse(number, veto, mapping.field)
+				continue
+			}
+			if (isMeasured && mapping.measure?.dimension === 'count') {
+				const unitEntry = measuredInfo?.unitWords.get(number) ?? this.#trailingUnit(text, number)
+				const partSet = new Set(
+					(mapping.measure.parts ?? []).map((part) => part.trim().toLowerCase()),
+				)
+				const mappingWords = new Set(
+					[mapping.entity, ...mapping.aliases].map((word) => word.trim().toLowerCase()),
+				)
+				if (
+					unitEntry !== undefined &&
+					partSet.has(unitEntry.word.toLowerCase()) &&
+					!mappingWords.has(unitEntry.word.toLowerCase())
+				) {
+					this.#refuse(number, 'part', mapping.field, unitEntry.word)
+					continue
+				}
+				const nextNum = numbers[claim.index + 1]
+				if (nextNum !== undefined && !this.#claimed.has(nextNum) && partSet.size > 0) {
+					const betweenText = text
+						.slice(unitEntry?.end ?? number.end, nextNum.start)
+						.trim()
+						.toLowerCase()
+						.replace(/\s+/g, ' ')
+					if (QUANTITY_JOINERS.includes(betweenText) || betweenText === '') {
+						const nextUnit =
+							measuredInfo?.unitWords.get(nextNum) ?? this.#trailingUnit(text, nextNum)
+						if (nextUnit !== undefined && partSet.has(nextUnit.word.toLowerCase())) {
+							this.#refuse(number, 'part', mapping.field, nextUnit.word)
+							this.#refuse(nextNum, 'part', mapping.field, nextUnit.word)
+							continue
+						}
+					}
+				}
+				const prevNum = numbers[claim.index - 1]
+				if (
+					prevNum !== undefined &&
+					!this.#claimed.has(prevNum) &&
+					partSet.size > 0 &&
+					prevNum.sentence === number.sentence
+				) {
+					const prevUnit = measuredInfo?.unitWords.get(prevNum) ?? this.#trailingUnit(text, prevNum)
+					if (prevUnit !== undefined && prevUnit.end <= number.start) {
+						const betweenBack = text
+							.slice(prevUnit.end, number.start)
+							.trim()
+							.toLowerCase()
+							.replace(/\s+/g, ' ')
+						const prevLower = prevUnit.word.toLowerCase()
+						const curLower = unitEntry?.word.toLowerCase()
+						const pairedPart =
+							partSet.has(prevLower) ||
+							(curLower !== undefined && partSet.has(curLower) && mappingWords.has(prevLower))
+						if (pairedPart && (QUANTITY_JOINERS.includes(betweenBack) || betweenBack === '')) {
+							this.#refuse(prevNum, 'part', mapping.field, prevUnit.word)
+							this.#refuse(number, 'part', mapping.field, prevUnit.word)
+							continue
+						}
+					}
+				}
+			}
+			const absorbedEnd =
+				isMeasured && measuredInfo !== undefined
+					? (measuredInfo.absorbedEnd.get(number) ?? number.end)
+					: number.end
+			const trailingBoundAfterUnit =
+				isMeasured && !isBoundField && number.bound === undefined
+					? this.#trailingBoundWord(number, text, absorbedEnd)
+					: undefined
+			if (trailingBoundAfterUnit !== undefined) {
+				this.#refuse(number, 'after', mapping.field, trailingBoundAfterUnit)
 				continue
 			}
 			if (unbound.has(number)) {
-				this.#refuse(number, 'after', claim.match.mapping.field, followingWords.get(number))
+				this.#refuse(number, 'after', mapping.field, this.#followingWords.get(number))
 				continue
 			}
-			if (number.unreadable !== undefined) {
-				this.#refuse(number, 'unreadable', claim.match.mapping.field)
+			const ishMatch = /(?<=\d)(ish)(?=$|\s)/i.exec(number.raw)
+			if (number.hedged === true && ishMatch?.[1] !== undefined) {
+				this.#refuse(number, 'after', mapping.field, ishMatch[1])
 				continue
 			}
-			if (correction && (number.suspect === true || number.changed === true)) {
-				this.#refuse(number, 'correction', claim.match.mapping.field)
+			const blockedByCorrection =
+				correction &&
+				(number.suspect === true || number.changed === true) &&
+				(!isMeasured || hesitantCorrection || this.#superseded.size === 0)
+			if (blockedByCorrection) {
+				this.#refuse(number, 'correction', mapping.field)
+				continue
+			}
+			if (isMeasured && mapping.measure !== undefined) {
+				const measuredOutcome = this.#resolveMeasuredEntity(
+					number,
+					claim.index,
+					numbers,
+					mapping,
+					resolvedMatches,
+					text,
+					shape,
+					nextNonSpace,
+					measuredInfo,
+				)
+				if (!measuredOutcome.admitted) continue
+				this.#claimed.add(number)
+				for (const extra of measuredOutcome.extraClaimed) this.#claimed.add(extra)
+				this.#entities.push({
+					name: mapping.entity,
+					value: measuredOutcome.value,
+					provenance: { category: 'extracted', detail: claim.match.detail },
+					confidence: claim.match.confidence,
+					span: measuredOutcome.span,
+				})
 				continue
 			}
 			const value = number.value
 			this.#claimed.add(number)
 			this.#entities.push({
-				name: claim.match.mapping.entity,
-				value: matchesArrayField(shape, claim.match.mapping.field) ? [value] : value,
+				name: mapping.entity,
+				value: matchesArrayField(shape, mapping.field) ? [value] : value,
 				provenance: { category: 'extracted', detail: claim.match.detail },
 				confidence: claim.match.confidence,
+				span: { start: number.start, end: number.end },
 			})
 		}
 		return this.#finish(numbers)
 	}
 
-	#probe(lookup: AnchorLookup, anchor: TextSpan): AnchorProbe {
-		const key = `${anchor.start}:${anchor.end}`
+	#probe(lookup: AnchorLookup, anchor: TextSpan, mapping?: EntityRule): AnchorProbe {
+		const key = `${anchor.start}:${anchor.end}:${mapping?.entity ?? ''}`
 		const cached = this.#probes.get(key)
 		if (cached !== undefined) return cached
 		const clause = {
@@ -316,7 +756,9 @@ export class EntityCompiler {
 		const before = lookup.ends[findSpanOffset(lookup.ends, anchor.start + 1, 'end') - 1]
 		const after = lookup.starts[findSpanOffset(lookup.starts, anchor.end)]
 		const adjacent = [before, after].filter((number) => number !== undefined)
-		const linked = negated ? [] : findLinkedNumbers(lookup.text, anchor, adjacent, clause)
+		const linked = negated
+			? []
+			: this.#findDirectLinks(lookup.text, anchor, adjacent, clause, mapping)
 		const candidates = linked.flatMap((candidate) => {
 			const number = adjacent[candidate.index]
 			return number === undefined || candidate.gap !== linked[0]?.gap
@@ -328,9 +770,109 @@ export class EntityCompiler {
 		return result
 	}
 
-	*#candidates(lookup: AnchorLookup, anchors: readonly TextSpan[]): Generator<ReadNumber> {
+	#findDirectLinks(
+		text: string,
+		anchor: TextSpan,
+		numbers: readonly TextSpan[],
+		clause: TextSpan,
+		mapping?: EntityRule,
+	): ReadonlyArray<{ readonly index: number; readonly gap: number }> {
+		const results: Array<{ readonly index: number; readonly gap: number }> = []
+		const isBoundField = mapping !== undefined && this.#boundShapes.has(mapping)
+		const measure = mapping?.measure
+		for (const [index, number] of numbers.entries()) {
+			if (number.start < clause.start || number.start >= clause.end) continue
+			if (text[anchor.end] === ':' && number.start < anchor.end) continue
+			if (number.end > anchor.start && number.start < anchor.end) continue
+			const wrapper = ['**', '*', '`'].find(
+				(mark) =>
+					text.slice(Math.max(0, number.start - mark.length), number.start) === mark &&
+					text.slice(number.end, number.end + mark.length) === mark,
+			)
+			const effectiveNumStart = number.start - (wrapper?.length ?? 0)
+			const baseNumEnd = number.end + (wrapper?.length ?? 0)
+			const absorbedUnit =
+				measure !== undefined && number.end <= anchor.start
+					? this.#absorbedUnitEnd(text, baseNumEnd, anchor.start, measure)
+					: undefined
+			const effectiveNumEnd = absorbedUnit ?? baseNumEnd
+			const gapStart = number.start >= anchor.end ? anchor.end : effectiveNumEnd
+			const gapEnd = number.start >= anchor.end ? effectiveNumStart : anchor.start
+			if (gapEnd < gapStart) continue
+			if ((this.#badPrefix[gapEnd] ?? 0) !== (this.#badPrefix[gapStart] ?? 0)) {
+				const slice = text.slice(gapStart, gapEnd)
+				const sliceAllowed =
+					(gapEnd - gapStart <= 32 &&
+						/^(?:[\s:=]|\b(?:is|are|of|at|to|a|an|the)\b)*$/i.test(slice)) ||
+					(isBoundField && this.#isBoundLeadGap(slice))
+				if (!sliceAllowed) continue
+			}
+			if (
+				number.start < anchor.end &&
+				(this.#articlePrefix[anchor.start] ?? 0) !== (this.#articlePrefix[effectiveNumEnd] ?? 0)
+			) {
+				continue
+			}
+			results.push({
+				index,
+				gap: Math.max(number.start - anchor.end, anchor.start - effectiveNumEnd, 0),
+			})
+		}
+		return results.sort((left, right) => left.gap - right.gap)
+	}
+
+	*#candidates(
+		lookup: AnchorLookup,
+		anchors: readonly TextSpan[],
+		mapping?: EntityRule,
+		resolvedMatches?: readonly EntityAnchor[],
+		allMeasured?: boolean,
+		text?: string,
+		measuredInfo?: {
+			readonly unitWords: ReadonlyMap<ReadNumber, { readonly word: string; readonly end: number }>
+		},
+	): Generator<ReadNumber> {
 		for (const anchor of anchors) {
-			for (const candidate of this.#probe(lookup, anchor).candidates) {
+			const usable = this.#probe(lookup, anchor, mapping).candidates.filter((candidate) => {
+				const number = lookup.numbers[candidate.index]
+				return (
+					number !== undefined &&
+					!(
+						mapping?.measure !== undefined &&
+						(this.#superseded.has(number) ||
+							(text !== undefined &&
+								this.#measureVeto(number, mapping.measure, text, measuredInfo) !== undefined))
+					)
+				)
+			})
+			const resolvedMatch = resolvedMatches?.find(
+				(item) =>
+					item.mapping === mapping && item.position === anchor.start && item.end === anchor.end,
+			)
+			const effective =
+				usable.length > 1 &&
+				allMeasured === true &&
+				mapping?.measure !== undefined &&
+				resolvedMatches !== undefined &&
+				text !== undefined
+					? this.#narrowMeasuredCandidates(
+							usable,
+							resolvedMatch ?? {
+								mapping,
+								position: anchor.start,
+								end: anchor.end,
+								confidence: CONFIDENCE_EXACT,
+								detail: 'keyword',
+								anchors,
+							},
+							resolvedMatches,
+							lookup,
+							lookup.numbers,
+							text,
+							measuredInfo,
+						)
+					: usable
+			for (const candidate of effective) {
 				const number = lookup.numbers[candidate.index]
 				if (number !== undefined) yield number
 			}
@@ -339,8 +881,15 @@ export class EntityCompiler {
 
 	#conflicts(
 		located: readonly EntityAnchor[],
+		resolvedMatches: readonly EntityAnchor[],
 		lookup: AnchorLookup,
 		correction: boolean,
+		hesitantCorrection: boolean,
+		allMeasured: boolean,
+		text?: string,
+		measuredInfo?: {
+			readonly unitWords: ReadonlyMap<ReadNumber, { readonly word: string; readonly end: number }>
+		},
 	): ReadonlySet<EntityRule> {
 		const fields = Map.groupBy(located, (match) =>
 			JSON.stringify(
@@ -349,8 +898,9 @@ export class EntityCompiler {
 		)
 		return new Set(
 			[...fields.values()].flatMap((group) => {
-				const field = group[0]?.mapping.field
-				if (field === undefined) return []
+				const mapping = group[0]?.mapping
+				const field = mapping?.field
+				if (mapping === undefined || field === undefined) return []
 				const others = located
 					.filter((match) => !group.includes(match))
 					.flatMap((match) => match.anchors)
@@ -378,7 +928,7 @@ export class EntityCompiler {
 						)
 							return false
 						if (anchor.end > this.#boundary) return false
-						if (this.#probe(lookup, anchor).candidates.length === 0) return false
+						if (this.#probe(lookup, anchor, mapping).candidates.length === 0) return false
 						this.#boundary = anchor.start
 						return true
 					})
@@ -387,7 +937,15 @@ export class EntityCompiler {
 							match.position < 0 ? [] : [{ start: match.position, end: match.end }],
 						),
 					)
-				const candidates = this.#candidates(lookup, mentions)
+				const candidates = this.#candidates(
+					lookup,
+					mentions,
+					mapping,
+					resolvedMatches,
+					allMeasured,
+					text,
+					measuredInfo,
+				)
 				const first = candidates.next().value
 				if (
 					first === undefined ||
@@ -400,48 +958,61 @@ export class EntityCompiler {
 					)
 				)
 					return []
-				for (const number of this.#candidates(lookup, mentions)) {
-					this.#refuse(
-						number,
-						correction && (number.suspect === true || number.changed === true)
-							? 'correction'
-							: 'conflict',
-						field,
-					)
+				for (const number of this.#candidates(
+					lookup,
+					mentions,
+					mapping,
+					resolvedMatches,
+					allMeasured,
+					text,
+					measuredInfo,
+				)) {
+					const asCorrection =
+						correction &&
+						(number.suspect === true || number.changed === true) &&
+						(mapping.measure === undefined || hesitantCorrection || this.#superseded.size === 0)
+					this.#refuse(number, asCorrection ? 'correction' : 'conflict', field)
 				}
 				return group.map((match) => match.mapping)
 			}),
 		)
 	}
 
-	#refuse(number: ReadNumber, reason: NumberRefusalReason, field?: FieldPath, word?: string): void {
-		if (!this.#decisions.has(number))
+	#refuse(
+		number: ReadNumber,
+		reason: NumberRefusalReason,
+		field?: FieldPath,
+		word?: string,
+		unreadable?: NumberUnreadable,
+	): void {
+		if (!this.#decisions.has(number)) {
 			this.#decisions.set(number, {
 				reason,
 				...(field === undefined ? {} : { field }),
 				...(word === undefined ? {} : { word }),
 			})
+			if (unreadable !== undefined) this.#extraUnreadable.set(number, unreadable)
+		}
 	}
 
 	#finish(numbers: readonly ReadNumber[]): EntityCompilation {
+		const unclaimedNumbers = numbers.filter((number) => !this.#claimed.has(number))
+		const retained = unclaimedNumbers.slice(0, NUMBER_REFUSAL_LIMIT)
+		const omitted = Math.max(0, unclaimedNumbers.length - NUMBER_REFUSAL_LIMIT)
 		const items: NumberRefusal[] = []
-		const omitted = { count: 0 }
-		for (const number of numbers) {
-			if (this.#claimed.has(number)) continue
-			if (items.length >= NUMBER_REFUSAL_LIMIT) {
-				omitted.count += 1
-				continue
-			}
-			this.#refuse(number, 'unanchored')
+		for (const number of retained) {
+			const fallbackReason = this.#supersededReasons.get(number) ?? 'unanchored'
+			this.#refuse(number, fallbackReason)
 			const decision = this.#decisions.get(number)
 			if (decision === undefined) continue
+			const unreadableDetail = this.#extraUnreadable.get(number) ?? number.unreadable
 			items.push({
 				text: preview(number.raw),
 				start: number.start,
 				end: number.end,
 				reason: decision.reason,
-				...(decision.reason === 'unreadable' && number.unreadable !== undefined
-					? { unreadable: number.unreadable }
+				...(decision.reason === 'unreadable' && unreadableDetail !== undefined
+					? { unreadable: unreadableDetail }
 					: {}),
 				...(decision.word === undefined ? {} : { word: preview(decision.word) }),
 				...(decision.field === undefined ? {} : { field: decision.field }),
@@ -449,7 +1020,984 @@ export class EntityCompiler {
 		}
 		return {
 			entities: this.#entities,
-			...(items.length === 0 ? {} : { refusals: { items, omitted: omitted.count } }),
+			...(items.length === 0 ? {} : { refusals: { items, omitted } }),
+		}
+	}
+
+	// === Wave 3C discrete value extraction, bounded repair islands, measurement & bounds
+
+	#followingRefusal(
+		effectiveEnd: number,
+		text: string,
+		nextNonSpace: Int32Array,
+		numberStarts: ReadonlySet<number>,
+		heads: RegExp,
+		tailWindow: number,
+		allowBoundTrail = false,
+	): string | undefined {
+		const textLength = text.length
+		const basePos = nextNonSpace[effectiveEnd] ?? textLength
+		const rawTail = text.slice(basePos, Math.min(textLength, basePos + 40))
+		const boundTrail = allowBoundTrail
+			? /^(?:,?\s*(?:or\s+more|and\s+up|or\s+less|or\s+fewer|at\s+least|at\s+most|minimum|min|maximum|max|tops)\b)/i.exec(
+					rawTail,
+				)
+			: null
+		const scanFrom = boundTrail === null ? effectiveEnd : basePos + boundTrail[0].length
+		const firstNonSpace = nextNonSpace[scanFrom] ?? textLength
+		const tailEnd = Math.min(textLength, firstNonSpace + tailWindow)
+		const tail = text.slice(scanFrom, tailEnd)
+		const adjacent = numberStarts.has(firstNonSpace)
+		const following = (adjacent ? /^\s*(\S+)/ : /^\s*([.,!?;)\]]|\S+)/).exec(tail)
+		const word = following?.[1]
+		if (word === undefined || (!adjacent && /^[.!?;)\]]+(?=\s|$)/.test(tail))) return undefined
+		const comma = /^\s*,\s*/.exec(tail)
+		if (!adjacent && comma !== null && !numberStarts.has(scanFrom + comma[0].length))
+			return undefined
+		if (heads.test(tail)) return undefined
+		const linkWord = /^(?:is|are|of|at|to|a|an|the|and|with)(?=\s|$)/i.exec(
+			text.slice(firstNonSpace, Math.min(textLength, firstNonSpace + 8)),
+		)
+		if (linkWord !== null) {
+			const afterFirstWord = nextNonSpace[firstNonSpace + linkWord[0].length] ?? textLength
+			const artMatch = /^(?:a|an|the)(?=\s|$)/i.exec(
+				text.slice(afterFirstWord, Math.min(textLength, afterFirstWord + 8)),
+			)
+			const afterLinkNonSpace =
+				artMatch === null
+					? afterFirstWord
+					: (nextNonSpace[afterFirstWord + artMatch[0].length] ?? textLength)
+			const afterLink = text.slice(
+				afterLinkNonSpace,
+				Math.min(textLength, afterLinkNonSpace + tailWindow),
+			)
+			if (heads.test(afterLink)) return undefined
+		}
+		return word
+	}
+
+	#compileValues(
+		valueMappings: readonly EntityRule[],
+		text: string,
+		shape: ContractShape,
+		numbers: readonly ReadNumber[],
+	): void {
+		const clauseMatches = [...text.matchAll(/[^.!?\n;]+/gu)]
+		for (const mapping of valueMappings) {
+			const entries = mapping.values
+			if (entries === undefined || entries.length === 0) continue
+			const exactBoolean =
+				entries.length === 2 &&
+				entries.some((entry) => entry.value === true) &&
+				entries.some((entry) => entry.value === false)
+			const sortedAliases = entries
+				.flatMap((entry) =>
+					entry.aliases.map((alias) => ({
+						entry,
+						alias: alias.trim(),
+						words: tokenize(alias),
+					})),
+				)
+				.filter((item) => item.alias !== '')
+				.sort(
+					(left, right) =>
+						right.alias.length - left.alias.length || right.words.length - left.words.length,
+				)
+			const anchorPatterns = [mapping.entity, ...mapping.aliases]
+				.map((phrase) => phrase.trim())
+				.filter((phrase) => phrase !== '')
+				.map(
+					(phrase) =>
+						new RegExp(
+							`(?<![\\p{L}\\p{N}])${escapeRegExp(phrase).replace(/\s+/g, '[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
+							'iu',
+						),
+				)
+			const matchedHits: Array<{
+				readonly value: string | number | boolean
+				readonly span: TextSpan
+			}> = []
+			for (const clauseMatch of clauseMatches) {
+				const clauseStart = clauseMatch.index
+				const rawClause = clauseMatch[0]
+				const trailingChar = text.charAt(clauseStart + rawClause.length)
+				if (trailingChar === '?') continue
+				const interrogative =
+					/^\s*(?:do|does|did|is|are|was|were|can|could|will|would|should|has|have|had|whether|if)\b/iu.test(
+						rawClause,
+					)
+				const colonPos = rawClause.indexOf(':')
+				const minRelStart = interrogative ? (colonPos >= 0 ? colonPos + 1 : rawClause.length) : 0
+				if (minRelStart >= rawClause.length) continue
+				const clauseBody = rawClause.slice(minRelStart)
+				const splitMatches = [
+					...clauseBody.matchAll(/[,\n]|\b(?:and|but|while|though|although)\b/gi),
+				]
+				const subStarts = [
+					minRelStart,
+					...splitMatches.map((m) => minRelStart + m.index + m[0].length),
+				]
+				const subEnds = [...splitMatches.map((m) => minRelStart + m.index), rawClause.length]
+				const subclauses = subStarts.map((start, idx) => {
+					const end = subEnds[idx] ?? rawClause.length
+					const subText = rawClause.slice(start, end)
+					return {
+						start,
+						end,
+						hasAnchor: anchorPatterns.some((pattern) => pattern.test(subText)),
+					}
+				})
+				const takenMask = new Uint8Array(rawClause.length)
+				for (const item of sortedAliases) {
+					const pattern = new RegExp(
+						`(?<![\\p{L}\\p{N}])${escapeRegExp(item.alias).replace(/\s+/g, '[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
+						'giu',
+					)
+					for (const hit of rawClause.matchAll(pattern)) {
+						const relStart = hit.index
+						const relEnd = relStart + hit[0].length
+						if (relStart < minRelStart) continue
+						if (takenMask.subarray(relStart, relEnd).some((mark) => mark === 1)) continue
+						const subIdx = findSpanOffset(subclauses, relStart + 1, 'end')
+						const sub = subclauses[subIdx] ?? {
+							start: minRelStart,
+							end: rawClause.length,
+							hasAnchor: false,
+						}
+						const lowerAlias = item.alias.toLowerCase()
+						const genericBool =
+							lowerAlias === 'yes' ||
+							lowerAlias === 'no' ||
+							lowerAlias === 'true' ||
+							lowerAlias === 'false'
+						if (genericBool && valueMappings.length > 1 && !sub.hasAnchor) {
+							continue
+						}
+						const lookbackStart = Math.max(sub.start, relStart - 64)
+						const localPrefix = rawClause.slice(lookbackStart, relStart)
+						const lastThree = localPrefix.trim().split(/\s+/).slice(-3).join(' ')
+						const negated = new RegExp(NEGATION_PATTERN.source, 'iu').test(lastThree)
+						takenMask.fill(1, relStart, relEnd)
+						const absStart = clauseStart + relStart
+						const absEnd = clauseStart + relEnd
+						const firstNum = findSpanOffset(numbers, absStart + 1, 'end')
+						for (let ni = firstNum; ni < numbers.length; ni += 1) {
+							const num = numbers[ni]
+							if (num === undefined || num.start >= absEnd) break
+							if (num.end > absStart) this.#claimed.add(num)
+						}
+						if (negated && !exactBoolean) continue
+						const resolvedValue =
+							negated && exactBoolean && typeof item.entry.value === 'boolean'
+								? !item.entry.value
+								: item.entry.value
+						matchedHits.push({
+							value: resolvedValue,
+							span: { start: absStart, end: absEnd },
+						})
+					}
+				}
+			}
+			if (matchedHits.length === 0) continue
+			const uniqueValues = [...new Set(matchedHits.map((hit) => hit.value))]
+			if (uniqueValues.length !== 1) continue
+			const chosen = matchedHits.at(-1)
+			const uniqueValue = uniqueValues[0]
+			if (chosen === undefined || uniqueValue === undefined) continue
+			this.#entities.push({
+				name: mapping.entity,
+				value: matchesArrayField(shape, mapping.field) ? [uniqueValue] : uniqueValue,
+				provenance: { category: 'extracted', detail: 'value' },
+				confidence: CONFIDENCE_ALIAS,
+				span: chosen.span,
+			})
+		}
+	}
+
+	#markMeasuredIslands(
+		numbers: readonly ReadNumber[],
+		mappings: readonly EntityRule[],
+		text: string,
+		nextNonSpace: Int32Array,
+		unbound: Set<ReadNumber>,
+		hesitantCorrection: boolean,
+	): {
+		readonly unitWords: ReadonlyMap<ReadNumber, { readonly word: string; readonly end: number }>
+		readonly absorbedEnd: ReadonlyMap<ReadNumber, number>
+	} {
+		const unitWords = new Map<ReadNumber, { readonly word: string; readonly end: number }>()
+		const absorbedEnd = new Map<ReadNumber, number>()
+		const matchedUnit = new Map<ReadNumber, QuantityUnit>()
+		const measuredMappings = mappings.filter((mapping) => mapping.measure !== undefined)
+		const textLength = text.length
+		for (const number of numbers) {
+			const wrapper = ['**', '*', '`'].find(
+				(mark) =>
+					text.slice(Math.max(0, number.start - mark.length), number.start) === mark &&
+					text.slice(number.end, number.end + mark.length) === mark,
+			)
+			const baseEnd = number.end + (wrapper?.length ?? 0)
+			const firstPos = nextNonSpace[baseEnd] ?? textLength
+			const after = /^(°[cfk]\b|[a-z\p{L}]+\.?)/iu.exec(
+				text.slice(firstPos, Math.min(textLength, firstPos + 32)),
+			)
+			if (after?.[1] === undefined) continue
+			const rawWord = after[1]
+			const normalizedWord = rawWord.toLowerCase() === 'in.' ? 'in.' : rawWord.replace(/\.+$/u, '')
+			const wordEnd =
+				rawWord.toLowerCase() === 'in.'
+					? firstPos + rawWord.length
+					: firstPos + normalizedWord.length
+			unitWords.set(number, { word: normalizedWord, end: wordEnd })
+			const hitUnit = measuredMappings
+				.map((mapping) => {
+					const parsed = parseQuantityUnit(normalizedWord, mapping.measure)
+					const target =
+						mapping.measure !== undefined && Object.hasOwn(QUANTITY_UNITS, mapping.measure.unit)
+							? QUANTITY_UNITS[mapping.measure.unit]
+							: undefined
+					return parsed !== undefined &&
+						target !== undefined &&
+						parsed.dimension === mapping.measure?.dimension &&
+						parsed.base === target.base
+						? parsed
+						: undefined
+				})
+				.find((unit) => unit !== undefined)
+			if (hitUnit !== undefined) {
+				absorbedEnd.set(number, wordEnd)
+				matchedUnit.set(number, hitUnit)
+			}
+		}
+
+		if (!hesitantCorrection) {
+			const breaks = [
+				...text.matchAll(new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)),
+			].map((found) => ({ start: found.index, end: found.index + found[0].length }))
+			const sentenceLiveCount = new Map<number, number>()
+			for (const number of numbers) {
+				sentenceLiveCount.set(number.sentence, (sentenceLiveCount.get(number.sentence) ?? 0) + 1)
+			}
+
+			for (const cuePhrase of CORRECTION_CUES) {
+				const cuePattern = new RegExp(
+					`(?<![\\p{L}\\p{N}])${escapeRegExp(cuePhrase).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`,
+					'giu',
+				)
+				for (const cueHit of text.matchAll(cuePattern)) {
+					const brkIdx = findSpanOffset(breaks, cueHit.index, 'start')
+					const cStart = brkIdx === 0 ? 0 : (breaks[brkIdx - 1]?.end ?? 0)
+					const cEnd = brkIdx < breaks.length ? (breaks[brkIdx]?.start ?? textLength) : textLength
+					const startIdx = findSpanOffset(numbers, cStart, 'start')
+					for (let ni = startIdx; ni < numbers.length; ni += 1) {
+						const number = numbers[ni]
+						if (number === undefined || number.start > cEnd) break
+						if (number.end <= cEnd) {
+							if (!this.#superseded.has(number)) {
+								sentenceLiveCount.set(
+									number.sentence,
+									Math.max(0, (sentenceLiveCount.get(number.sentence) ?? 0) - 1),
+								)
+							}
+							this.#superseded.add(number)
+							this.#supersededReasons.set(number, 'correction')
+						}
+					}
+				}
+			}
+
+			for (const repCue of CONTRAST_CUES.replacement) {
+				const repPattern = new RegExp(
+					`(?<![\\p{L}\\p{N}])${escapeRegExp(repCue).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`,
+					'giu',
+				)
+				for (const repHit of text.matchAll(repPattern)) {
+					const repEnd = repHit.index + repHit[0].length
+					const brkIdx = findSpanOffset(breaks, repEnd, 'start')
+					const cEnd = brkIdx < breaks.length ? (breaks[brkIdx]?.start ?? textLength) : textLength
+					const firstAfter = numbers[findSpanOffset(numbers, repEnd, 'start')]
+					const supersededTarget =
+						firstAfter !== undefined &&
+						firstAfter.end <= cEnd &&
+						/^(?:\s|\b(?:a|an|the)\b)*$/i.test(text.slice(repEnd, firstAfter.start))
+							? firstAfter
+							: undefined
+					if (supersededTarget === undefined) continue
+					const liveInSentence = sentenceLiveCount.get(supersededTarget.sentence) ?? 0
+					const hasKeptPeer = liveInSentence > (this.#superseded.has(supersededTarget) ? 0 : 1)
+					if (hasKeptPeer) {
+						if (!this.#superseded.has(supersededTarget)) {
+							sentenceLiveCount.set(supersededTarget.sentence, Math.max(0, liveInSentence - 1))
+						}
+						this.#superseded.add(supersededTarget)
+						this.#supersededReasons.set(supersededTarget, 'correction')
+					}
+				}
+			}
+
+			for (const negCue of CONTRAST_CUES.negation) {
+				const negPattern = new RegExp(
+					`(?<![\\p{L}\\p{N}])${escapeRegExp(negCue)}(?![\\p{L}\\p{N}])`,
+					'giu',
+				)
+				for (const negHit of text.matchAll(negPattern)) {
+					const negEnd = negHit.index + negHit[0].length
+					const brkIdx = findSpanOffset(breaks, negEnd, 'start')
+					const cEnd = brkIdx < breaks.length ? (breaks[brkIdx]?.start ?? textLength) : textLength
+					const firstAfter = numbers[findSpanOffset(numbers, negEnd, 'start')]
+					const target =
+						firstAfter !== undefined &&
+						firstAfter.end <= cEnd &&
+						/^(?:\s|=|:|\b(?:a|an|the|for|at|to)\b)*$/i.test(text.slice(negEnd, firstAfter.start))
+							? firstAfter
+							: undefined
+					if (target === undefined) continue
+					const liveInSentence = sentenceLiveCount.get(target.sentence) ?? 0
+					const hasSibling = liveInSentence > (this.#superseded.has(target) ? 0 : 1)
+					if (hasSibling) {
+						if (!this.#superseded.has(target)) {
+							sentenceLiveCount.set(target.sentence, Math.max(0, liveInSentence - 1))
+						}
+						this.#superseded.add(target)
+						this.#supersededReasons.set(target, 'negation')
+					}
+				}
+			}
+		}
+
+		// Mark unbound numbers with absorbed measured units clean when neighbor rules or compatible compound followers admit `unitEnd`.
+		for (let ni = 0; ni < numbers.length; ni += 1) {
+			const number = numbers[ni]
+			if (number === undefined) continue
+			const endAt = absorbedEnd.get(number)
+			if (endAt === undefined) continue
+			if (!unbound.has(number)) {
+				const afterUnit = text.slice(endAt, Math.min(textLength, endAt + 32))
+				const rateMatch =
+					/^\s*(?:(per)\s+[\p{L}]+|(a|an)\s+(?:second|sec|minute|min|hour|hr|day|week|wk|month|mo|year|yr|person|guest|night|mile|km|kilometer|meter|lb|pound|kg|liter|gallon)\b|(\/)\s*[\p{L}]+)/iu.exec(
+						afterUnit,
+					)
+				const rateWord = rateMatch?.[1] ?? rateMatch?.[2] ?? rateMatch?.[3]
+				if (rateWord !== undefined) {
+					unbound.add(number)
+					this.#followingWords.set(number, rateWord)
+				}
+				continue
+			}
+			const refusalAfter = this.#followingRefusal(
+				endAt,
+				text,
+				this.#nextNonSpace,
+				this.#numberStarts,
+				this.#heads,
+				this.#tailWindow,
+			)
+			if (refusalAfter === undefined) {
+				unbound.delete(number)
+				this.#followingWords.delete(number)
+				continue
+			}
+			const nextNum = numbers[ni + 1]
+			const curUnit = matchedUnit.get(number)
+			const nextUnit = nextNum === undefined ? undefined : matchedUnit.get(nextNum)
+			const joinText =
+				nextNum === undefined ||
+				curUnit === undefined ||
+				nextUnit === undefined ||
+				nextNum.sentence !== number.sentence
+					? undefined
+					: text.slice(endAt, nextNum.start).trim().toLowerCase().replace(/\s+/g, ' ')
+			const hedgedJoiner =
+				joinText !== undefined && nextNum?.hedged === true
+					? /^(?:and|, and|plus|\+|&)\s+(?:about|around|roughly|nearly|almost|approximately)$/i.test(
+							joinText,
+						)
+					: false
+			if (
+				joinText !== undefined &&
+				curUnit !== undefined &&
+				nextUnit !== undefined &&
+				(joinText === '' || QUANTITY_JOINERS.includes(joinText) || hedgedJoiner) &&
+				curUnit.dimension === nextUnit.dimension
+			) {
+				unbound.delete(number)
+				this.#followingWords.delete(number)
+				continue
+			}
+			unbound.add(number)
+			this.#followingWords.set(number, refusalAfter)
+		}
+
+		return { unitWords, absorbedEnd }
+	}
+
+	#trailingUnit(
+		text: string,
+		number: TextSpan,
+	): { readonly word: string; readonly end: number } | undefined {
+		const slice = text.slice(number.end, Math.min(text.length, number.end + 40))
+		const match = /^\s*(°[cfk]\b|[a-z\p{L}]+\.?)/iu.exec(slice)
+		if (match?.[1] === undefined) return undefined
+		const rawWord = match[1]
+		const offset = match[0].length - rawWord.length
+		const normalized = rawWord.toLowerCase() === 'in.' ? 'in.' : rawWord.replace(/\.+$/u, '')
+		if (normalized === '') return undefined
+		const end =
+			rawWord.toLowerCase() === 'in.'
+				? number.end + offset + rawWord.length
+				: number.end + offset + normalized.length
+		return { word: normalized, end }
+	}
+
+	#absorbedUnitEnd(
+		text: string,
+		baseEnd: number,
+		anchorStart: number,
+		measure: EntityMeasure,
+	): number | undefined {
+		const unit = this.#trailingUnit(text, { start: 0, end: baseEnd })
+		if (unit === undefined || anchorStart < unit.end) return undefined
+		const parsed = parseQuantityUnit(unit.word, measure)
+		const target = Object.hasOwn(QUANTITY_UNITS, measure.unit)
+			? QUANTITY_UNITS[measure.unit]
+			: undefined
+		if (
+			parsed === undefined ||
+			target === undefined ||
+			parsed.dimension !== measure.dimension ||
+			parsed.base !== target.base
+		) {
+			return undefined
+		}
+		return unit.end
+	}
+
+	#isBoundLeadGap(slice: string): boolean {
+		const normalized = slice.trim().toLowerCase().replace(/\s+/g, ' ')
+		if (normalized === '') return false
+		const leadList = [
+			...BOUND_CUES.above,
+			...BOUND_CUES.below,
+			...BOUND_CUES.from,
+			...BOUND_CUES.to,
+			...BOUND_CUES.between,
+		]
+		return leadList.some((cue) => {
+			if (normalized === cue) return true
+			return (
+				normalized.endsWith(` ${cue}`) &&
+				/^(?:is|are|of|at|to|=|:|\s)*$/i.test(normalized.slice(0, normalized.length - cue.length))
+			)
+		})
+	}
+
+	#measureVeto(
+		number: ReadNumber,
+		measure: EntityMeasure | undefined,
+		text: string,
+		measuredInfo?: {
+			readonly unitWords: ReadonlyMap<ReadNumber, { readonly word: string; readonly end: number }>
+		},
+	): 'dimension' | undefined {
+		if (measure === undefined) return undefined
+		if (number.money === true && measure.unit !== 'usd') return 'dimension'
+		if (number.unreadable === 'foreign currency') return 'dimension'
+		if (number.percent === true && measure.dimension !== 'ratio') return 'dimension'
+		const unitEntry = measuredInfo?.unitWords.get(number) ?? this.#trailingUnit(text, number)
+		if (unitEntry === undefined) return undefined
+		const lower = unitEntry.word.toLowerCase()
+		if (
+			/^(?:watts?|kilowatts?|kw|megawatts?|mw|sqft|acres?|hectares?|tons?|tonnes?|pints?|cups?|floz|kbps|mbps|gbps|kb|mb|gb|tb|hz|khz|mhz|ghz)$/i.test(
+				lower,
+			)
+		) {
+			return 'dimension'
+		}
+		const parsed = parseQuantityUnit(unitEntry.word, measure)
+		const target = Object.hasOwn(QUANTITY_UNITS, measure.unit)
+			? QUANTITY_UNITS[measure.unit]
+			: undefined
+		if (parsed === undefined) return undefined
+		if (
+			target === undefined ||
+			parsed.dimension !== measure.dimension ||
+			parsed.base !== target.base
+		) {
+			return 'dimension'
+		}
+		return undefined
+	}
+
+	#narrowMeasuredCandidates(
+		candidates: ReadonlyArray<{ readonly index: number; readonly gap: number }>,
+		match: EntityAnchor,
+		allMatches: readonly EntityAnchor[],
+		lookup: AnchorLookup,
+		numbers: readonly ReadNumber[],
+		text: string,
+		measuredInfo?: {
+			readonly unitWords: ReadonlyMap<ReadNumber, { readonly word: string; readonly end: number }>
+		},
+	): ReadonlyArray<{ readonly index: number; readonly gap: number }> {
+		const clause = this.#probe(
+			lookup,
+			{ start: match.position, end: match.end },
+			match.mapping,
+		).clause
+		const scored = candidates.map((candidate) => {
+			const number = numbers[candidate.index]
+			if (number === undefined) return { candidate, score: [0, 0, 0, -candidate.gap] as const }
+			const claimedEarlierForward =
+				number.end <= match.position &&
+				allMatches.some(
+					(other) =>
+						other !== match &&
+						other.mapping.measure !== undefined &&
+						other.position >= clause.start &&
+						other.end <= number.start &&
+						this.#findDirectLinks(
+							text,
+							{ start: other.position, end: other.end },
+							[number],
+							clause,
+							other.mapping,
+						).length > 0,
+				)
+			const unitEntry = measuredInfo?.unitWords.get(number) ?? this.#trailingUnit(text, number)
+			const parsed =
+				unitEntry === undefined
+					? undefined
+					: parseQuantityUnit(unitEntry.word, match.mapping.measure)
+			const dimMatch =
+				parsed !== undefined ||
+				(number.money === true && match.mapping.measure?.dimension === 'currency') ||
+				(number.percent === true && match.mapping.measure?.dimension === 'ratio')
+					? 1
+					: 0
+			const isUnitAnchor =
+				unitEntry !== undefined && match.position >= number.end && match.end <= unitEntry.end
+			const properOwner = isUnitAnchor ? 0 : 1
+			const forwardOrder = number.start >= match.end ? 1 : claimedEarlierForward ? -1 : 0
+			return {
+				candidate,
+				score: [dimMatch, properOwner, forwardOrder, -candidate.gap] as const,
+			}
+		})
+		const sorted = [...scored].sort((left, right) => {
+			for (let idx = 0; idx < left.score.length; idx += 1) {
+				const diff = (right.score[idx] ?? 0) - (left.score[idx] ?? 0)
+				if (diff !== 0) return diff
+			}
+			return 0
+		})
+		const best = sorted[0]
+		if (best === undefined) return candidates
+		return sorted
+			.filter((entry) => entry.score.every((val, idx) => val === best.score[idx]))
+			.map((entry) => entry.candidate)
+	}
+
+	#pairScore(
+		number: ReadNumber,
+		rival: { readonly match: EntityAnchor; readonly gap: number },
+		text: string,
+		measuredInfo?: {
+			readonly unitWords: ReadonlyMap<ReadNumber, { readonly word: string; readonly end: number }>
+		},
+	): readonly [number, number, number, number] {
+		const measure = rival.match.mapping.measure
+		const unitEntry = measuredInfo?.unitWords.get(number) ?? this.#trailingUnit(text, number)
+		const parsed = unitEntry === undefined ? undefined : parseQuantityUnit(unitEntry.word, measure)
+		const dimMatch =
+			measure !== undefined &&
+			((parsed !== undefined && parsed.dimension === measure.dimension) ||
+				(number.money === true && measure.unit === 'usd') ||
+				(number.percent === true && measure.dimension === 'ratio'))
+				? 1
+				: 0
+		const isUnitToken =
+			unitEntry !== undefined &&
+			rival.match.position >= number.end &&
+			rival.match.end <= unitEntry.end
+		const properOwner = isUnitToken ? 0 : 1
+		const forwardOrder = number.start >= rival.match.end ? 1 : 0
+		return [dimMatch, properOwner, forwardOrder, -rival.gap]
+	}
+
+	#leadingBoundWord(number: ReadNumber, text: string): string | undefined {
+		const prefix = text.slice(Math.max(0, number.start - 32), number.start).toLowerCase()
+		const found =
+			/\b(more than|greater than|less than|fewer than|no less than|not less than|no more than|not more than|not exceeding|at least|at most|up to|minimum|min|maximum|max|over|above|under|below|exceeding)\s*$/i.exec(
+				prefix,
+			)
+		return found?.[1]
+	}
+
+	#trailingBoundWord(
+		number: ReadNumber,
+		text: string,
+		fromPos: number = number.end,
+	): string | undefined {
+		const suffix = text.slice(fromPos, Math.min(text.length, fromPos + 32))
+		const found =
+			/^\s*,?\s*(or more|and up|or less|or fewer|at least|at most|minimum|min|maximum|max|tops)\b/i.exec(
+				suffix,
+			)
+		return found?.[1]
+	}
+
+	#resolveBoundEntity(
+		number: ReadNumber,
+		numbers: readonly ReadNumber[],
+		claimIndex: number,
+		mapping: EntityRule,
+		text: string,
+	): { readonly bound: QuantityBound; readonly span: TextSpan } | undefined {
+		const bound = number.bound
+		if (bound === undefined) return undefined
+		const upperNumber = bound.relation === 'between' ? numbers[claimIndex + 1] : undefined
+		const spanEndNum = upperNumber ?? number
+		const unitEntry = this.#trailingUnit(text, spanEndNum)
+		const measure = mapping.measure
+		if (measure !== undefined) {
+			const lowerVeto = this.#measureVeto(number, measure, text)
+			if (lowerVeto !== undefined) {
+				this.#refuse(number, lowerVeto, mapping.field)
+				return undefined
+			}
+			if (upperNumber !== undefined) {
+				if (upperNumber.unreadable === 'foreign currency') {
+					this.#refuse(number, 'dimension', mapping.field)
+					return undefined
+				}
+				if (upperNumber.unreadable !== undefined && upperNumber.unreadable !== 'range') {
+					this.#refuse(number, 'unreadable', mapping.field)
+					return undefined
+				}
+				const upperVeto = this.#measureVeto(upperNumber, measure, text)
+				if (upperVeto !== undefined) {
+					this.#refuse(number, upperVeto, mapping.field)
+					return undefined
+				}
+			}
+			const parsed =
+				unitEntry === undefined ? undefined : parseQuantityUnit(unitEntry.word, measure)
+			const target = Object.hasOwn(QUANTITY_UNITS, measure.unit)
+				? QUANTITY_UNITS[measure.unit]
+				: undefined
+			if (
+				parsed !== undefined &&
+				(target === undefined ||
+					parsed.dimension !== measure.dimension ||
+					parsed.base !== target.base)
+			) {
+				this.#refuse(number, 'dimension', mapping.field)
+				return undefined
+			}
+			const sourceUnit =
+				parsed !== undefined ? parsed.unit : number.percent === true ? 'percent' : measure.unit
+			const convMin =
+				bound.minimum === undefined
+					? undefined
+					: computeQuantityValue(bound.minimum, sourceUnit, measure.unit)
+			const convMax =
+				bound.maximum === undefined
+					? undefined
+					: computeQuantityValue(bound.maximum, sourceUnit, measure.unit)
+			if (convMin?.unreadable !== undefined || convMax?.unreadable !== undefined) {
+				this.#refuse(
+					number,
+					'unreadable',
+					mapping.field,
+					undefined,
+					convMin?.unreadable ?? convMax?.unreadable,
+				)
+				return undefined
+			}
+			const converted: QuantityBound = {
+				relation: bound.relation,
+				...(convMin?.value === undefined ? {} : { minimum: convMin.value }),
+				...(convMax?.value === undefined ? {} : { maximum: convMax.value }),
+			}
+			const endPos =
+				parsed !== undefined && unitEntry !== undefined ? unitEntry.end : spanEndNum.end
+			const tailWord = this.#followingRefusal(
+				endPos,
+				text,
+				this.#nextNonSpace,
+				this.#numberStarts,
+				this.#heads,
+				this.#tailWindow,
+				true,
+			)
+			if (tailWord !== undefined) {
+				this.#refuse(number, 'after', mapping.field, tailWord)
+				return undefined
+			}
+			return { bound: converted, span: { start: number.start, end: endPos } }
+		}
+		const tailWord = this.#followingRefusal(
+			spanEndNum.end,
+			text,
+			this.#nextNonSpace,
+			this.#numberStarts,
+			this.#heads,
+			this.#tailWindow,
+			true,
+		)
+		if (tailWord !== undefined) {
+			this.#refuse(number, 'after', mapping.field, tailWord)
+			return undefined
+		}
+		return {
+			bound,
+			span: {
+				start: number.start,
+				end: spanEndNum.end,
+			},
+		}
+	}
+
+	#resolveMeasuredEntity(
+		number: ReadNumber,
+		claimIndex: number,
+		numbers: readonly ReadNumber[],
+		mapping: EntityRule,
+		matches: readonly EntityAnchor[],
+		text: string,
+		shape: ContractShape,
+		nextNonSpace: Int32Array,
+		measuredInfo?: {
+			readonly unitWords: ReadonlyMap<ReadNumber, { readonly word: string; readonly end: number }>
+		},
+	):
+		| {
+				readonly admitted: true
+				readonly value: unknown
+				readonly span: TextSpan
+				readonly extraClaimed: readonly ReadNumber[]
+		  }
+		| { readonly admitted: false } {
+		const measure = mapping.measure
+		if (measure === undefined || number.value === undefined) return { admitted: false }
+		const unitEntry = measuredInfo?.unitWords.get(number) ?? this.#trailingUnit(text, number)
+		const parsed = unitEntry === undefined ? undefined : parseQuantityUnit(unitEntry.word, measure)
+
+		// Count fields already passed `parts` gating before neighbor checks.
+		if (measure.dimension === 'count') {
+			const scalarVal = matchesArrayField(shape, mapping.field) ? [number.value] : number.value
+			return {
+				admitted: true,
+				value: scalarVal,
+				span: {
+					start: number.start,
+					end: parsed !== undefined && unitEntry !== undefined ? unitEntry.end : number.end,
+				},
+				extraClaimed: [],
+			}
+		}
+
+		// Linear physical compound scan (`duration`, `length`, `mass`, `volume`).
+		const targetUnit = Object.hasOwn(QUANTITY_UNITS, measure.unit)
+			? QUANTITY_UNITS[measure.unit]
+			: undefined
+		if (
+			(measure.dimension === 'duration' ||
+				measure.dimension === 'length' ||
+				measure.dimension === 'mass' ||
+				measure.dimension === 'volume') &&
+			parsed !== undefined &&
+			unitEntry !== undefined &&
+			targetUnit !== undefined
+		) {
+			const otherAnchorWords = new Set(
+				matches
+					.filter((other) => other.mapping !== mapping)
+					.flatMap((other) => [other.mapping.entity, ...other.mapping.aliases])
+					.map((word) => word.trim().toLowerCase()),
+			)
+			const parts: Array<{
+				readonly number: ReadNumber
+				readonly unit: NonNullable<ReturnType<typeof parseQuantityUnit>>
+				readonly end: number
+			}> = [{ number, unit: parsed, end: unitEntry.end }]
+
+			// Walk backward across preceding un-anchored descending joiners, for example "5 hours and 30 minutes of training".
+			for (let walkIdx = claimIndex - 1; walkIdx >= 0; walkIdx -= 1) {
+				const prevNum = numbers[walkIdx]
+				const headPart = parts[0]
+				if (
+					prevNum === undefined ||
+					headPart === undefined ||
+					prevNum.value === undefined ||
+					prevNum.unreadable !== undefined ||
+					this.#claimed.has(prevNum) ||
+					this.#superseded.has(prevNum) ||
+					prevNum.sentence !== number.sentence
+				) {
+					break
+				}
+				const prevUnitEntry =
+					measuredInfo?.unitWords.get(prevNum) ?? this.#trailingUnit(text, prevNum)
+				if (prevUnitEntry === undefined || prevUnitEntry.end > headPart.number.start) break
+				if (otherAnchorWords.has(prevUnitEntry.word.toLowerCase())) break
+				const joinSlice = text
+					.slice(prevUnitEntry.end, headPart.number.start)
+					.trim()
+					.toLowerCase()
+					.replace(/\s+/g, ' ')
+				if (joinSlice !== '' && !QUANTITY_JOINERS.includes(joinSlice)) break
+				const prevParsed = parseQuantityUnit(prevUnitEntry.word, measure)
+				if (prevParsed === undefined || prevParsed.dimension !== measure.dimension) break
+				if (prevNum.bound !== undefined || prevNum.hedged === true) {
+					this.#refuse(prevNum, 'part', mapping.field)
+					this.#refuse(number, 'part', mapping.field)
+					return { admitted: false }
+				}
+				if (prevParsed.base !== targetUnit.base) {
+					this.#refuse(prevNum, 'part', mapping.field)
+					this.#refuse(number, 'part', mapping.field)
+					return { admitted: false }
+				}
+				const prevScale = prevParsed.numerator * headPart.unit.denominator
+				const curScale = headPart.unit.numerator * prevParsed.denominator
+				if (prevScale <= curScale) {
+					this.#refuse(prevNum, 'part', mapping.field)
+					this.#refuse(number, 'part', mapping.field)
+					return { admitted: false }
+				}
+				parts.unshift({ number: prevNum, unit: prevParsed, end: prevUnitEntry.end })
+			}
+
+			// Walk forward across trailing descending joiners, for example "training 5 hours and 30 minutes".
+			for (let walkIdx = claimIndex + 1; walkIdx < numbers.length; walkIdx += 1) {
+				const nextNum = numbers[walkIdx]
+				const tailPart = parts[parts.length - 1]
+				if (
+					nextNum === undefined ||
+					tailPart === undefined ||
+					nextNum.value === undefined ||
+					nextNum.unreadable !== undefined ||
+					this.#claimed.has(nextNum) ||
+					this.#superseded.has(nextNum) ||
+					nextNum.sentence !== number.sentence
+				) {
+					break
+				}
+				const joinSlice = text
+					.slice(tailPart.end, nextNum.start)
+					.trim()
+					.toLowerCase()
+					.replace(/\s+/g, ' ')
+				const hedgedJoinerMatch =
+					nextNum.hedged === true
+						? /^(and|, and|plus|\+|&)\s+(?:about|around|roughly|nearly|almost|approximately)$/i.exec(
+								joinSlice,
+							)
+						: null
+				if (
+					joinSlice !== '' &&
+					!QUANTITY_JOINERS.includes(joinSlice) &&
+					hedgedJoinerMatch === null
+				) {
+					break
+				}
+				const nextUnitEntry =
+					measuredInfo?.unitWords.get(nextNum) ?? this.#trailingUnit(text, nextNum)
+				if (nextUnitEntry === undefined || otherAnchorWords.has(nextUnitEntry.word.toLowerCase())) {
+					break
+				}
+				const nextParsed = parseQuantityUnit(nextUnitEntry.word, measure)
+				if (nextParsed === undefined || nextParsed.dimension !== measure.dimension) break
+				if (nextNum.bound !== undefined || nextNum.hedged === true) {
+					for (const part of parts) this.#refuse(part.number, 'part', mapping.field)
+					this.#refuse(nextNum, 'part', mapping.field)
+					return { admitted: false }
+				}
+				if (nextParsed.base !== targetUnit.base) {
+					for (const part of parts) this.#refuse(part.number, 'part', mapping.field)
+					this.#refuse(nextNum, 'part', mapping.field)
+					return { admitted: false }
+				}
+				const tailScale = tailPart.unit.numerator * nextParsed.denominator
+				const nextScale = nextParsed.numerator * tailPart.unit.denominator
+				if (tailScale <= nextScale) {
+					for (const part of parts) this.#refuse(part.number, 'part', mapping.field)
+					this.#refuse(nextNum, 'part', mapping.field)
+					return { admitted: false }
+				}
+				parts.push({ number: nextNum, unit: nextParsed, end: nextUnitEntry.end })
+			}
+
+			if (parts.length > 1) {
+				const sumParts: readonly QuantityPart[] = parts.map((part) => ({
+					value: part.number.value ?? 0,
+					unit: part.unit.unit,
+				}))
+				const summed = computeQuantitySum(sumParts, measure.unit)
+				if (summed === undefined) {
+					for (const part of parts) this.#refuse(part.number, 'dimension', mapping.field)
+					return { admitted: false }
+				}
+				if (summed.unreadable !== undefined || summed.value === undefined) {
+					for (const part of parts) {
+						this.#refuse(part.number, 'unreadable', mapping.field, undefined, summed.unreadable)
+					}
+					return { admitted: false }
+				}
+				const lastPart = parts[parts.length - 1]
+				const compoundTailRefusal =
+					lastPart === undefined ? undefined : this.#followingWords.get(lastPart.number)
+				if (compoundTailRefusal !== undefined) {
+					for (const part of parts) {
+						this.#refuse(part.number, 'after', mapping.field, compoundTailRefusal)
+					}
+					return { admitted: false }
+				}
+				const firstPart = parts[0]
+				return {
+					admitted: true,
+					value: matchesArrayField(shape, mapping.field) ? [summed.value] : summed.value,
+					span: {
+						start: firstPart?.number.start ?? number.start,
+						end: lastPart?.end ?? unitEntry.end,
+					},
+					extraClaimed: parts.map((part) => part.number).filter((item) => item !== number),
+				}
+			}
+		}
+
+		// Single-number conversion (`R3C-7`).
+		const sourceUnit =
+			parsed !== undefined ? parsed.unit : number.percent === true ? 'percent' : measure.unit
+		const converted =
+			sourceUnit === measure.unit && parsed?.offset === undefined
+				? computeQuantityValue(number.value, measure.unit, measure.unit)
+				: computeQuantityValue(number.value, sourceUnit, measure.unit)
+		if (converted === undefined) {
+			this.#refuse(number, 'dimension', mapping.field)
+			return { admitted: false }
+		}
+		if (converted.unreadable !== undefined || converted.value === undefined) {
+			this.#refuse(
+				number,
+				'unreadable',
+				mapping.field,
+				undefined,
+				converted.unreadable ?? 'precision',
+			)
+			return { admitted: false }
+		}
+		const tailPos = nextNonSpace[number.end] ?? number.end
+		const spanEnd =
+			parsed !== undefined && unitEntry !== undefined && tailPos <= unitEntry.end
+				? unitEntry.end
+				: number.end
+		return {
+			admitted: true,
+			value: matchesArrayField(shape, mapping.field) ? [converted.value] : converted.value,
+			span: { start: number.start, end: spanEnd },
+			extraClaimed: [],
 		}
 	}
 }

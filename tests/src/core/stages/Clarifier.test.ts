@@ -6,8 +6,15 @@ import {
 	optionalShape,
 	stringShape,
 } from '@orkestrel/contract'
-import { createConstant, createOperation, createVariable } from '@orkestrel/reason'
-import { buildSubject, Clarifier, isInterpretError, Narrator } from '@src/core'
+import {
+	createAtom,
+	createConstant,
+	createLogicalDefinition,
+	createOperation,
+	createRule,
+	createVariable,
+} from '@orkestrel/reason'
+import { buildSubject, Clarifier, InterpretContext, isInterpretError, Narrator } from '@src/core'
 import { captureError, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
@@ -994,5 +1001,160 @@ describe('Clarifier — what carries, and what a computation reads', () => {
 		})
 		const result = clarifier.clarify([], recipe, undefined, intent)
 		expect(result.ambiguities.map((ambiguity) => ambiguity.field)).toEqual([['x'], ['y']])
+	})
+
+	it('formats 3+ unclaimed candidates through Narrator.choice and prefixes attributed refusals', () => {
+		const narrator = new Narrator({
+			glossary: {
+				labels: { term: 'Term', value: 'Principal' },
+				units: { value: 'money' },
+				formats: { money: { style: 'currency', currency: 'USD' } },
+			},
+		})
+		const clarifier = new Clarifier({ narrator })
+		const defaulted = buildInterpretRecipe({
+			mappings: [{ entity: 'value', aliases: [], field: 'value' }],
+			shape: objectShape({ value: optionalShape(numberShape(), { default: 100 }) }),
+		})
+		const result = clarifier.clarify(
+			[],
+			defaulted,
+			undefined,
+			intent,
+			[200, 300, 400],
+			[{ text: '200', start: 0, end: 3, reason: 'after', word: 'days', field: 'value' }],
+		)
+		expect(result.ambiguities[0]?.question).toContain('$200.00, $300.00, or $400.00')
+		expect(result.ambiguities[0]?.question).toContain('considered for Principal')
+	})
+
+	it('carries over prior entities across case-varying domain names', () => {
+		const context = new InterpretContext({ history: 4 })
+		context.add({
+			text: 'hours 40',
+			normalized: 'hours 40',
+			intent: { action: 'calculate', domain: 'Shift', confidence: 1 },
+			entities: [
+				{ name: 'hours', value: 40, provenance: { category: 'extracted' }, confidence: 1 },
+			],
+			mappings: [],
+			ambiguities: [],
+			repairs: [],
+			defaulted: [],
+			prompt: '',
+			stages: [],
+			failures: [],
+			confidence: 1,
+			digest: 'd1',
+		})
+		const clarifier = new Clarifier()
+		const recipe = buildInterpretRecipe({
+			domain: 'shift',
+			mappings: [
+				{ entity: 'hours', aliases: [], field: 'hours' },
+				{ entity: 'rate', aliases: [], field: 'rate' },
+			],
+			shape: objectShape({ hours: numberShape(), rate: numberShape() }),
+		})
+		const carried = clarifier.clarify(
+			[{ name: 'rate', value: 20, provenance: { category: 'extracted' }, confidence: 1 }],
+			recipe,
+			context,
+			{ action: 'calculate', domain: 'shift', confidence: 1 },
+		)
+		expect(carried.entities.find((entity) => entity.name === 'hours')?.value).toBe(40)
+		context.destroy()
+	})
+
+	it('contracts carried entities refused for dimension or part and orders questions by Strong Kleene gain', () => {
+		const recipe = buildInterpretRecipe({
+			mappings: [
+				{
+					entity: 'hours',
+					aliases: [],
+					field: 'hours',
+					measure: { dimension: 'duration', unit: 'hour' },
+				},
+				{
+					entity: 'people',
+					aliases: [],
+					field: 'people',
+					measure: { dimension: 'count', unit: 'each', parts: ['child'] },
+				},
+				{ entity: 'extra', aliases: [], field: 'extra' },
+			],
+			computations: [],
+			definition: createLogicalDefinition('order', 'Order', [
+				createRule(
+					'r1',
+					[createAtom('hours', 'from', 1), createAtom('people', 'from', 1)],
+					createAtom('ok', 'equals', true),
+				),
+			]),
+			shape: objectShape({ hours: numberShape(), people: numberShape(), extra: numberShape() }),
+		})
+		const prior = buildInterpretation({
+			intent,
+			entities: [
+				{
+					name: 'hours',
+					value: 8,
+					provenance: { category: 'extracted' },
+					confidence: 1,
+					span: { start: 0, end: 7 },
+				},
+			],
+		})
+		const clarified = new Clarifier().clarify(
+			[],
+			recipe,
+			seedInterpretContext([prior]),
+			intent,
+			[],
+			[{ text: 'watts', start: 0, end: 5, reason: 'dimension', field: 'hours' }],
+		)
+		expect(clarified.entities.find((entity) => entity.name === 'hours')).toBeUndefined()
+		expect(clarified.ambiguities.map((ambiguity) => ambiguity.field)).toEqual([
+			'hours',
+			'people',
+			'extra',
+		])
+	})
+
+	it('strips span from non-extracted entities while retaining extracted span', () => {
+		const recipe = buildInterpretRecipe({
+			mappings: [
+				{ entity: 'a', aliases: [], field: 'a' },
+				{ entity: 'b', aliases: [], field: 'b' },
+			],
+			computations: [],
+			shape: objectShape({ a: numberShape(), b: optionalShape(numberShape()) }),
+		})
+		const clarified = new Clarifier().clarify(
+			[
+				{
+					name: 'a',
+					value: 10,
+					provenance: { category: 'extracted' },
+					confidence: 1,
+					span: { start: 0, end: 2 },
+				},
+				{
+					name: 'b',
+					value: 20,
+					provenance: { category: 'proposed' },
+					confidence: 1,
+					span: { start: 5, end: 7 },
+				},
+			],
+			recipe,
+			undefined,
+			intent,
+		)
+		expect(clarified.entities.find((entity) => entity.name === 'a')?.span).toEqual({
+			start: 0,
+			end: 2,
+		})
+		expect(clarified.entities.find((entity) => entity.name === 'b')?.span).toBeUndefined()
 	})
 })

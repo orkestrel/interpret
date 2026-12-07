@@ -1,5 +1,10 @@
 import type {
 	AccountRole,
+	AgreementKey,
+	AgreementNumber,
+	BoundRelation,
+	CountKey,
+	FieldStatus,
 	FrameName,
 	FramePool,
 	GlossaryGap,
@@ -7,14 +12,20 @@ import type {
 	InterpretStage,
 	Lexicon,
 	LexiconInput,
+	LinkKey,
 	NarratorRegister,
 	NumberForeign,
 	NumberUnreadable,
 	NumberRefusalReason,
 	ProseKey,
 	ProseLayout,
+	ProseRelation,
 	ProvenanceCategory,
+	QuantityDimension,
+	QuantityUnit,
+	ReadbackBracket,
 	ReadbackPolarity,
+	ReadbackRole,
 	RuleSense,
 } from './types.js'
 
@@ -313,6 +324,8 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 		negation: '{{text}} was not taken, because the same part of the text holds a negation',
 		unanchored: '{{text}} was not taken, because it could not be tied to a value',
 		collection: '{{text}} was not taken, because another number in the same list was not',
+		dimension: '{{text}} was not taken, because its unit does not match the expected measure',
+		part: '{{text}} was not taken, because it names only part of a combined quantity',
 	}),
 	neighbors: Object.freeze({
 		before: '{{text}} was not taken, because {{word}} comes before it and makes it uncertain',
@@ -387,6 +400,30 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 		pair: 'and',
 		last: ', and',
 	}),
+	agreements: Object.freeze({
+		be: Object.freeze({ singular: 'is', plural: 'are' }),
+		do: Object.freeze({ singular: 'does', plural: 'do' }),
+	}),
+	counts: Object.freeze({
+		'result.count': Object.freeze({}),
+		'result.applied': Object.freeze({}),
+		'result.derived': Object.freeze({}),
+		'result.facts': Object.freeze({}),
+		'fact.listed': Object.freeze({}),
+	}),
+	links: Object.freeze({
+		copulas: Object.freeze(['is', 'was', 'are', 'were']),
+		participles: Object.freeze([
+			'measured at',
+			'recorded as',
+			'valued at',
+			'priced at',
+			'set at',
+			'set to',
+			'capped at',
+		]),
+		verbs: Object.freeze(['stands at', 'totals', 'reaches']),
+	}),
 	cues: Object.freeze({
 		met: Object.freeze([
 			'holds',
@@ -429,7 +466,16 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 			'exceeded',
 			'violated',
 		]),
-		unread: Object.freeze(['cannot be decided', 'gave no answer', 'undecided']),
+		unread: Object.freeze([
+			'cannot be decided',
+			'gave no answer',
+			'no answer',
+			'unable to decide',
+			'undecided',
+		]),
+		approved: Object.freeze(['approved']),
+		denied: Object.freeze(['denied']),
+		submitted: Object.freeze(['submitted for review', 'submitted']),
 	}),
 	frames: Object.freeze({
 		'fact.equal': '{{label}} is {{actual}}',
@@ -439,6 +485,7 @@ export const DEFAULT_LEXICON: Lexicon = Object.freeze({
 		'fact.unread': '{{label}} is {{missing}}',
 		'fact.stated': '{{predicate}}({{terms}})',
 		'fact.confidence': '{{fact}} (confidence {{confidence}})',
+		'fact.margin': '{{fact}} (a difference of {{margin}})',
 		'fault.type': '{{label}} must be {{expected}}, and {{received}} is not',
 		'fault.missing': '{{label}} is {{missing}}, and must be {{expected}}',
 		'fault.constraint': '{{label}} must be {{constraint}}, and {{received}} is not',
@@ -598,15 +645,45 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
 			pair: 'and',
 			last: ', and',
 		}),
+		counts: Object.freeze({
+			'result.count': Object.freeze({
+				one: '{{met}} rule out of {{total}} for {{name}} matched',
+				other: '{{met}} rules out of {{total}} for {{name}} matched',
+			}),
+			'result.applied': Object.freeze({
+				one: '{{met}} rule out of {{total}} for {{name}} matched ({{rules}})',
+				other: '{{met}} rules out of {{total}} for {{name}} matched ({{rules}})',
+			}),
+			'result.derived': Object.freeze({
+				one: '{{count}} fact was derived',
+				other: '{{count}} facts were derived',
+			}),
+			'result.facts': Object.freeze({
+				one: '{{count}} fact was derived ({{facts}})',
+				other: '{{count}} facts were derived ({{facts}})',
+			}),
+			'fact.listed': Object.freeze({
+				one: '{{label}} {{be}} {{actual}}, which {{comparison}} the {{count}} listed value',
+				other: '{{label}} {{be}} {{actual}}, which {{comparison}} the {{count}} listed values',
+			}),
+		}),
 		frames: Object.freeze({
-			'fact.required': '{{label}} is {{actual}}, but must be {{expected}}',
-			'fault.type': '{{label}} is {{received}}, but it must be {{expected}}',
-			'fault.constraint': '{{label}} is {{received}}, but it must be {{constraint}}',
+			'fact.equal': '{{label}} {{be}} {{actual}}',
+			'fact.required': '{{label}} {{be}} {{actual}}, but must be {{expected}}',
+			'fact.compared': '{{label}} {{be}} {{actual}}, which {{comparison}} {{expected}}',
+			'fact.listed': '{{label}} {{be}} {{actual}}, which {{comparison}} the {{count}} listed',
+			'fact.unread': '{{label}} {{be}} {{missing}}',
+			'fact.margin': '{{fact}} (a difference of {{margin}})',
+			'fault.type': '{{label}} {{be}} {{received}}, but must be {{expected}}',
+			'fault.missing': '{{label}} {{be}} {{missing}}, and must be {{expected}}',
+			'fault.constraint': '{{label}} {{be}} {{received}}, but must be {{constraint}}',
 			'fault.length': '{{label}} must have {{constraint}}',
+			'condition.equal': '{{label}} {{be}} {{expected}}',
 			'refusal.unreadable': '{{text}} was not read because {{cause}}',
 			'refusal.field': '{{refusal}} while reading {{label}}',
 			'result.partial': 'No total for {{name}}',
 			'result.value': 'The result for {{name}} is {{value}}',
+			'result.solution': '{{label}} {{be}} {{value}}',
 			'worksheet.group': 'Group {{name}} contributes {{value}}',
 			'worksheet.factor': 'Factor {{name}} gives {{value}}',
 			'worksheet.applied': '{{name}} is applied',
@@ -665,11 +742,29 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
 			last: ', and',
 		}),
 		joins: Object.freeze({ reasons: '; ', last: '; ', steps: '; ', terms: ', ' }),
+		counts: Object.freeze({
+			'result.derived': Object.freeze({
+				one: '{{count}} fact derived',
+				other: '{{count}} facts derived',
+			}),
+			'result.facts': Object.freeze({
+				one: '{{count}} fact derived ({{facts}})',
+				other: '{{count}} facts derived ({{facts}})',
+			}),
+			'fact.listed': Object.freeze({
+				one: '{{label}}: {{actual}}, {{comparison}} {{count}} listed value',
+				other: '{{label}}: {{actual}}, {{comparison}} {{count}} listed values',
+			}),
+		}),
 		frames: Object.freeze({
 			'fact.required': '{{label}}: {{actual}} (expected {{expected}})',
+			'fact.unread': '{{label}} {{be}} {{missing}}',
+			'fact.margin': '{{fact}} (margin {{margin}})',
 			'fault.type': '{{label}}: {{received}} (expected {{expected}})',
+			'fault.missing': '{{label}} {{be}} {{missing}}, and must be {{expected}}',
 			'fault.constraint': '{{label}}: {{received}} (needs {{constraint}})',
 			'fault.length': '{{label}}: needs {{constraint}}',
+			'condition.equal': '{{label}} {{be}} {{expected}}',
 			'refusal.unreadable': '{{text}}: unreadable ({{cause}})',
 			'refusal.field': '{{refusal}} [{{label}}]',
 			'result.partial': '{{name}}: partial result',
@@ -704,8 +799,8 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
 			unread: 'undecided',
 		}),
 		verdicts: Object.freeze({
-			met: 'approved',
-			unmet: 'rejected',
+			met: 'satisfied',
+			unmet: 'unsatisfied',
 			unread: 'undecided',
 		}),
 		neighbors: Object.freeze({
@@ -721,15 +816,47 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
 			pair: 'and',
 			last: ', and',
 		}),
+		counts: Object.freeze({
+			'result.count': Object.freeze({
+				one: '{{met}} rule of {{total}} under {{name}} matched',
+				other: '{{met}} rules of {{total}} under {{name}} matched',
+			}),
+			'result.applied': Object.freeze({
+				one: '{{met}} rule of {{total}} under {{name}} matched ({{rules}})',
+				other: '{{met}} rules of {{total}} under {{name}} matched ({{rules}})',
+			}),
+			'result.derived': Object.freeze({
+				one: '{{count}} fact is derived',
+				other: '{{count}} facts are derived',
+			}),
+			'result.facts': Object.freeze({
+				one: '{{count}} fact is derived ({{facts}})',
+				other: '{{count}} facts are derived ({{facts}})',
+			}),
+			'fact.listed': Object.freeze({
+				one: '{{label}} {{be}} recorded as {{actual}}, which {{comparison}} the {{count}} listed value',
+				other:
+					'{{label}} {{be}} recorded as {{actual}}, which {{comparison}} the {{count}} listed values',
+			}),
+		}),
 		frames: Object.freeze({
-			'fact.required': '{{label}} is recorded as {{actual}}, where {{expected}} is required',
-			'fault.type': '{{label}} was supplied as {{received}}, whereas {{expected}} is required',
+			'fact.equal': '{{label}} {{be}} recorded as {{actual}}',
+			'fact.required': '{{label}} {{be}} recorded as {{actual}}, where {{expected}} is required',
+			'fact.compared': '{{label}} {{be}} recorded as {{actual}}, which {{comparison}} {{expected}}',
+			'fact.listed':
+				'{{label}} {{be}} recorded as {{actual}}, which {{comparison}} the {{count}} listed',
+			'fact.unread': '{{label}} {{be}} {{missing}}',
+			'fact.margin': '{{fact}} (margin of {{margin}})',
+			'fault.type': '{{label}} {{be}} supplied as {{received}}, whereas {{expected}} is required',
+			'fault.missing': '{{label}} {{be}} {{missing}}, and must be {{expected}}',
 			'fault.constraint':
-				'{{label}} was supplied as {{received}}, whereas {{constraint}} is required',
-			'fault.length': '{{label}} requires {{constraint}}',
+				'{{label}} {{be}} supplied as {{received}}, whereas {{constraint}} is required',
+			'fault.length': '{{label}} must satisfy {{constraint}}',
+			'condition.equal': '{{label}} {{be}} {{expected}}',
 			'refusal.unreadable': '{{text}} was declined because {{cause}}',
 			'refusal.field': '{{refusal}} for {{label}}',
 			'result.partial': 'No total was determined for {{name}}',
+			'result.solution': '{{label}} {{be}} {{value}}',
 			'worksheet.applied': '{{name}} applied in computation',
 			'worksheet.unapplied': '{{name}} did not apply in computation',
 			'worksheet.blocked': '{{name}} was blocked because {{reasons}}',
@@ -756,21 +883,18 @@ export const REGISTER_LEXICONS: Readonly<Record<NarratorRegister, LexiconInput>>
  * ```ts
  * import { REGISTER_VARIANTS } from '@orkestrel/interpret'
  *
- * REGISTER_VARIANTS.plain['fact.equal']?.[0] // '{{label}} is {{actual}}'
+ * REGISTER_VARIANTS.plain['fact.equal']?.[0] // '{{label}} {{be}} {{actual}}'
  * ```
  */
 export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FramePool>> = Object.freeze({
 	standard: Object.freeze({}),
 	plain: Object.freeze({
-		'fact.equal': Object.freeze(['{{label}} is {{actual}}']),
+		'fact.equal': Object.freeze(['{{label}} {{be}} {{actual}}']),
 		'fact.compared': Object.freeze([
-			'{{label}} is {{actual}}, which {{comparison}} {{expected}}',
+			'{{label}} {{be}} {{actual}}, which {{comparison}} {{expected}}',
 			'{{label}} equals {{actual}}, and that {{comparison}} {{expected}}',
 		]),
-		'fact.listed': Object.freeze([
-			'{{label}} is {{actual}}, which {{comparison}} the {{count}} listed',
-			'{{label}} equals {{actual}}, which {{comparison}} the {{count}} listed',
-		]),
+		'fact.margin': Object.freeze(['{{fact}} (a difference of {{margin}})']),
 		'rule.settled': Object.freeze(['{{name}} {{verdict}}']),
 		'rule.because': Object.freeze([
 			'{{name}} {{verdict}}, because {{reasons}}',
@@ -786,12 +910,12 @@ export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FramePool>> = 
 			'{{name}} comes to {{value}}',
 			'The result for {{name}} is {{value}}',
 		]),
-		'result.solution': Object.freeze(['{{label}} is {{value}}', '{{label}} equals {{value}}']),
+		'result.solution': Object.freeze(['{{label}} {{be}} {{value}}', '{{label}} equals {{value}}']),
 	}),
 	concise: Object.freeze({
 		'fact.equal': Object.freeze(['{{label}}: {{actual}}']),
 		'fact.compared': Object.freeze(['{{label}}: {{actual}}, {{comparison}} {{expected}}']),
-		'fact.listed': Object.freeze(['{{label}}: {{actual}}, {{comparison}} {{count}} listed']),
+		'fact.margin': Object.freeze(['{{fact}} (margin {{margin}})']),
 		'rule.settled': Object.freeze(['{{name}}: {{verdict}}']),
 		'rule.because': Object.freeze(['{{name}}: {{verdict}}; {{reasons}}']),
 		'result.outcome': Object.freeze(['{{name}}: {{outcome}}']),
@@ -801,19 +925,16 @@ export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FramePool>> = 
 	}),
 	clause: Object.freeze({
 		'fact.equal': Object.freeze([
-			'{{label}} is recorded as {{actual}}',
+			'{{label}} {{be}} recorded as {{actual}}',
 			'{{label}} stands at {{actual}}',
-			'{{label}} is {{actual}}',
+			'{{label}} {{be}} {{actual}}',
 		]),
 		'fact.compared': Object.freeze([
-			'{{label}} is recorded as {{actual}}, which {{comparison}} {{expected}}',
+			'{{label}} {{be}} recorded as {{actual}}, which {{comparison}} {{expected}}',
 			'{{label}} stands at {{actual}}, which {{comparison}} {{expected}}',
-			'{{label}} is {{actual}}, which {{comparison}} {{expected}}',
+			'{{label}} {{be}} {{actual}}, which {{comparison}} {{expected}}',
 		]),
-		'fact.listed': Object.freeze([
-			'{{label}} is recorded as {{actual}}, which {{comparison}} the {{count}} listed',
-			'{{label}} stands at {{actual}}, which {{comparison}} the {{count}} listed',
-		]),
+		'fact.margin': Object.freeze(['{{fact}} (margin of {{margin}})']),
 		'rule.settled': Object.freeze(['{{name}} is {{verdict}}']),
 		'rule.because': Object.freeze([
 			'Outcome under {{name}} is {{verdict}}, because {{reasons}}',
@@ -829,7 +950,10 @@ export const REGISTER_VARIANTS: Readonly<Record<NarratorRegister, FramePool>> = 
 			'Result for {{name}}: {{outcome}}, because {{reasons}}',
 		]),
 		'result.value': Object.freeze(['{{name}} amounts to {{value}}', '{{name}} totals {{value}}']),
-		'result.solution': Object.freeze(['{{label}} resolves to {{value}}', '{{label}} is {{value}}']),
+		'result.solution': Object.freeze([
+			'{{label}} resolves to {{value}}',
+			'{{label}} {{be}} {{value}}',
+		]),
 	}),
 })
 
@@ -849,6 +973,127 @@ export const PROSE_KEYS: readonly ProseKey[] = Object.freeze([
 	'pair',
 	'last',
 ])
+
+/**
+ * Lists every `AgreementNumber` literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { AGREEMENT_NUMBERS } from '@orkestrel/interpret'
+ *
+ * AGREEMENT_NUMBERS.includes('plural') // true
+ * ```
+ */
+export const AGREEMENT_NUMBERS: readonly AgreementNumber[] = Object.freeze(['singular', 'plural'])
+
+/**
+ * Lists every `AgreementKey` literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { AGREEMENT_KEYS } from '@orkestrel/interpret'
+ *
+ * AGREEMENT_KEYS.includes('be') // true
+ * ```
+ */
+export const AGREEMENT_KEYS: readonly AgreementKey[] = Object.freeze(['be', 'do'])
+
+/**
+ * Lists every `CountKey` literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { COUNT_KEYS } from '@orkestrel/interpret'
+ *
+ * COUNT_KEYS.includes('result.count') // true
+ * ```
+ */
+export const COUNT_KEYS: readonly CountKey[] = Object.freeze([
+	'result.count',
+	'result.applied',
+	'result.derived',
+	'result.facts',
+	'fact.listed',
+])
+
+/**
+ * Lists every ECMA-402 `Intl.LDMLPluralRule` category read through `Intl.PluralRules`, frozen.
+ *
+ * @example
+ * ```ts
+ * import { PLURAL_RULES } from '@orkestrel/interpret'
+ *
+ * PLURAL_RULES.includes('one') // true
+ * ```
+ */
+export const PLURAL_RULES: readonly Intl.LDMLPluralRule[] = Object.freeze([
+	'zero',
+	'one',
+	'two',
+	'few',
+	'many',
+	'other',
+])
+
+/**
+ * Lists every `ProseRelation` literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { PROSE_RELATIONS } from '@orkestrel/interpret'
+ *
+ * PROSE_RELATIONS.includes('support') // true
+ * ```
+ */
+export const PROSE_RELATIONS: readonly ProseRelation[] = Object.freeze([
+	'support',
+	'contrast',
+	'addition',
+])
+
+/**
+ * Lists every `FrameName` whose `{{label}}` subject admits optional `{{be}}` and `{{do}}` agreement slots, frozen.
+ *
+ * @example
+ * ```ts
+ * import { AGREEMENT_FRAMES } from '@orkestrel/interpret'
+ *
+ * AGREEMENT_FRAMES.includes('fact.equal') // true
+ * ```
+ */
+export const AGREEMENT_FRAMES: readonly FrameName[] = Object.freeze([
+	'fact.equal',
+	'fact.required',
+	'fact.compared',
+	'fact.listed',
+	'fact.unread',
+	'fault.type',
+	'fault.missing',
+	'fault.constraint',
+	'fault.length',
+	'condition.equal',
+	'condition.compared',
+	'cause.value',
+	'result.solution',
+])
+
+/**
+ * Maps each {@link CountKey} to the slot whose numeric value drives plural-rule selection, frozen.
+ *
+ * @example
+ * ```ts
+ * import { COUNT_SLOTS } from '@orkestrel/interpret'
+ *
+ * COUNT_SLOTS['result.count'] // 'met'
+ * ```
+ */
+export const COUNT_SLOTS: Readonly<Record<CountKey, string>> = Object.freeze({
+	'result.count': 'met',
+	'result.applied': 'met',
+	'result.derived': 'count',
+	'result.facts': 'count',
+	'fact.listed': 'count',
+})
 
 /** Lists the slots each framed word table of a `Lexicon` offers; a word naming any other is refused. */
 export const WORD_SLOTS: Readonly<
@@ -874,6 +1119,7 @@ export const FRAME_SLOTS: Readonly<Record<FrameName, readonly string[]>> = Objec
 	'fact.unread': Object.freeze(['label', 'missing']),
 	'fact.stated': Object.freeze(['predicate', 'terms']),
 	'fact.confidence': Object.freeze(['fact', 'confidence']),
+	'fact.margin': Object.freeze(['fact', 'margin']),
 	'fault.type': Object.freeze(['label', 'expected', 'received']),
 	'fault.missing': Object.freeze(['label', 'missing', 'expected']),
 	'fault.constraint': Object.freeze(['label', 'constraint', 'received']),
@@ -1076,6 +1322,51 @@ export const READBACK_POLARITIES: readonly ReadbackPolarity[] = Object.freeze([
 	'ambiguous',
 ])
 
+/**
+ * Lists every `ReadbackBracket` literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { READBACK_BRACKETS } from '@orkestrel/interpret'
+ *
+ * READBACK_BRACKETS // ['sentence', 'clause', 'aside', 'heading']
+ * ```
+ */
+export const READBACK_BRACKETS: readonly ReadbackBracket[] = Object.freeze([
+	'sentence',
+	'clause',
+	'aside',
+	'heading',
+])
+
+/**
+ * Lists every `ReadbackRole` literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { READBACK_ROLES } from '@orkestrel/interpret'
+ *
+ * READBACK_ROLES // ['nucleus', 'premise', 'condition']
+ * ```
+ */
+export const READBACK_ROLES: readonly ReadbackRole[] = Object.freeze([
+	'nucleus',
+	'premise',
+	'condition',
+])
+
+/**
+ * Lists every `LinkKey` literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { LINK_KEYS } from '@orkestrel/interpret'
+ *
+ * LINK_KEYS // ['copulas', 'participles', 'verbs']
+ * ```
+ */
+export const LINK_KEYS: readonly LinkKey[] = Object.freeze(['copulas', 'participles', 'verbs'])
+
 /** Names the floating-point tolerance for read-back numeric comparisons, 1e-9. */
 export const READBACK_TOLERANCE = 1e-9
 
@@ -1090,7 +1381,7 @@ export const READBACK_NEGATION_WINDOW = 3
 
 /** Holds the currency symbol and code prefix pattern shared by read-back literal scanning. */
 export const READBACK_CURRENCY_PREFIX: string =
-	'(?:us\\$|c\\$|a\\$|usd|\\$|\\u20ac|\\u00a3|\\u00a5)'
+	'(?:us\\$|ca\\$|c\\$|au\\$|a\\$|usd|eur|gbp|cad|aud|chf|jpy|\\$|\\u20ac|\\u00a3|\\u00a5)'
 
 /** Holds the dot-decimal numeric digit pattern for `parseLiteralNumber`. */
 export const READBACK_STANDARD_DIGITS: string = '(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?|\\.\\d+'
@@ -1143,7 +1434,8 @@ export const READBACK_CONSTRAINT_GAP_PATTERN = /^\s*\bmust\s+(?:be|have)\b/i
  * @remarks
  * Carries the global flag, so every call site builds a fresh `RegExp` from it.
  */
-export const READBACK_CLAUSE_SCOPE_PATTERN = /\b(?:because|since|as|given|when|where|if)\b/gi
+export const READBACK_CLAUSE_SCOPE_PATTERN =
+	/(?:^|(?<=[,;]\s*))\b(?:as|given)\b|\b(?:because|since|given\s+that|due\s+to|when|if|provided\s+that|but(?!\s+not\s+both)|however|whereas)\b/gi
 
 /** Lists every `word` a `GlossaryGap` names, frozen. */
 export const GAP_WORDS: ReadonlyArray<GlossaryGap['word']> = Object.freeze([
@@ -1491,6 +1783,454 @@ export const NUMBER_REFUSAL_REASONS: readonly NumberRefusalReason[] = Object.fre
 	'negation',
 	'unanchored',
 	'collection',
+	'dimension',
+	'part',
+])
+
+/**
+ * Lists every {@link QuantityDimension} literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { QUANTITY_DIMENSIONS } from '@orkestrel/interpret'
+ *
+ * QUANTITY_DIMENSIONS.includes('duration') // true
+ * ```
+ */
+export const QUANTITY_DIMENSIONS: readonly QuantityDimension[] = Object.freeze([
+	'count',
+	'ratio',
+	'currency',
+	'duration',
+	'length',
+	'mass',
+	'volume',
+	'temperature',
+])
+
+/**
+ * Lists every {@link BoundRelation} literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { BOUND_RELATIONS } from '@orkestrel/interpret'
+ *
+ * BOUND_RELATIONS.includes('between') // true
+ * ```
+ */
+export const BOUND_RELATIONS: readonly BoundRelation[] = Object.freeze([
+	'above',
+	'below',
+	'from',
+	'to',
+	'between',
+])
+
+/**
+ * Lists every {@link FieldStatus} literal, frozen.
+ *
+ * @example
+ * ```ts
+ * import { FIELD_STATUSES } from '@orkestrel/interpret'
+ *
+ * FIELD_STATUSES.includes('settled') // true
+ * ```
+ */
+export const FIELD_STATUSES: readonly FieldStatus[] = Object.freeze([
+	'settled',
+	'defaulted',
+	'optional',
+	'blocked',
+	'missing',
+	'doubted',
+	'faulted',
+])
+
+/**
+ * Holds the closed catalog of canonical {@link QuantityUnit} definitions keyed by lowercase unit name.
+ *
+ * @remarks
+ * Currencies are isolated bases with no cross-currency rate table; duration splits fixed-length
+ * `'second'` fiber units from calendar `'month'` fiber units; `'temperature'` carries affine offsets to
+ * `'kelvin'`; `'volume'` uses exact US liquid gallon parity (`473176473 / 125000000` liters).
+ *
+ * @example
+ * ```ts
+ * import { QUANTITY_UNITS } from '@orkestrel/interpret'
+ *
+ * QUANTITY_UNITS.hour?.numerator // 3600n
+ * ```
+ */
+export const QUANTITY_UNITS: Readonly<Record<string, QuantityUnit>> = Object.freeze({
+	each: Object.freeze({
+		unit: 'each',
+		dimension: 'count',
+		base: 'each',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	fraction: Object.freeze({
+		unit: 'fraction',
+		dimension: 'ratio',
+		base: 'fraction',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	percent: Object.freeze({
+		unit: 'percent',
+		dimension: 'ratio',
+		base: 'fraction',
+		numerator: 1n,
+		denominator: 100n,
+	}),
+	usd: Object.freeze({
+		unit: 'usd',
+		dimension: 'currency',
+		base: 'usd',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	eur: Object.freeze({
+		unit: 'eur',
+		dimension: 'currency',
+		base: 'eur',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	gbp: Object.freeze({
+		unit: 'gbp',
+		dimension: 'currency',
+		base: 'gbp',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	cad: Object.freeze({
+		unit: 'cad',
+		dimension: 'currency',
+		base: 'cad',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	aud: Object.freeze({
+		unit: 'aud',
+		dimension: 'currency',
+		base: 'aud',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	chf: Object.freeze({
+		unit: 'chf',
+		dimension: 'currency',
+		base: 'chf',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	jpy: Object.freeze({
+		unit: 'jpy',
+		dimension: 'currency',
+		base: 'jpy',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	millisecond: Object.freeze({
+		unit: 'millisecond',
+		dimension: 'duration',
+		base: 'second',
+		numerator: 1n,
+		denominator: 1000n,
+	}),
+	second: Object.freeze({
+		unit: 'second',
+		dimension: 'duration',
+		base: 'second',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	minute: Object.freeze({
+		unit: 'minute',
+		dimension: 'duration',
+		base: 'second',
+		numerator: 60n,
+		denominator: 1n,
+	}),
+	hour: Object.freeze({
+		unit: 'hour',
+		dimension: 'duration',
+		base: 'second',
+		numerator: 3600n,
+		denominator: 1n,
+	}),
+	day: Object.freeze({
+		unit: 'day',
+		dimension: 'duration',
+		base: 'second',
+		numerator: 86400n,
+		denominator: 1n,
+	}),
+	week: Object.freeze({
+		unit: 'week',
+		dimension: 'duration',
+		base: 'second',
+		numerator: 604800n,
+		denominator: 1n,
+	}),
+	month: Object.freeze({
+		unit: 'month',
+		dimension: 'duration',
+		base: 'month',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	year: Object.freeze({
+		unit: 'year',
+		dimension: 'duration',
+		base: 'month',
+		numerator: 12n,
+		denominator: 1n,
+	}),
+	decade: Object.freeze({
+		unit: 'decade',
+		dimension: 'duration',
+		base: 'month',
+		numerator: 120n,
+		denominator: 1n,
+	}),
+	millimeter: Object.freeze({
+		unit: 'millimeter',
+		dimension: 'length',
+		base: 'meter',
+		numerator: 1n,
+		denominator: 1000n,
+	}),
+	centimeter: Object.freeze({
+		unit: 'centimeter',
+		dimension: 'length',
+		base: 'meter',
+		numerator: 1n,
+		denominator: 100n,
+	}),
+	meter: Object.freeze({
+		unit: 'meter',
+		dimension: 'length',
+		base: 'meter',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	kilometer: Object.freeze({
+		unit: 'kilometer',
+		dimension: 'length',
+		base: 'meter',
+		numerator: 1000n,
+		denominator: 1n,
+	}),
+	inch: Object.freeze({
+		unit: 'inch',
+		dimension: 'length',
+		base: 'meter',
+		numerator: 254n,
+		denominator: 10000n,
+	}),
+	foot: Object.freeze({
+		unit: 'foot',
+		dimension: 'length',
+		base: 'meter',
+		numerator: 3048n,
+		denominator: 10000n,
+	}),
+	yard: Object.freeze({
+		unit: 'yard',
+		dimension: 'length',
+		base: 'meter',
+		numerator: 9144n,
+		denominator: 10000n,
+	}),
+	mile: Object.freeze({
+		unit: 'mile',
+		dimension: 'length',
+		base: 'meter',
+		numerator: 1609344n,
+		denominator: 1000n,
+	}),
+	gram: Object.freeze({
+		unit: 'gram',
+		dimension: 'mass',
+		base: 'gram',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	kilogram: Object.freeze({
+		unit: 'kilogram',
+		dimension: 'mass',
+		base: 'gram',
+		numerator: 1000n,
+		denominator: 1n,
+	}),
+	ounce: Object.freeze({
+		unit: 'ounce',
+		dimension: 'mass',
+		base: 'gram',
+		numerator: 45359237n,
+		denominator: 1600000n,
+	}),
+	pound: Object.freeze({
+		unit: 'pound',
+		dimension: 'mass',
+		base: 'gram',
+		numerator: 45359237n,
+		denominator: 100000n,
+	}),
+	milliliter: Object.freeze({
+		unit: 'milliliter',
+		dimension: 'volume',
+		base: 'liter',
+		numerator: 1n,
+		denominator: 1000n,
+	}),
+	liter: Object.freeze({
+		unit: 'liter',
+		dimension: 'volume',
+		base: 'liter',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	gallon: Object.freeze({
+		unit: 'gallon',
+		dimension: 'volume',
+		base: 'liter',
+		numerator: 473176473n,
+		denominator: 125000000n,
+	}),
+	kelvin: Object.freeze({
+		unit: 'kelvin',
+		dimension: 'temperature',
+		base: 'kelvin',
+		numerator: 1n,
+		denominator: 1n,
+	}),
+	celsius: Object.freeze({
+		unit: 'celsius',
+		dimension: 'temperature',
+		base: 'kelvin',
+		numerator: 1n,
+		denominator: 1n,
+		offset: Object.freeze([27315n, 100n] as const),
+	}),
+	fahrenheit: Object.freeze({
+		unit: 'fahrenheit',
+		dimension: 'temperature',
+		base: 'kelvin',
+		numerator: 5n,
+		denominator: 9n,
+		offset: Object.freeze([45967n, 100n] as const),
+	}),
+})
+
+/**
+ * Lists the connector tokens allowed between constituent parts of a compound physical or count phrase.
+ *
+ * @example
+ * ```ts
+ * import { QUANTITY_JOINERS } from '@orkestrel/interpret'
+ *
+ * QUANTITY_JOINERS.includes('and') // true
+ * ```
+ */
+export const QUANTITY_JOINERS: readonly string[] = Object.freeze(['and', ', and', 'plus', '+', '&'])
+
+/**
+ * Holds leading and trailing cue phrases that introduce {@link QuantityBound} relations in text.
+ *
+ * @example
+ * ```ts
+ * import { BOUND_CUES } from '@orkestrel/interpret'
+ *
+ * BOUND_CUES.from.includes('at least') // true
+ * ```
+ */
+export const BOUND_CUES: Readonly<{
+	readonly above: readonly string[]
+	readonly below: readonly string[]
+	readonly from: readonly string[]
+	readonly to: readonly string[]
+	readonly afterFrom: readonly string[]
+	readonly afterTo: readonly string[]
+	readonly between: readonly string[]
+}> = Object.freeze({
+	above: Object.freeze(['more than', 'over', 'above', 'greater than', 'exceeding']),
+	below: Object.freeze(['less than', 'fewer than', 'under', 'below']),
+	from: Object.freeze(['at least', 'minimum', 'min', 'no less than', 'not less than']),
+	to: Object.freeze([
+		'at most',
+		'up to',
+		'maximum',
+		'max',
+		'no more than',
+		'not more than',
+		'not exceeding',
+	]),
+	afterFrom: Object.freeze(['or more', 'and up', 'at least', 'minimum', 'min']),
+	afterTo: Object.freeze(['or less', 'or fewer', 'at most', 'maximum', 'max', 'tops']),
+	between: Object.freeze(['between', 'from']),
+})
+
+/**
+ * Lists past-plan correction cue phrases that supersede an earlier numeric option on measured rules.
+ *
+ * @example
+ * ```ts
+ * import { CORRECTION_CUES } from '@orkestrel/interpret'
+ *
+ * CORRECTION_CUES.includes('first planned') // true
+ * ```
+ */
+export const CORRECTION_CUES: readonly string[] = Object.freeze([
+	'originally',
+	'first planned',
+	'previously',
+	'used to be',
+	'was going to be',
+	'were going to be',
+])
+
+/**
+ * Holds negation and replacement contrast cues used to refuse superseded values on measured rules.
+ *
+ * @example
+ * ```ts
+ * import { CONTRAST_CUES } from '@orkestrel/interpret'
+ *
+ * CONTRAST_CUES.replacement.includes('instead of') // true
+ * ```
+ */
+export const CONTRAST_CUES: Readonly<{
+	readonly negation: readonly string[]
+	readonly replacement: readonly string[]
+}> = Object.freeze({
+	negation: Object.freeze(['not']),
+	replacement: Object.freeze(['instead of', 'rather than']),
+})
+
+/**
+ * Lists explicit opening cues that permit anchored follow-up verbal revision on an already settled turn.
+ *
+ * @example
+ * ```ts
+ * import { REVISION_CUES } from '@orkestrel/interpret'
+ *
+ * REVISION_CUES.includes('actually') // true
+ * ```
+ */
+export const REVISION_CUES: readonly string[] = Object.freeze([
+	'wait',
+	'actually',
+	'sorry',
+	'change',
+	'update',
+	'make that',
+	'set',
+	'revise',
+	'instead',
+	'correction',
 ])
 
 /** Lists every `NumberForeign` kind, frozen, for the shape that describes a read number. */

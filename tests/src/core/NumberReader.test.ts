@@ -377,4 +377,72 @@ describe('scanNumbers — the contract', () => {
 		expect(values.length).toBeGreaterThan(0)
 		expect(values.filter((value) => !Number.isFinite(value))).toEqual([])
 	})
+
+	it('scales decimals in exact base-10 arithmetic, guards cardinal order, and strips balanced delimiters', () => {
+		for (let whole = 0; whole <= 9; whole += 1) {
+			for (let cents = 1; cents <= 99; cents += 1) {
+				const i = whole * 100 + cents
+				const frac = `$${String(whole)}.${String(cents).padStart(2, '0')} million`
+				expect(scanNumbers(frac)[0]?.value).toBe(i * 10_000)
+			}
+		}
+		expect(scanNumbers('0.0000000001 thousand')[0]?.unreadable).toBe('precision')
+		expect(scanNumbers('five hundred hundred')[0]?.unreadable).toBe('joined')
+		expect(scanNumbers('two thousand three thousand')[0]?.unreadable).toBe('joined')
+		expect(scanNumbers('amount:50000').map((entry) => entry.value)).toEqual([50000])
+		expect(scanNumbers('(amount 50000, years 3)').map((entry) => entry.value)).toEqual([50000, 3])
+		expect(scanNumbers('amount **50000**').map((entry) => entry.value)).toEqual([50000])
+		expect(scanNumbers('amount `50000`').map((entry) => entry.value)).toEqual([50000])
+		expect(scanNumbers('6-battery')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('5:30')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('a 403(b)')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('five dozen dozen')[0]?.unreadable).toBe('joined')
+		expect(scanNumbers('two dozen three dozen')[0]?.unreadable).toBe('joined')
+		expect(scanNumbers('two thousand k')[0]?.unreadable).toBe('joined')
+		expect(scanNumbers('amount:$50000')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('amount=USD50000')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('urn:isbn:978014')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('amount (50000')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('amount 50000)')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('(amount 50000]')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('[amount 50000)')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('amount **50000**)')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('(rate 5%)')[0]).toMatchObject({ value: 5, percent: true })
+		expect(scanNumbers('(rate:5%)')[0]).toMatchObject({ value: 5, percent: true })
+		expect(scanNumbers('rate **5%**')[0]).toMatchObject({ value: 5, percent: true })
+		expect(scanNumbers('rate `5%`')[0]).toMatchObject({ value: 5, percent: true })
+	})
+
+	it('marks currency-plus-percent conflicts undeclared and populates additive bound and dimension marks', () => {
+		expect(scanNumbers('$5%')[0]).toMatchObject({ raw: '$5%', unreadable: 'undeclared' })
+		expect(scanNumbers('$5 percent')[0]).toMatchObject({ unreadable: 'undeclared' })
+
+		expect(scanNumbers('at least 50000')[0]?.bound).toEqual({
+			relation: 'from',
+			minimum: 50000,
+		})
+		expect(scanNumbers('amount 50000, and up')[0]).toMatchObject({
+			value: 50000,
+			hedged: true,
+			bound: { relation: 'from', minimum: 50000 },
+		})
+		expect(scanNumbers('over 3pm')[0]?.bound).toBeUndefined()
+		expect(scanNumbers('over 3 hours')[0]?.bound).toBeUndefined()
+		expect(scanNumbers('more than 3 hours')[0]).toMatchObject({
+			value: 3,
+			unit: 'hour',
+			dimension: 'duration',
+			bound: { relation: 'above', minimum: 3 },
+		})
+		expect(scanNumbers('between 10 and 20')[0]).toMatchObject({
+			unreadable: 'range',
+			bound: { relation: 'between', minimum: 10, maximum: 20 },
+		})
+		expect(scanNumbers('10 to 20')[0]).toMatchObject({
+			unreadable: 'range',
+			bound: { relation: 'between', minimum: 10, maximum: 20 },
+		})
+		expect(scanNumbers('$500')[0]?.dimension).toBe('currency')
+		expect(scanNumbers('6%')[0]?.dimension).toBe('ratio')
+	})
 })

@@ -1,12 +1,22 @@
 import type {
 	CardinalResult,
+	QuantityBound,
+	QuantityDimension,
 	ReaderMarks,
 	ReaderTokenInterface,
 	ReadNumber,
 	WordNumberResult,
 } from './types.js'
-import { INTERPRET_TEXT_LIMIT, READER_SCALES, READER_SHAPES, READER_WORDS } from './constants.js'
+import {
+	BOUND_CUES,
+	INTERPRET_TEXT_LIMIT,
+	READER_SCALES,
+	READER_SHAPES,
+	READER_WORDS,
+} from './constants.js'
 import { InterpretError } from './errors.js'
+import { computeScaledDecimal } from './helpers.js'
+import { parseQuantityUnit } from './parsers.js'
 import { ReaderToken } from './ReaderToken.js'
 
 /**
@@ -26,11 +36,15 @@ import { ReaderToken } from './ReaderToken.js'
  * Input beyond `INTERPRET_TEXT_LIMIT` UTF-16 units throws `InterpretError('TEXT_LIMIT')`.
  */
 export class NumberReader {
-	// A scanner's cursors: pass, checked nonspace boundary, unit absorption, and cardinal.
+	// A scanner's cursors: pass, checked nonspace boundary, closing wrapper, unit absorption, and cardinal.
 	#at = 0
 	#boundary = 0
+	#close = 0
+	#closeLen = 0
 	#cursor = 0
 	#cardinal: CardinalResult = { value: 0, part: 0, next: 0, last: '', money: false }
+	#matchedOpen: ReadonlySet<number> = new Set()
+	#matchedClose: ReadonlySet<number> = new Set()
 
 	read(text: string): readonly ReadNumber[] {
 		if (text.length > INTERPRET_TEXT_LIMIT)
@@ -51,19 +65,110 @@ export class NumberReader {
 		const tokens: ReaderTokenInterface[] = []
 		this.#at = 0
 		this.#boundary = 0
+		this.#close = 0
+		this.#closeLen = 0
+		const openStack: number[] = []
+		const bracketTypes: string[] = []
+		const matchedOpen = new Set<number>()
+		const matchedClose = new Set<number>()
+		for (let i = 0; i < source.length; i += 1) {
+			const ch = source.charAt(i)
+			if (ch === '(' || ch === '[') {
+				openStack.push(i)
+				bracketTypes.push(ch === '(' ? ')' : ']')
+			} else if (ch === ')' || ch === ']') {
+				if (bracketTypes[bracketTypes.length - 1] === ch) {
+					const openIdx = openStack.pop()
+					bracketTypes.pop()
+					if (openIdx !== undefined) {
+						matchedOpen.add(openIdx)
+						matchedClose.add(i)
+					}
+				}
+			}
+		}
+		this.#matchedOpen = matchedOpen
+		this.#matchedClose = matchedClose
 		while (this.#at < source.length) this.#at = this.#scanAt(source, this.#at, tokens)
 		return tokens
 	}
 
+	#cleanedEndOffset(
+		run: string,
+		start: number,
+		afterPunctEnd: number,
+		stripClosers: boolean,
+	): number {
+		if (!stripClosers) return afterPunctEnd
+		const matchedOffsets: number[] = []
+		for (let pos = afterPunctEnd - 1; pos >= 0; pos -= 1) {
+			const c = run.charAt(pos)
+			if (c !== ')' && c !== ']') break
+			if (!this.#matchedClose.has(start + pos)) break
+			matchedOffsets.push(pos)
+		}
+		const candidateEnd = afterPunctEnd - matchedOffsets.length
+		return candidateEnd < afterPunctEnd && !/[([)\]]/.test(run.slice(0, candidateEnd))
+			? candidateEnd
+			: afterPunctEnd
+	}
+
 	// Scans the token at one place, and answers where the next one starts.
 	#scanAt(source: string, index: number, tokens: ReaderTokenInterface[]): number {
+		if (this.#close > 0 && index === this.#close) {
+			const end = Math.min(source.length, index + this.#closeLen)
+			const mark = source.slice(index, end)
+			this.#close = 0
+			this.#closeLen = 0
+			tokens.push(new ReaderToken('mark', mark, mark, mark, index, end))
+			return end
+		}
 		const char = source.charAt(index)
 		if (index >= this.#boundary) {
+			if (this.#close === 0 && (char === '(' || char === '[') && this.#matchedOpen.has(index)) {
+				tokens.push(new ReaderToken('mark', char, char, char, index, index + 1))
+				return index + 1
+			}
+			const rawRun = /^\S+/.exec(source.slice(index))?.[0] ?? ''
+			if (this.#close === 0) {
+				const md = /^(\*\*|\*|`)(.+?)\1([.,!?;)\]]*)$/.exec(rawRun)
+				if (md?.[1] !== undefined && md[2] !== undefined && !/[*`()[\]\s]/.test(md[2])) {
+					const tail = md[3] ?? ''
+					const tailStart = index + md[1].length + md[2].length + md[1].length
+					const allClosersBalanced = [...tail].every(
+						(c, offset) => (c !== ')' && c !== ']') || this.#matchedClose.has(tailStart + offset),
+					)
+					if (allClosersBalanced) {
+						const openLen = md[1].length
+						tokens.push(new ReaderToken('mark', md[1], md[1], md[1], index, index + openLen))
+						this.#close = index + openLen + md[2].length
+						this.#closeLen = openLen
+						return index + openLen
+					}
+				}
+				const kv = /^([\p{L}][\p{L}_'-]*)([:=])(\d[^:=]*|\.\d[^:=]*)$/u.exec(rawRun)
+				if (kv?.[1] !== undefined && kv[2] !== undefined) {
+					const prefixEnd = index + kv[1].length
+					tokens.push(this.#wordToken(kv[1], index, prefixEnd))
+					tokens.push(new ReaderToken('mark', kv[2], kv[2], kv[2], prefixEnd, prefixEnd + 1))
+					this.#boundary = prefixEnd + 1
+					return prefixEnd + 1
+				}
+			}
 			const currency = this.#shapeAt(READER_SHAPES.currency, source, index)
 			const start = index + (currency?.length ?? 0)
-			const run = /^\S+/.exec(source.slice(start))?.[0] ?? ''
+			const boundedSource =
+				this.#close > index ? source.slice(start, this.#close) : source.slice(start)
+			const run = /^\S+/.exec(boundedSource)?.[0] ?? ''
 			this.#boundary = Math.max(index + 1, start + run.length)
-			const whole = source.slice(index, start + run.replace(/[.,!?;]+$/, '').length)
+			const trimmedInner = run.replace(/[)\]]+[.,!?;]*$/, '')
+			const stripClosers = this.#close === 0 && !/[([)\]]/.test(trimmedInner)
+			const punctEndMatch = /[.,!?;]+$/.exec(run)
+			const afterPunctEnd =
+				punctEndMatch === null ? run.length : run.length - punctEndMatch[0].length
+			const cleanedEndOffset = this.#cleanedEndOffset(run, start, afterPunctEnd, stripClosers)
+			const cleanedRun = run.slice(0, cleanedEndOffset)
+			const whole = source.slice(index, start + cleanedRun.length)
 			if (/\d/.test(whole) && !READER_SHAPES.admitted.test(whole)) {
 				const token = this.#numberToken(whole, index, index + whole.length)
 				token.mark({ unreadable: 'undeclared' })
@@ -141,8 +246,24 @@ export class NumberReader {
 		)
 			token.mark({ unreadable: 'undeclared' })
 		if (/^\d{1,3}\.\d{3}$/.test(digits)) token.mark({ unreadable: 'grouping' })
-		const percent = /^\s?%(?=\s|[.,!?;]*(?:\s|$))/.exec(source.slice(token.marks.end))
-		if (percent !== null) token.mark({ percent: true, end: token.marks.end + percent[0].length })
+		const percent = /^\s?%/.exec(source.slice(token.marks.end))
+		if (percent !== null) {
+			const afterPercentIdx = token.marks.end + percent[0].length
+			const nextChar = source.charAt(afterPercentIdx)
+			if (
+				afterPercentIdx === source.length ||
+				/\s/.test(nextChar) ||
+				/^[.,!?;]+(?=\s|$|\)|\])/.test(source.slice(afterPercentIdx)) ||
+				(this.#close > 0 && afterPercentIdx === this.#close) ||
+				this.#matchedClose.has(afterPercentIdx)
+			) {
+				token.mark({
+					percent: true,
+					end: afterPercentIdx,
+					...(currency !== undefined ? { unreadable: 'undeclared' as const } : {}),
+				})
+			}
+		}
 		return token
 	}
 
@@ -164,15 +285,25 @@ export class NumberReader {
 	}
 
 	#scale(token: ReaderTokenInterface, scale: number): void {
-		const { value } = token.marks
-		const product = value === undefined ? undefined : value * scale
+		if (token.marks.scaled === true) {
+			const { value } = token.marks
+			token.mark({
+				...(value === undefined ? {} : { value: value * scale }),
+				unreadable: 'joined' as const,
+				scaled: true,
+			})
+			return
+		}
+		const digits =
+			token.marks.word === true
+				? token.marks.value === undefined
+					? ''
+					: String(token.marks.value)
+				: token.raw
+		const scaled = computeScaledDecimal(digits, scale)
 		token.mark({
-			...(product === undefined ? {} : { value: product }),
-			...(token.marks.scaled === true
-				? { unreadable: 'joined' as const }
-				: product !== undefined && Number(product.toFixed(6)) !== product
-					? { unreadable: 'precision' as const }
-					: {}),
+			...(scaled.value === undefined ? {} : { value: scaled.value }),
+			...(scaled.unreadable === undefined ? {} : { unreadable: scaled.unreadable }),
 			scaled: true,
 		})
 	}
@@ -211,6 +342,7 @@ export class NumberReader {
 			next: article ? first + 1 : first,
 			last: article ? 'unit' : '',
 			money: false,
+			ceiling: Number.POSITIVE_INFINITY,
 		}
 		while (this.#readCardinalWord(raw)) continue
 		return { ...this.#cardinal, value: this.#cardinal.value + this.#cardinal.part }
@@ -218,7 +350,7 @@ export class NumberReader {
 
 	// Reads the word at the cardinal's place into it, and answers whether the cardinal goes on.
 	#readCardinalWord(raw: readonly ReaderTokenInterface[]): boolean {
-		const { next, last, part, value } = this.#cardinal
+		const { next, last, part, value, ceiling = Number.POSITIVE_INFINITY } = this.#cardinal
 		const token = raw[next]
 		if (token?.form !== 'word') return false
 		const word = token.lower
@@ -234,17 +366,30 @@ export class NumberReader {
 		const tens = this.#own(READER_SCALES.tens, word)
 		if (tens !== undefined) return this.#growCardinal({ ...heard, part: part + tens, last: 'tens' })
 		const whole = last === '' ? 1 : part
-		if (word === 'hundred') return this.#growCardinal({ part: whole * 100, last: 'hundred' })
-		if (word === 'dozen') return this.#growCardinal({ part: whole * 12, last: 'scale' })
+		if (word === 'hundred') {
+			const invalid = last === 'hundred' || (last !== '' && (part <= 0 || part >= 10))
+			return this.#growCardinal({
+				...(invalid ? { unreadable: 'joined' as const } : {}),
+				part: whole * 100,
+				last: 'hundred',
+			})
+		}
+		if (word === 'dozen') {
+			return this.#growCardinal({
+				...(last === 'scale' || 12 >= ceiling ? { unreadable: 'joined' as const } : {}),
+				part: whole * 12,
+				last: 'scale',
+				ceiling: 12,
+			})
+		}
 		const scale = this.#own(READER_SCALES.word, word)
 		if (scale !== undefined) {
 			return this.#growCardinal({
-				...(last === 'scale' || (value > 0 && scale >= value)
-					? { unreadable: 'joined' as const }
-					: {}),
+				...(last === 'scale' || scale >= ceiling ? { unreadable: 'joined' as const } : {}),
 				value: value + whole * scale,
 				part: 0,
 				last: 'scale',
+				ceiling: scale,
 				...(word === 'grand' ? { money: true } : {}),
 			})
 		}
@@ -345,7 +490,8 @@ export class NumberReader {
 				value: cardinal.value + (fraction?.amount ?? 0),
 				...(cardinal.unreadable === undefined ? {} : { unreadable: cardinal.unreadable }),
 				...(fraction !== undefined && scaled ? { unreadable: 'joined' as const } : {}),
-				...(cardinal.money ? { money: true, scaled: true } : {}),
+				...(scaled ? { scaled: true } : {}),
+				...(cardinal.money ? { money: true } : {}),
 				...(end - index === 1 && lower === 'one' ? { weak: true } : {}),
 			}),
 			next: end,
@@ -432,9 +578,15 @@ export class NumberReader {
 			else if (token.marks.unreadable === undefined) token.mark({ unreadable: 'shorthand' })
 		} else if (READER_WORDS.dollars.has(word)) token.mark({ money: true })
 		else if (word === 'percent' || word === 'pct' || word === 'percentage') {
-			token.mark({ percent: true })
+			token.mark({
+				percent: true,
+				...(token.marks.money === true ? { unreadable: 'undeclared' as const } : {}),
+			})
 		} else if (word === 'per' && raw[this.#cursor + 1]?.lower === 'cent') {
-			token.mark({ percent: true })
+			token.mark({
+				percent: true,
+				...(token.marks.money === true ? { unreadable: 'undeclared' as const } : {}),
+			})
 			this.#cursor += 1
 		} else if (READER_WORDS.foreignCurrency.has(next.canon)) {
 			token.mark({ unreadable: 'foreign currency' })
@@ -509,6 +661,23 @@ export class NumberReader {
 					? ('range' as const)
 					: undefined
 			if (reason === undefined) continue
+			if (
+				reason === 'range' &&
+				(joiner === 'to' || between) &&
+				first.marks.unreadable === undefined &&
+				second.marks.unreadable === undefined &&
+				first.marks.value !== undefined &&
+				second.marks.value !== undefined &&
+				first.marks.value <= second.marks.value
+			) {
+				first.mark({
+					bound: {
+						relation: 'between',
+						minimum: first.marks.value,
+						maximum: second.marks.value,
+					},
+				})
+			}
 			first.mark({ unreadable: reason })
 			second.mark({ unreadable: reason })
 		}
@@ -554,6 +723,7 @@ export class NumberReader {
 			const { index, sentence } = token.marks
 			this.#flagForeign(tokens, index, token)
 			this.#flagHedge(tokens, index, token)
+			this.#flagBound(tokens, index, token)
 			this.#flagSuspect(tokens, index, token)
 			this.#flagPeriod(tokens, index, token, counted)
 			if (corrected.has(sentence)) token.mark({ suspect: true })
@@ -693,6 +863,105 @@ export class NumberReader {
 		}
 	}
 
+	// Marks additive comparative or interval `bound` cues while keeping `hedged: true`.
+	#flagBound(
+		tokens: readonly ReaderTokenInterface[],
+		index: number,
+		token: ReaderTokenInterface,
+	): void {
+		const { value } = token.marks
+		if (
+			token.marks.bound !== undefined ||
+			token.marks.unreadable !== undefined ||
+			token.marks.foreign !== undefined ||
+			value === undefined ||
+			!Number.isFinite(value)
+		) {
+			return
+		}
+		const { sentence } = token.marks
+		const w1 = tokens[index - 1]
+		const w2 = tokens[index - 2]
+		const w3 = tokens[index - 3]
+		const leadPhrases: string[] = []
+		if (
+			w3?.form === 'word' &&
+			w2?.form === 'word' &&
+			w1?.form === 'word' &&
+			w3.marks.sentence === sentence &&
+			w2.marks.sentence === sentence &&
+			w1.marks.sentence === sentence
+		) {
+			leadPhrases.push(`${w3.lower} ${w2.lower} ${w1.lower}`)
+		}
+		if (
+			w2?.form === 'word' &&
+			w1?.form === 'word' &&
+			w2.marks.sentence === sentence &&
+			w1.marks.sentence === sentence
+		) {
+			leadPhrases.push(`${w2.lower} ${w1.lower}`)
+		}
+		if (w1?.form === 'word' && w1.marks.sentence === sentence) {
+			if (w1.lower !== 'over' || !this.#isTimeWord(tokens[index + 1])) {
+				leadPhrases.push(w1.lower)
+			}
+		}
+		for (const phrase of leadPhrases) {
+			const bound: QuantityBound | undefined = BOUND_CUES.above.includes(phrase)
+				? { relation: 'above', minimum: value }
+				: BOUND_CUES.below.includes(phrase)
+					? { relation: 'below', maximum: value }
+					: BOUND_CUES.from.includes(phrase)
+						? { relation: 'from', minimum: value }
+						: BOUND_CUES.to.includes(phrase)
+							? { relation: 'to', maximum: value }
+							: undefined
+			if (bound !== undefined) {
+				token.mark({ bound, hedged: true })
+				return
+			}
+		}
+
+		const maybeUnit = tokens[index + 1]
+		const afterUnitPos =
+			maybeUnit?.form === 'word' &&
+			maybeUnit.marks.sentence === sentence &&
+			(parseQuantityUnit(maybeUnit.raw) !== undefined ||
+				READER_WORDS.generalUnits.has(maybeUnit.canon))
+				? index + 2
+				: index + 1
+		const scanPos =
+			tokens[afterUnitPos]?.lower === ',' && tokens[afterUnitPos]?.marks.sentence === sentence
+				? afterUnitPos + 1
+				: afterUnitPos
+		const f1 = tokens[scanPos]
+		const f2 = tokens[scanPos + 1]
+		const trailPhrases: string[] = []
+		if (
+			f1?.form === 'word' &&
+			f2?.form === 'word' &&
+			f1.marks.sentence === sentence &&
+			f2.marks.sentence === sentence
+		) {
+			trailPhrases.push(`${f1.lower} ${f2.lower}`)
+		}
+		if (f1?.form === 'word' && f1.marks.sentence === sentence) {
+			trailPhrases.push(f1.lower)
+		}
+		for (const phrase of trailPhrases) {
+			const bound: QuantityBound | undefined = BOUND_CUES.afterFrom.includes(phrase)
+				? { relation: 'from', minimum: value }
+				: BOUND_CUES.afterTo.includes(phrase)
+					? { relation: 'to', maximum: value }
+					: undefined
+			if (bound !== undefined) {
+				token.mark({ bound, hedged: true })
+				return
+			}
+		}
+	}
+
 	// Marks each number a sentence dates, corrects, or negates.
 	#flagSuspect(
 		tokens: readonly ReaderTokenInterface[],
@@ -753,6 +1022,22 @@ export class NumberReader {
 	): ReadNumber {
 		const { marks } = token
 		const unit = tokens[marks.index + 1]
+		const pairUpper = marks.bound?.relation === 'between' ? tokens[marks.index + 2] : undefined
+		const pairUnit = marks.bound?.relation === 'between' ? tokens[marks.index + 3] : undefined
+		const unitDimension: QuantityDimension | undefined =
+			marks.money === true
+				? 'currency'
+				: marks.percent === true
+					? 'ratio'
+					: unit?.form === 'word'
+						? parseQuantityUnit(unit.raw)?.dimension
+						: pairUpper?.marks.money === true
+							? 'currency'
+							: pairUpper?.marks.percent === true
+								? 'ratio'
+								: pairUnit?.form === 'word'
+									? parseQuantityUnit(pairUnit.raw)?.dimension
+									: undefined
 		// A value past what a number holds exactly is not read, whatever its digits say.
 		const exact = marks.value !== undefined && Number.isSafeInteger(Math.trunc(marks.value))
 		return {
@@ -786,6 +1071,8 @@ export class NumberReader {
 			...(unit !== undefined && READER_WORDS.generalUnits.has(unit.canon)
 				? { unit: unit.canon }
 				: {}),
+			...(unitDimension === undefined ? {} : { dimension: unitDimension }),
+			...(marks.bound === undefined ? {} : { bound: marks.bound }),
 			sentence: marks.sentence,
 			segment: marks.segment,
 		}

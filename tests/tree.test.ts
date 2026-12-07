@@ -18,30 +18,54 @@ import {
 } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
+	AGGREGATION_SUBJECTS,
+	AGREEMENT_SUBJECTS,
+	BOUND_SUBJECTS,
 	CLARIFIER_SUBJECTS,
 	CONTINUATION_SUBJECTS,
+	DIRECTION_SUBJECTS,
 	LIFECYCLE_EVENTS,
 	LIFECYCLE_STATES,
 	LIFECYCLE_SUBJECTS,
 	MATCHING_SUBJECTS,
+	MEASURE_SUBJECTS,
+	NEGATION_SUBJECTS,
 	OPTIONS_SUBJECTS,
+	PAIRING_SUBJECTS,
 	PROSE_SUBJECTS,
 	QUESTION_SUBJECTS,
+	RANKING_SUBJECTS,
 	READBACK_SUBJECTS,
 	REGISTER_SUBJECTS,
+	REVISION_SUBJECTS,
+	SCALING_SUBJECTS,
+	SCOPE_SUBJECTS,
 	SENSE_SUBJECTS,
+	WITNESS_SUBJECTS,
+	buildAggregationCases,
+	buildAgreementCases,
+	buildBoundCases,
 	buildClarifierCases,
 	buildContinuationCases,
 	buildCorpusInterpret,
+	buildDirectionCases,
 	buildInsuranceRecipe,
 	buildLifecycleScenarios,
 	buildMatchingCases,
+	buildMeasureCases,
+	buildNegationCases,
 	buildOptionsCases,
+	buildPairingCases,
 	buildProseCases,
 	buildQuestionCases,
+	buildRankingCases,
 	buildReadbackCases,
 	buildRegisterCases,
+	buildRevisionCases,
+	buildScalingCases,
+	buildScopeCases,
 	buildSenseCases,
+	buildWitnessCases,
 } from './setup.js'
 import { readInterpretMatrix } from './setupServer.js'
 
@@ -55,6 +79,18 @@ const SENSE_MATRIX = readInterpretMatrix('sense')
 const READBACK_MATRIX = readInterpretMatrix('readback')
 const PROSE_MATRIX = readInterpretMatrix('prose')
 const QUESTION_MATRIX = readInterpretMatrix('question')
+const SCOPE_MATRIX = readInterpretMatrix('scope')
+const DIRECTION_MATRIX = readInterpretMatrix('direction')
+const REVISION_MATRIX = readInterpretMatrix('revision')
+const SCALING_MATRIX = readInterpretMatrix('scaling')
+const WITNESS_MATRIX = readInterpretMatrix('witness')
+const NEGATION_MATRIX = readInterpretMatrix('negation')
+const AGREEMENT_MATRIX = readInterpretMatrix('agreement')
+const AGGREGATION_MATRIX = readInterpretMatrix('aggregation')
+const MEASURE_MATRIX = readInterpretMatrix('measure')
+const BOUND_MATRIX = readInterpretMatrix('bound')
+const PAIRING_MATRIX = readInterpretMatrix('pairing')
+const RANKING_MATRIX = readInterpretMatrix('ranking')
 
 describe('interpret lifecycle transition matrix', () => {
 	it('passes structural soundness and formal transition checks across all states and events', () => {
@@ -266,8 +302,34 @@ describe('narration sense, polarity, partial rating, and refusal context decisio
 	it('passes structural soundness and matches Narrator and FamilyNarrator outputs', () => {
 		expect(SENSE_MATRIX.findings).toEqual([])
 		expect(scanMatrix(SENSE_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(SENSE_MATRIX, 'surface', [
+				'rule',
+				'verdict',
+				'fact',
+				'rating',
+				'neighborRefusal',
+				'reasonRefusal',
+			]),
+		).toEqual([])
+		expect(
+			scanMatrixUnlisted(SENSE_MATRIX, 'context', [
+				'requirement',
+				'breach',
+				'breachNonStandard',
+				'breachStandard',
+				'positiveUnmet',
+				'xorOrNegatedMet',
+				'partial',
+				'faulted',
+				'withWord',
+				'noWord',
+				'withDef',
+				'noDef',
+			]),
+		).toEqual([])
 		const cases = buildSenseCases()
-		expect(cases).toHaveLength(10)
+		expect(cases).toHaveLength(12)
 		expect(scanMatrixCases(SENSE_MATRIX, cases, 'ruled')).toEqual([])
 		expect(scanMatrixSilent(SENSE_MATRIX, SENSE_SUBJECTS, 'frame', 'ruled')).toEqual([])
 		expect(scanMatrixIdle(SENSE_MATRIX, SENSE_SUBJECTS, 'ruled')).toEqual([])
@@ -386,7 +448,7 @@ describe('clarifier question selection decision matrix', () => {
 })
 
 describe('open-turn continuation decision matrix', () => {
-	it('passes structural soundness, M11 coverage, and C10 subject gating across all 12 combinations', () => {
+	it('passes structural soundness, M11 coverage, single-slot replies, verbal revision, and C10 subject gating across all 15 combinations', () => {
 		expect(CONTINUATION_MATRIX.findings).toEqual([])
 		expect(scanMatrix(CONTINUATION_MATRIX)).toEqual([])
 		for (const column of ['namesDomain', 'keywordTie', 'actionConflict']) {
@@ -404,10 +466,17 @@ describe('open-turn continuation decision matrix', () => {
 			]),
 		).toEqual([])
 		expect(
-			scanMatrixUnlisted(CONTINUATION_MATRIX, 'evidence', ['anchored', 'bareNumber', 'ungrounded']),
+			scanMatrixUnlisted(CONTINUATION_MATRIX, 'evidence', [
+				'anchored',
+				'singleReply',
+				'multiReply',
+				'cuedAnchored',
+				'cuedBare',
+				'ungrounded',
+			]),
 		).toEqual([])
 		const cases = buildContinuationCases()
-		expect(cases).toHaveLength(12)
+		expect(cases).toHaveLength(15)
 		expect(scanMatrixCases(CONTINUATION_MATRIX, cases, 'ruled')).toEqual([])
 		expect(
 			scanMatrixSilent(CONTINUATION_MATRIX, CONTINUATION_SUBJECTS, 'outcome', 'ruled'),
@@ -424,8 +493,518 @@ describe('open-turn continuation decision matrix', () => {
 			scanMatrixCases(dropMatrixRow(CONTINUATION_MATRIX, 'continuation-11'), cases, 'ruled').length,
 		).toBeGreaterThan(0)
 		expect(
+			scanMatrixCases(dropMatrixRow(CONTINUATION_MATRIX, 'continuation-14'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
 			scanMatrixCases(
 				replaceMatrixOutcome(CONTINUATION_MATRIX, 'continuation-8', 'outcome', 'inherited'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('readback syntactic scope decision matrix (M12)', () => {
+	it('passes structural soundness, M12 coverage, and aside isolation across all scenarios', () => {
+		expect(SCOPE_MATRIX.findings).toEqual([])
+		expect(scanMatrix(SCOPE_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(SCOPE_MATRIX, 'bracket', ['sentence', 'heading', 'clause', 'aside']),
+		).toEqual([])
+		expect(
+			scanMatrixUnlisted(SCOPE_MATRIX, 'origin', ['account', 'part', 'label', 'short']),
+		).toEqual([])
+		expect(scanMatrixUnlisted(SCOPE_MATRIX, 'overlap', ['plain', 'contained'])).toEqual([])
+		expect(scanMatrixUnlisted(SCOPE_MATRIX, 'truth', ['clean', 'swapped'])).toEqual([])
+		const cases = buildScopeCases()
+		expect(cases).toHaveLength(SCOPE_SUBJECTS.length)
+		expect(scanMatrixCases(SCOPE_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(SCOPE_MATRIX, SCOPE_SUBJECTS, 'passed', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(SCOPE_MATRIX, SCOPE_SUBJECTS, 'isolated', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(SCOPE_MATRIX, SCOPE_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted scope regression mutations', () => {
+		const cases = buildScopeCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(SCOPE_MATRIX, 'scope-6'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(SCOPE_MATRIX, 'scope-2', 'passed', 'pass'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('comparator direction and strict verification decision matrix (M13)', () => {
+	it('passes structural soundness, M13 coverage, and directional verification across strict modes', () => {
+		expect(DIRECTION_MATRIX.findings).toEqual([])
+		expect(scanMatrix(DIRECTION_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(DIRECTION_MATRIX, 'mutation', [
+				'clean',
+				'flip',
+				'swappedOrder',
+				'causalReversal',
+				'unexpected',
+			]),
+		).toEqual([])
+		expect(scanMatrixUnlisted(DIRECTION_MATRIX, 'strict', [false, true])).toEqual([])
+		const cases = buildDirectionCases()
+		expect(cases).toHaveLength(DIRECTION_SUBJECTS.length)
+		expect(scanMatrixCases(DIRECTION_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(DIRECTION_MATRIX, DIRECTION_SUBJECTS, 'passed', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(DIRECTION_MATRIX, DIRECTION_SUBJECTS, 'reported', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(DIRECTION_MATRIX, DIRECTION_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted direction and strict verification regressions', () => {
+		const cases = buildDirectionCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(DIRECTION_MATRIX, 'direction-3'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(DIRECTION_MATRIX, 'direction-3', 'passed', 'pass'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('multi-turn belief contraction decision matrix (M14)', () => {
+	it('passes structural soundness and M14 contraction semantics across all history sequences', () => {
+		expect(REVISION_MATRIX.findings).toEqual([])
+		expect(scanMatrix(REVISION_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(REVISION_MATRIX, 'history', [
+				'stated',
+				'restated',
+				'conflict',
+				'correction',
+				'negation',
+				'tie',
+				'otherFieldRefusal',
+				'amended',
+			]),
+		).toEqual([])
+		const cases = buildRevisionCases()
+		expect(cases).toHaveLength(REVISION_SUBJECTS.length)
+		expect(scanMatrixCases(REVISION_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(REVISION_MATRIX, REVISION_SUBJECTS, 'carried', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(REVISION_MATRIX, REVISION_SUBJECTS, 'asked', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(REVISION_MATRIX, REVISION_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted belief contraction regressions', () => {
+		const cases = buildRevisionCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(REVISION_MATRIX, 'revision-3'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(REVISION_MATRIX, 'revision-3', 'carried', 'kept'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('exact scaling, cardinal DFA, and delimiter admission decision matrix (M15)', () => {
+	it('passes structural soundness and M15 numeric/delimiter outcomes', () => {
+		expect(SCALING_MATRIX.findings).toEqual([])
+		expect(scanMatrix(SCALING_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(SCALING_MATRIX, 'construct', [
+				'decimalScale',
+				'precisionOverflow',
+				'integerOverflow',
+				'cardinalValid',
+				'cardinalRepeatHundred',
+				'cardinalAscendingScale',
+				'keyColon',
+				'parenthesized',
+				'markdownBold',
+				'unbalancedParen',
+				'currencyColon',
+				'hyphenModifier',
+				'postAnchorHedge',
+			]),
+		).toEqual([])
+		const cases = buildScalingCases()
+		expect(cases).toHaveLength(SCALING_SUBJECTS.length)
+		expect(scanMatrixCases(SCALING_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(SCALING_MATRIX, SCALING_SUBJECTS, 'outcome', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(SCALING_MATRIX, SCALING_SUBJECTS, 'unreadableCause', 'ruled')).toEqual(
+			[],
+		)
+		expect(scanMatrixIdle(SCALING_MATRIX, SCALING_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted scaling or cardinal DFA regressions', () => {
+		const cases = buildScalingCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(SCALING_MATRIX, 'scaling-2'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(SCALING_MATRIX, 'scaling-4', 'unreadableCause', 'clear'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('minimal witness selection decision matrix (M16)', () => {
+	it('passes structural soundness and M16 minimal-witness outcomes', () => {
+		expect(WITNESS_MATRIX.findings).toEqual([])
+		expect(scanMatrix(WITNESS_MATRIX)).toEqual([])
+		expect(scanMatrixUnlisted(WITNESS_MATRIX, 'mode', ['default', 'minimal'])).toEqual([])
+		expect(
+			scanMatrixUnlisted(WITNESS_MATRIX, 'shape', [
+				'orSmallRight',
+				'orTie',
+				'andSingleUnmet',
+				'andSmallRight',
+				'impliesSmallRight',
+				'orAllUnread',
+				'mixedMetUnread',
+				'nestedXor',
+			]),
+		).toEqual([])
+		const cases = buildWitnessCases()
+		expect(cases).toHaveLength(WITNESS_SUBJECTS.length)
+		expect(scanMatrixCases(WITNESS_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(WITNESS_MATRIX, WITNESS_SUBJECTS, 'selected', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(WITNESS_MATRIX, WITNESS_SUBJECTS, 'witnessValid', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(WITNESS_MATRIX, WITNESS_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted minimal witness selection regressions', () => {
+		const cases = buildWitnessCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(WITNESS_MATRIX, 'witness-2'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(WITNESS_MATRIX, 'witness-2', 'selected', 'firstBranch'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('Strong Kleene guide negation pushdown decision matrix (M17)', () => {
+	it('passes structural soundness and M17 3-valued Strong Kleene outcomes', () => {
+		expect(NEGATION_MATRIX.findings).toEqual([])
+		expect(scanMatrix(NEGATION_MATRIX)).toEqual([])
+		expect(scanMatrixUnlisted(NEGATION_MATRIX, 'register', ['standard', 'plain'])).toEqual([])
+		expect(
+			scanMatrixUnlisted(NEGATION_MATRIX, 'construct', [
+				'notAnd',
+				'notOr',
+				'doubleNot',
+				'notXor',
+				'notAtomDirect',
+				'notTypedOrdered',
+				'notUntypedOrdered',
+				'notNullableOrdered',
+				'notEquals',
+				'notAny',
+				'notBetweenTyped',
+			]),
+		).toEqual([])
+		const cases = buildNegationCases()
+		expect(cases).toHaveLength(NEGATION_SUBJECTS.length)
+		expect(scanMatrixCases(NEGATION_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(NEGATION_MATRIX, NEGATION_SUBJECTS, 'pushed', 'ruled')).toEqual([])
+		expect(
+			scanMatrixSilent(NEGATION_MATRIX, NEGATION_SUBJECTS, 'kleeneEquivalent', 'ruled'),
+		).toEqual([])
+		expect(scanMatrixIdle(NEGATION_MATRIX, NEGATION_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted negation pushdown regressions', () => {
+		const cases = buildNegationCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(NEGATION_MATRIX, 'negation-7'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(NEGATION_MATRIX, 'negation-7', 'pushed', 'keptNegated'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('grammatical agreement and count realization decision matrix (M18)', () => {
+	it('passes structural soundness and M18 agreement and count outcomes', () => {
+		expect(AGREEMENT_MATRIX.findings).toEqual([])
+		expect(scanMatrix(AGREEMENT_MATRIX)).toEqual([])
+		expect(scanMatrixUnlisted(AGREEMENT_MATRIX, 'register', [...NARRATOR_REGISTERS])).toEqual([])
+		expect(
+			scanMatrixUnlisted(AGREEMENT_MATRIX, 'kind', [
+				'singularField',
+				'pluralField',
+				'countOne',
+				'countMany',
+				'pluralCustomComparison',
+			]),
+		).toEqual([])
+		const cases = buildAgreementCases()
+		expect(cases).toHaveLength(AGREEMENT_SUBJECTS.length)
+		expect(scanMatrixCases(AGREEMENT_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(AGREEMENT_MATRIX, AGREEMENT_SUBJECTS, 'surfaceForm', 'ruled')).toEqual(
+			[],
+		)
+		expect(scanMatrixSilent(AGREEMENT_MATRIX, AGREEMENT_SUBJECTS, 'verified', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(AGREEMENT_MATRIX, AGREEMENT_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted grammatical agreement regressions', () => {
+		const cases = buildAgreementCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(AGREEMENT_MATRIX, 'agreement-5'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(AGREEMENT_MATRIX, 'agreement-5', 'surfaceForm', 'singularCopula'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('prose aggregation, shortening, and margin realization decision matrix (M19)', () => {
+	it('passes structural soundness and M19 realization and verification outcomes', () => {
+		expect(AGGREGATION_MATRIX.findings).toEqual([])
+		expect(scanMatrix(AGGREGATION_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(AGGREGATION_MATRIX, 'feature', [
+				'defaultFlat',
+				'intervalFusion',
+				'intervalReversedBounds',
+				'sharedSubjectPair',
+				'sharedSubjectTriple',
+				'shortenedInjective',
+				'shortenedCollision',
+				'headOpener',
+				'becauseSubordination',
+				'contrastNonDecisive',
+				'marginPlain',
+				'marginStandard',
+				'marginZero',
+				'marginPercent',
+			]),
+		).toEqual([])
+		const cases = buildAggregationCases()
+		expect(cases).toHaveLength(AGGREGATION_SUBJECTS.length)
+		expect(scanMatrixCases(AGGREGATION_MATRIX, cases, 'ruled')).toEqual([])
+		expect(
+			scanMatrixSilent(AGGREGATION_MATRIX, AGGREGATION_SUBJECTS, 'realization', 'ruled'),
+		).toEqual([])
+		expect(scanMatrixSilent(AGGREGATION_MATRIX, AGGREGATION_SUBJECTS, 'verified', 'ruled')).toEqual(
+			[],
+		)
+		expect(scanMatrixIdle(AGGREGATION_MATRIX, AGGREGATION_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted prose aggregation or margin verification regressions', () => {
+		const cases = buildAggregationCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(AGGREGATION_MATRIX, 'aggregation-2'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(AGGREGATION_MATRIX, 'aggregation-3', 'verified', 'pass'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('quantity measure, conversion, and Law G decision matrix (M20)', () => {
+	it('passes structural soundness and M20 measure and compound outcomes', () => {
+		expect(MEASURE_MATRIX.findings).toEqual([])
+		expect(scanMatrix(MEASURE_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(MEASURE_MATRIX, 'scenario', [
+				'unmeasuredParity',
+				'sameUnitLength',
+				'linearConvertLength',
+				'linearConvertVolume',
+				'affineTemperature',
+				'exactSixDecimalRefused',
+				'overflowConversion',
+				'currencyIsolation',
+				'crossFiberDuration',
+				'outOfTableUnit',
+				'compoundDescendingSum',
+				'compoundNonDescending',
+				'countPartsRefusal',
+				'countNonPartAdmission',
+			]),
+		).toEqual([])
+		const cases = buildMeasureCases()
+		expect(cases).toHaveLength(MEASURE_SUBJECTS.length)
+		expect(scanMatrixCases(MEASURE_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(MEASURE_MATRIX, MEASURE_SUBJECTS, 'outcome', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(MEASURE_MATRIX, MEASURE_SUBJECTS, 'valueMatch', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(MEASURE_MATRIX, MEASURE_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted measure or Law G outcome regressions', () => {
+		const cases = buildMeasureCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(MEASURE_MATRIX, 'measure-11'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(MEASURE_MATRIX, 'measure-13', 'outcome', 'bound'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('quantity bound and D25 target gating decision matrix (M21)', () => {
+	it('passes structural soundness and M21 bound gating outcomes', () => {
+		expect(BOUND_MATRIX.findings).toEqual([])
+		expect(scanMatrix(BOUND_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(BOUND_MATRIX, 'target', [
+				'boundShape',
+				'measuredScalar',
+				'unmeasuredScalar',
+			]),
+		).toEqual([])
+		expect(
+			scanMatrixUnlisted(BOUND_MATRIX, 'form', [
+				'fromCue',
+				'toCue',
+				'aboveCue',
+				'belowCue',
+				'betweenRange',
+				'commaAndUp',
+				'reversedBetween',
+				'orAlternative',
+			]),
+		).toEqual([])
+		const cases = buildBoundCases()
+		expect(cases).toHaveLength(BOUND_SUBJECTS.length)
+		expect(scanMatrixCases(BOUND_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(BOUND_MATRIX, BOUND_SUBJECTS, 'outcome', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(BOUND_MATRIX, BOUND_SUBJECTS, 'relation', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(BOUND_MATRIX, BOUND_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted bound gating regressions', () => {
+		const cases = buildBoundCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(BOUND_MATRIX, 'bound-6'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(BOUND_MATRIX, 'bound-11', 'outcome', 'scalar'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('measured pairing, bounded repairs, and discrete values decision matrix (M22)', () => {
+	it('passes structural soundness and M22 pairing, repair, and value outcomes', () => {
+		expect(PAIRING_MATRIX.findings).toEqual([])
+		expect(scanMatrix(PAIRING_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(PAIRING_MATRIX, 'feature', [
+				'unmeasuredTiePreserved',
+				'measuredForwardOrder',
+				'unitSpanAbsorption',
+				'pastPlanCorrection',
+				'contrastInsteadOf',
+				'contrastNotXY',
+				'hesitantWaitRefused',
+				'discreteBooleanPositive',
+				'discreteBooleanNegated',
+				'discreteInterrogative',
+				'discreteEnumNegated',
+				'discreteConflict',
+			]),
+		).toEqual([])
+		const cases = buildPairingCases()
+		expect(cases).toHaveLength(PAIRING_SUBJECTS.length)
+		expect(scanMatrixCases(PAIRING_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(PAIRING_MATRIX, PAIRING_SUBJECTS, 'outcome', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(PAIRING_MATRIX, PAIRING_SUBJECTS, 'reason', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(PAIRING_MATRIX, PAIRING_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted pairing, correction, or discrete-value regressions', () => {
+		const cases = buildPairingCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(PAIRING_MATRIX, 'pairing-4'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(PAIRING_MATRIX, 'pairing-9', 'outcome', 'bound'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('Strong Kleene field standing, ambiguity ranking, and prompt limit decision matrix (M23)', () => {
+	it('passes structural soundness and M23 standing, ranking, and formatter limit outcomes', () => {
+		expect(RANKING_MATRIX.findings).toEqual([])
+		expect(scanMatrix(RANKING_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(RANKING_MATRIX, 'scenario', [
+				'logicalDecisiveFirst',
+				'logicalShortCircuitMoot',
+				'quantitativeRequiredCheck',
+				'symbolicTransitiveComputed',
+				'deductiveFactRequired',
+				'statusSettled',
+				'statusDefaulted',
+				'statusOptional',
+				'statusBlocked',
+				'statusDoubted',
+				'statusFaulted',
+				'formatterLimit',
+			]),
+		).toEqual([])
+		const cases = buildRankingCases()
+		expect(cases).toHaveLength(RANKING_SUBJECTS.length)
+		expect(scanMatrixCases(RANKING_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(RANKING_MATRIX, RANKING_SUBJECTS, 'ordering', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(RANKING_MATRIX, RANKING_SUBJECTS, 'standing', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(RANKING_MATRIX, RANKING_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted ranking or standing regressions', () => {
+		const cases = buildRankingCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(RANKING_MATRIX, 'ranking-1'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(RANKING_MATRIX, 'ranking-12', 'ordering', 'unchanged'),
 				cases,
 				'ruled',
 			).length,

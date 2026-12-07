@@ -215,8 +215,36 @@ describe('Formatter', () => {
 		}
 	})
 
+	it('caps rendered prompt questions under limit without altering omission parity', () => {
+		const recipe = buildInterpretRecipe()
+		const ambiguities = [
+			{ field: 'a', question: 'First question?', candidates: [], required: true },
+			{ field: 'b', question: 'Second question?', candidates: [], required: true },
+			{ field: 'c', question: 'Third question?', candidates: [], required: true },
+		]
+		const full = new Formatter({ verbs: { calculate: 'Calculate' } })
+		const capped = new Formatter({ verbs: { calculate: 'Calculate' }, limit: 2 })
+		expect(full.format(intent, recipe, [], ambiguities).prompt).toBe(
+			'Calculate Arithmetic needed: First question? Second question? Third question?',
+		)
+		expect(capped.format(intent, recipe, [], ambiguities).prompt).toBe(
+			'Calculate Arithmetic needed: First question? Second question?',
+		)
+		expect(capped.format(intent, recipe, [], ambiguities.slice(0, 1)).prompt).toBe(
+			full.format(intent, recipe, [], ambiguities.slice(0, 1)).prompt,
+		)
+	})
+
 	it('refuses unknown keys and malformed options with OPTIONS', () => {
-		for (const bad of [{ extra: 1 }, 'bad', { defaults: 'false' }, { verbs: { a: 1 } }]) {
+		for (const bad of [
+			{ extra: 1 },
+			'bad',
+			{ defaults: 'false' },
+			{ verbs: { a: 1 } },
+			{ limit: 0 },
+			{ limit: -2 },
+			{ limit: 1.5 },
+		]) {
 			const error = captureError(() => Reflect.construct(Formatter, [bad]))
 			expect(isInterpretError(error) && error.code).toBe('OPTIONS')
 		}

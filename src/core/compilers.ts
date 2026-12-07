@@ -193,10 +193,12 @@ export function scanAccountNarration(
 		locale: resolved.locale,
 		register: resolved.register,
 		variants: resolved.variants,
+		minimal: resolved.minimal,
 	})
 	const verifyOptions = pickDefined({
 		subject: resolved.subject,
 		labels: resolved.labels,
+		strict: resolved.strict,
 	})
 	const narrator = new Narrator(narratorOptions)
 	return narrator.verify(text, definition, result, verifyOptions)

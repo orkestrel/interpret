@@ -8,6 +8,7 @@ import type {
 } from '@src/core'
 import {
 	arrayShape,
+	booleanShape,
 	isRecord,
 	isString,
 	numberShape,
@@ -19,10 +20,13 @@ import {
 	stringShape,
 } from '@orkestrel/contract'
 import {
+	createAtom,
 	createConstant,
 	createEquation,
+	createLogicalDefinition,
 	createOperation,
 	createReason,
+	createRule,
 	createSymbolicDefinition,
 	createSymbolicReasoner,
 	createVariable,
@@ -42,6 +46,7 @@ import {
 	isInterpretError,
 	isRecipe,
 	projectInterpretation,
+	quantityBoundShape,
 	renderAccount,
 } from '@src/core'
 import { captureError, createRecorders, invokeUnchecked } from '@orkestrel/test'
@@ -1249,7 +1254,8 @@ describe('Interpret — a number no anchor claimed', () => {
 		expect(result.ambiguities).toEqual([
 			{
 				field: 'age',
-				question: 'What is the value for age?',
+				question:
+					'"25" was not taken, because "," follows it and makes it uncertain (considered for age). What is the value for age?',
 				candidates: ['3'],
 				required: true,
 				fault: { reason: 'missing', path: ['age'], expected: 'number' },
@@ -1663,7 +1669,7 @@ describe('T29: an interpretation amended', () => {
 		const amended = interpret.amend(read, { entities: [{ name: 'coverage', value: 'gold' }] })
 		expect(amended.failures.map((failure) => failure.code)).toEqual(['LOW_CONFIDENCE'])
 		expect(amended.entities).toEqual([
-			buildStatedEntity('age', 25),
+			buildStatedEntity('age', 25, { start: 24, end: 26 }),
 			buildProposedEntity('coverage', 'gold'),
 		])
 		expect(Object.hasOwn(amended, 'subject')).toBe(false)
@@ -1996,12 +2002,25 @@ describe('T32: a value supplied on a turn carried to the next', () => {
 			'Check Mortgage Reserve Check with downPayment: 60000, income: 120000, dti: 0.35',
 		)
 
-		const bare = interpret.interpret('$60,000', { previous: t2 })
+		const replySettled = interpret.interpret('$60,000', { previous: t2 })
+		expect(replySettled.recipe).toBe('mortgage')
+		expect(replySettled.subject).toEqual({ income: 120000, dti: 0.35, downPayment: 60000 })
+		expect(replySettled.entities.find((entry) => entry.name === 'downPayment')?.provenance).toEqual(
+			{
+				category: 'extracted',
+				detail: 'reply',
+			},
+		)
+
+		const bare = interpret.interpret('0.35', { previous: t1 })
 		expect(bare.recipe).toBe('mortgage')
 		expect(bare.subject).toBeUndefined()
-		expect(bare.ambiguities[0]?.candidates).toEqual(['60000'])
+		expect(bare.ambiguities[0]?.candidates).toEqual(['0.35'])
 		const amendedFromBare = interpret.amend(bare, {
-			entities: [{ name: 'downPayment', value: 60000 }],
+			entities: [
+				{ name: 'dti', value: 0.35 },
+				{ name: 'downPayment', value: 60000 },
+			],
 		})
 		expect(amendedFromBare.subject).toEqual({ income: 120000, dti: 0.35, downPayment: 60000 })
 
@@ -2050,5 +2069,336 @@ describe('T32: a value supplied on a turn carried to the next', () => {
 		expect(next.ambiguities.map((ambiguity) => ambiguity.field)).toEqual([['colour']])
 		expect(interpret.amend(next, { removed: ['colour'] }).ambiguities).toEqual([])
 		interpret.destroy()
+	})
+
+	it('contracts contested prior fields across 3-turn continuation (conflict removes prior value)', () => {
+		const shift = buildInsuranceRecipe({
+			id: 'shift',
+			domain: 'shift',
+			intents: ['check'],
+			mappings: [
+				{ entity: 'hours', aliases: [], field: 'hours' },
+				{ entity: 'rate', aliases: [], field: 'rate' },
+			],
+			computations: [],
+			definition: createSymbolicDefinition('shift', 'Shift', []),
+			shape: objectShape({ hours: numberShape(), rate: numberShape() }),
+		})
+		const interpret = new Interpret({
+			recipes: [shift],
+			history: 6,
+			extractor: new Extractor({
+				actions: { check: 'check' },
+				domains: { shift: ['shift'] },
+				defaults: false,
+			}),
+		})
+		const turn1 = interpret.interpret('check shift hours 40')
+		expect(turn1.entities.find((entity) => entity.name === 'hours')?.value).toBe(40)
+		const turn2 = interpret.interpret('check shift hours 30 and hours 50')
+		expect(turn2.refusals?.items[0]?.reason).toBe('conflict')
+		const turn3 = interpret.interpret('check shift')
+		expect(turn3.entities.some((entity) => entity.name === 'hours')).toBe(false)
+		expect(turn3.ambiguities.some((ambiguity) => ambiguity.field === 'hours')).toBe(true)
+		interpret.destroy()
+	})
+
+	it('supports Wave 3C single-slot bound and discrete replies, explicit-cue settled verbal revision, amend invariance, and carry span stripping', () => {
+		const recipe = buildLoanRecipe({
+			intents: ['check'],
+			keywords: ['loan'],
+			mappings: [
+				{
+					entity: 'amount',
+					aliases: [],
+					field: 'amount',
+					measure: { dimension: 'currency', unit: 'usd' },
+				},
+				{
+					entity: 'clearance',
+					aliases: [],
+					field: 'clearance',
+					values: [
+						{ value: true, aliases: ['yes', 'granted'] },
+						{ value: false, aliases: ['no', 'denied'] },
+					],
+				},
+				{
+					entity: 'cap',
+					aliases: [],
+					field: 'cap',
+					measure: { dimension: 'currency', unit: 'usd' },
+				},
+			],
+			computations: [],
+			definition: createSymbolicDefinition('loan', 'Loan', []),
+			shape: objectShape({
+				amount: numberShape(),
+				clearance: booleanShape(),
+				cap: quantityBoundShape,
+			}),
+		})
+		const interpret = new Interpret({ recipes: [recipe], history: 6 })
+		const t1 = interpret.interpret('check loan amount 50000')
+		expect(t1.entities[0]?.span).toEqual({ start: 18, end: 23 })
+
+		const t2 = interpret.interpret('granted', { previous: t1 })
+		expect(t2.entities.find((entity) => entity.name === 'clearance')).toMatchObject({
+			value: true,
+			provenance: { category: 'extracted', detail: 'value' },
+			span: { start: 0, end: 7 },
+		})
+		expect(interpret.amend(t2, {})).toEqual(t2)
+
+		const t3 = interpret.interpret('at most 100000', { previous: t2 })
+		expect(t3.entities.find((entity) => entity.name === 'cap')).toMatchObject({
+			value: { relation: 'to', maximum: 100000 },
+			provenance: { category: 'extracted', detail: 'reply' },
+			span: { start: 8, end: 14 },
+		})
+		expect(t3.subject).toEqual({
+			amount: 50000,
+			clearance: true,
+			cap: { relation: 'to', maximum: 100000 },
+		})
+		expect(t3.entities.find((entity) => entity.name === 'cap')?.provenance).toEqual({
+			category: 'extracted',
+			detail: 'reply',
+		})
+		expect(t3.entities.find((entity) => entity.name === 'clearance')?.span).toBeUndefined()
+		expect(interpret.amend(t3, {})).toEqual(t3)
+
+		expect(interpret.interpret('amount 60000', { previous: t3 }).failures[0]?.code).toBe(
+			'NO_RECIPE',
+		)
+		expect(
+			interpret.interpret('actually change to 60000', { previous: t3 }).failures[0]?.code,
+		).toBe('NO_RECIPE')
+
+		const revised = interpret.interpret('actually change amount to 60000', { previous: t3 })
+		expect(revised.subject).toEqual({
+			amount: 60000,
+			clearance: true,
+			cap: { relation: 'to', maximum: 100000 },
+		})
+		expect(revised.entities.find((entity) => entity.name === 'amount')).toMatchObject({
+			value: 60000,
+			provenance: { category: 'extracted', detail: 'revision' },
+			span: { start: 26, end: 31 },
+		})
+		expect(interpret.amend(revised, {})).toEqual(revised)
+
+		const madeThat = interpret.interpret('make that amount 70000', { previous: t3 })
+		expect(madeThat.subject).toEqual({
+			amount: 70000,
+			clearance: true,
+			cap: { relation: 'to', maximum: 100000 },
+		})
+		expect(madeThat.entities.find((entity) => entity.name === 'amount')?.provenance).toEqual({
+			category: 'extracted',
+			detail: 'revision',
+		})
+		expect(interpret.amend(madeThat, {})).toEqual(madeThat)
+		interpret.destroy()
+	})
+
+	it('resolves context-only single-slot units, guards amend forgery, disambiguates multi-bool replies, and avoids spurious unclaimed enum numbers', () => {
+		const recipe = {
+			id: 'grant',
+			name: 'Grant',
+			domain: 'grant',
+			intents: ['check'],
+			mappings: [
+				{
+					entity: 'duration',
+					aliases: [],
+					field: 'duration',
+					measure: { dimension: 'duration' as const, unit: 'hour' },
+				},
+				{
+					entity: 'reach',
+					aliases: [],
+					field: 'reach',
+					measure: { dimension: 'length' as const, unit: 'meter' },
+				},
+				{
+					entity: 'insured',
+					aliases: ['insured'],
+					field: 'insured',
+					values: [
+						{ value: true, aliases: ['yes'] },
+						{ value: false, aliases: ['no'] },
+					],
+				},
+				{
+					entity: 'married',
+					aliases: ['married'],
+					field: 'married',
+					values: [
+						{ value: true, aliases: ['yes'] },
+						{ value: false, aliases: ['no'] },
+					],
+				},
+				{
+					entity: 'plan',
+					aliases: ['plan'],
+					field: 'plan',
+					values: [
+						{ value: 99, aliases: ['one'] },
+						{ value: 200, aliases: ['two'] },
+					],
+				},
+				{ entity: 'bonus', aliases: [], field: 'bonus' },
+			],
+			computations: [],
+			definition: createLogicalDefinition('grant', 'Grant', [
+				createRule('ok', [createAtom('duration', 'from', 0)], createAtom('ok', 'equals', true)),
+			]),
+			shape: objectShape({
+				duration: numberShape(),
+				reach: quantityBoundShape,
+				insured: optionalShape(booleanShape()),
+				married: optionalShape(booleanShape()),
+				plan: optionalShape(numberShape()),
+				bonus: optionalShape(numberShape(), { default: 5 }),
+			}),
+		}
+		const engine = new Interpret({
+			recipes: [recipe],
+			history: 6,
+			extractor: createExtractor({ actions: { check: 'check' }, domains: { grant: ['grant'] } }),
+		})
+		const t1 = engine.interpret('check grant duration 1800 s')
+		expect(t1.entities.find((e) => e.name === 'duration')).toMatchObject({
+			value: 0.5,
+			span: { start: 21, end: 27 },
+		})
+
+		const t2 = engine.interpret('at most 10 in.', { previous: t1 })
+		expect(t2.entities.find((e) => e.name === 'reach')).toMatchObject({
+			value: { relation: 'to', maximum: 0.254 },
+			provenance: { category: 'extracted', detail: 'reply' },
+			span: { start: 8, end: 14 },
+		})
+
+		const twoOpenBool = new Interpret({
+			extractor: createExtractor({ actions: { check: 'check' }, domains: { bools: ['bools'] } }),
+			recipes: [
+				{
+					id: 'bools',
+					name: 'Bools',
+					domain: 'bools',
+					intents: ['check'],
+					mappings: [
+						{
+							entity: 'insured',
+							aliases: ['insured'],
+							field: 'insured',
+							values: [
+								{ value: true, aliases: ['yes'] },
+								{ value: false, aliases: ['no'] },
+							],
+						},
+						{
+							entity: 'married',
+							aliases: ['married'],
+							field: 'married',
+							values: [
+								{ value: true, aliases: ['yes'] },
+								{ value: false, aliases: ['no'] },
+							],
+						},
+					],
+					computations: [],
+					definition: createLogicalDefinition('bools', 'Bools', []),
+					shape: objectShape({ insured: booleanShape(), married: booleanShape() }),
+				},
+			],
+			history: 6,
+		})
+		const openBoth = twoOpenBool.interpret('check bools')
+		expect(twoOpenBool.interpret('yes', { previous: openBoth }).failures[0]?.code).toBe('NO_RECIPE')
+		const oneSolved = twoOpenBool.interpret('check bools insured yes')
+		const repliedOne = twoOpenBool.interpret('yes', { previous: oneSolved })
+		expect(repliedOne.subject).toEqual({ insured: true, married: true })
+		expect(repliedOne.entities.find((e) => e.name === 'married')?.provenance).toEqual({
+			category: 'extracted',
+			detail: 'reply',
+		})
+
+		const forgeEngine = new Interpret({
+			recipes: [recipe],
+			history: 6,
+			extractor: createExtractor({ actions: { check: 'check' }, domains: { grant: ['grant'] } }),
+		})
+		const forgedTurn1 = forgeEngine.interpret('wait, grant duration 60 minutes')
+		expect(forgedTurn1.entities).toEqual([])
+		const forgedRev = forgeEngine.amend(
+			{
+				...forgedTurn1,
+				entities: [
+					{
+						name: 'duration',
+						value: 99,
+						provenance: { category: 'extracted', detail: 'revision' },
+						confidence: 1,
+					},
+				],
+			},
+			{},
+		)
+		expect(forgedRev.entities).toEqual([])
+		forgeEngine.destroy()
+
+		const planOne = engine.interpret('check grant duration 2 hours, reach at most 5 meters, one')
+		expect(planOne.subject).toMatchObject({
+			duration: 2,
+			reach: { relation: 'to', maximum: 5 },
+			plan: 99,
+			bonus: 5,
+		})
+
+		const twoNumOpen = new Interpret({
+			recipes: [
+				buildInterpretRecipe({
+					id: 'loan',
+					domain: 'loans',
+					intents: ['check'],
+					mappings: [
+						{ entity: 'a', aliases: [], field: 'a' },
+						{ entity: 'b', aliases: [], field: 'b' },
+					],
+					shape: objectShape({ a: numberShape(), b: numberShape() }),
+				}),
+			],
+			extractor: createExtractor({ actions: { check: 'check' }, domains: { loans: ['loan'] } }),
+			history: 4,
+		})
+		const askLoan = twoNumOpen.interpret('check loan')
+		const ambiguousReply = twoNumOpen.interpret('500', { previous: askLoan })
+		expect(ambiguousReply.entities).toEqual([])
+		expect(ambiguousReply.ambiguities).toHaveLength(2)
+		const forgedReplyTurn = twoNumOpen.amend(
+			{
+				...ambiguousReply,
+				recipe: 'loan',
+				version: 1,
+				intent: { action: 'check', domain: 'loans', confidence: 0.7 },
+				entities: [
+					{
+						name: 'a',
+						value: 999,
+						provenance: { category: 'extracted', detail: 'reply' },
+						confidence: 1,
+					},
+				],
+			},
+			{},
+		)
+		expect(forgedReplyTurn.entities).toEqual([])
+
+		engine.destroy()
+		twoOpenBool.destroy()
+		twoNumOpen.destroy()
 	})
 })

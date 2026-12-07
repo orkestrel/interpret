@@ -28,12 +28,16 @@ import type {
 	AccountOptions,
 	AccountSource,
 	AccountText,
+	AgreementNumber,
+	Ambiguity,
 	Amendment,
 	AnchorCandidate,
 	AnchorRefusalHandler,
 	ClarifierInterface,
 	ClarifierOptions,
+	ClarifyResult,
 	ComputedField,
+	CountKey,
 	DefinitionManagerOptions,
 	Entity,
 	EntityRule,
@@ -43,6 +47,8 @@ import type {
 	FamilyFinding,
 	FamilyNarratorOptions,
 	FamilyResult,
+	FieldStanding,
+	FieldStatus,
 	FormatterInterface,
 	FormatterOptions,
 	FrameName,
@@ -68,12 +74,20 @@ import type {
 	NormalizerInterface,
 	NormalizerOptions,
 	ProseOptions,
+	ProseRelation,
+	QuantityPart,
+	QuantityUnit,
+	AccountClaim,
+	DecimalScaleResult,
 	ReadbackAnchorClaim,
 	ReadbackAnchorLink,
-	ReadbackClause,
 	ReadbackField,
+	ReadbackMention,
 	ReadbackOptions,
+	ReadbackPhrase,
 	ReadbackPolarity,
+	ReadbackRole,
+	ReadbackScope,
 	Recipe,
 	RecipeManagerOptions,
 	RecordEventMap,
@@ -84,6 +98,7 @@ import type {
 	RuleReason,
 	ShapeDefault,
 	SubjectManagerOptions,
+	TextEdit,
 	TextSpan,
 } from './types.js'
 import {
@@ -149,21 +164,28 @@ import {
 } from '@orkestrel/template'
 import {
 	ACCOUNT_ROLES,
+	AGREEMENT_FRAMES,
+	AGREEMENT_KEYS,
+	AGREEMENT_NUMBERS,
 	CLAUSE_BREAK_PATTERN,
 	CONFIDENCE_ALIAS,
 	CONFIDENCE_CARRIED,
 	CONFIDENCE_DEFAULT,
 	CONFIDENCE_EXACT,
 	CONFIDENCE_PROPOSED,
+	COUNT_KEYS,
 	DEFAULT_INTERPRET_FLOOR,
 	DEFAULT_INTERPRET_HISTORY,
 	DEFAULT_LEXICON,
 	FRAME_SLOTS,
+	LINK_KEYS,
 	NARRATOR_REGISTERS,
 	NEGATION_PATTERN,
+	PLURAL_RULES,
 	PROSE_LAYOUTS,
 	WORD_SLOTS,
 	NUMBER_PATTERN,
+	READBACK_CLAUSE_SCOPE_PATTERN,
 	READBACK_FORWARD_CUE_PATTERN,
 	READBACK_NEGATION_WINDOW,
 	READBACK_NUMBER_DEPTH,
@@ -173,15 +195,20 @@ import {
 	SENTENCE_END_PATTERN,
 	TEXT_BREAK_PATTERN,
 } from './constants.js'
+import { parseDecimalFraction, parseQuantityUnit } from './parsers.js'
 import { InterpretError, isInterpretError } from './errors.js'
 import {
 	isAccountSource,
+	isAgreementKey,
+	isAgreementNumber,
+	isCountKey,
 	isFrameName,
 	isFramePool,
 	isGlossary,
 	isGlossaryGap,
 	isInterpretation,
 	isLexiconInput,
+	isNarrator,
 	isNarratorRegister,
 	isRecipe,
 	isRuleSense,
@@ -294,8 +321,8 @@ export function collapseWhitespace(text: string): string {
  *
  * @remarks
  * Shared by `classifyIntent` and `assignEntities` — pure ECMAScript
- * (no locale-aware `Intl` segmentation), so multi-byte / astral text tokenizes
- * on ASCII word boundaries only.
+ * (no locale-aware `Intl` segmentation), segmenting on Unicode letter and digit
+ * boundaries (`\p{L}`, `\p{N}`).
  *
  * @param text - The text to tokenize
  * @returns The lowercase tokens, punctuation-stripped, empty tokens dropped
@@ -310,7 +337,7 @@ export function collapseWhitespace(text: string): string {
 export function tokenize(text: string): readonly string[] {
 	return text
 		.toLowerCase()
-		.replace(/[^a-z0-9\s./%$'-]/g, ' ')
+		.replace(/[^\p{L}\p{N}\s./%$\p{Sc}'-]/gu, ' ')
 		.split(/\s+/)
 		.filter((token) => token.length > 0)
 }
@@ -1063,11 +1090,29 @@ export function scanWords(
 }
 
 /**
+ * Collects every slot name admitted by a frame: required slots from `FRAME_SLOTS` plus optional
+ * `{{be}}` and `{{do}}` agreement slots when `id` appears in `AGREEMENT_FRAMES`.
+ *
+ * @param id - The frame identifier
+ * @returns The full list of admitted slot names
+ *
+ * @example
+ * ```ts
+ * import { collectFrameSlots } from '@orkestrel/interpret'
+ *
+ * collectFrameSlots('fact.equal').includes('be') // true
+ * ```
+ */
+export function collectFrameSlots(id: FrameName): readonly string[] {
+	return AGREEMENT_FRAMES.includes(id) ? [...FRAME_SLOTS[id], ...AGREEMENT_KEYS] : FRAME_SLOTS[id]
+}
+
+/**
  * Scans a frame for slots its id does not offer.
  *
  * @param id - The frame's id
  * @param frame - The frame's template
- * @returns One finding per slot `FRAME_SLOTS` does not list for the id
+ * @returns One finding per slot `collectFrameSlots` does not list for the id
  *
  * @example
  * ```ts
@@ -1079,7 +1124,7 @@ export function scanWords(
  * ```
  */
 export function scanFrame(id: FrameName, frame: string): readonly string[] {
-	return scanSlots(renderPath(['frames', id]), frame, FRAME_SLOTS[id])
+	return scanSlots(renderPath(['frames', id]), frame, collectFrameSlots(id))
 }
 
 /**
@@ -1210,6 +1255,36 @@ export function scanLexicon(input: unknown): readonly string[] {
 			case 'joins':
 			case 'prose':
 				return scanWords([table], words, Object.keys(DEFAULT_LEXICON[table]))
+			case 'agreements':
+				return isRecord(words)
+					? Object.entries(words).flatMap(([agreementKey, entry]) =>
+							isAgreementKey(agreementKey)
+								? scanWords(['agreements', agreementKey], entry, AGREEMENT_NUMBERS)
+								: [
+										`${renderPath(['agreements', agreementKey])} is not one of ${AGREEMENT_KEYS.join(', ')}`,
+									],
+						)
+					: ['agreements is not a table of words']
+			case 'counts':
+				return isRecord(words)
+					? Object.entries(words).flatMap(([countKey, entry]) => {
+							const place = renderPath(['counts', countKey])
+							if (!isCountKey(countKey)) {
+								return [`${place} is not one of ${COUNT_KEYS.join(', ')}`]
+							}
+							if (!isRecord(entry)) return [`${place} is not a table of count templates`]
+							const offered = collectFrameSlots(countKey)
+							return Object.entries(entry).flatMap(([category, template]) => {
+								const categoryPlace = renderPath(['counts', countKey, category])
+								if (!PLURAL_RULES.some((rule) => rule === category)) {
+									return [`${categoryPlace} is not one of ${PLURAL_RULES.join(', ')}`]
+								}
+								const wordFindings = scanWord(categoryPlace, template)
+								if (!isString(template)) return wordFindings
+								return [...wordFindings, ...scanSlots(categoryPlace, template, offered)]
+							})
+						})
+					: ['counts is not a table of counts']
 			case 'constraints':
 			case 'lengths':
 			case 'operations':
@@ -1224,8 +1299,28 @@ export function scanLexicon(input: unknown): readonly string[] {
 							: [],
 					),
 				]
+			case 'links':
+				return isRecord(words)
+					? Object.entries(words).flatMap(([linkKey, list]) => {
+							const place = renderPath(['links', linkKey])
+							if (!LINK_KEYS.some((candidate) => candidate === linkKey)) {
+								return [`${place} is not one of ${LINK_KEYS.join(', ')}`]
+							}
+							if (!isArray(list)) return [`${place} is not a list of link words`]
+							return list.flatMap((entry, index) =>
+								scanWord(renderPath(['links', linkKey, String(index)]), entry),
+							)
+						})
+					: ['links is not a table of links']
 			case 'cues':
-				return scanCues(['cues'], words)
+				return scanCues(['cues'], words, [
+					'met',
+					'unmet',
+					'unread',
+					'approved',
+					'denied',
+					'submitted',
+				])
 			case 'frames':
 				return [
 					...scanWords(['frames'], words, Object.keys(FRAME_SLOTS)),
@@ -1298,6 +1393,37 @@ export function scanGlossary(input: unknown): readonly string[] {
 								: [`${renderPath(['senses', id])} is not one of requirement, breach`],
 						)
 					: ['senses is not a table of rule senses']
+			case 'agreements':
+				return isRecord(words)
+					? Object.entries(words).flatMap(([id, number]) =>
+							isAgreementNumber(number)
+								? []
+								: [
+										`${renderPath(['agreements', id])} is not one of ${AGREEMENT_NUMBERS.join(', ')}`,
+									],
+						)
+					: ['agreements is not a table of agreement numbers']
+			case 'heads':
+				return [
+					...scanWords(['heads'], words),
+					...(isRecord(words)
+						? Object.entries(words).flatMap(([id, head]) => {
+								if (!isString(head) || head.trim() === '' || TEXT_BREAK_PATTERN.test(head)) {
+									return []
+								}
+								const label =
+									isRecord(glossary.labels) && Object.hasOwn(glossary.labels, id)
+										? glossary.labels[id]
+										: undefined
+								if (!isString(label) || label.trim() === '') {
+									return [`${renderPath(['heads', id])} has no matching label`]
+								}
+								return findPhraseSpans(label, head.trim()).length > 0
+									? []
+									: [`${renderPath(['heads', id])} is not a whole-token run in its label`]
+							})
+						: []),
+				]
 			case 'cues':
 				return scanCues(['cues'], words)
 			case 'predicates':
@@ -1336,7 +1462,7 @@ export function scanGlossary(input: unknown): readonly string[] {
 				]
 			default:
 				return [
-					`${renderPath([table])} is not one of labels, shorts, leads, questions, guides, senses, cues, units, values, formats, predicates, scopes, phrases, templates`,
+					`${renderPath([table])} is not one of labels, shorts, leads, agreements, heads, questions, guides, senses, cues, units, values, formats, predicates, scopes, phrases, templates`,
 				]
 		}
 	})
@@ -1397,10 +1523,44 @@ export function mergeLexicon(base: Lexicon, input: LexiconInput): Lexicon {
 		values: Object.freeze({ ...base.values, ...input.values }),
 		joins: Object.freeze({ ...base.joins, ...input.joins }),
 		prose: Object.freeze({ ...base.prose, ...input.prose }),
+		agreements: Object.freeze({
+			be: Object.freeze({ ...base.agreements.be, ...input.agreements?.be }),
+			do: Object.freeze({ ...base.agreements.do, ...input.agreements?.do }),
+		}),
+		counts: Object.freeze({
+			'result.count': Object.freeze({
+				...base.counts['result.count'],
+				...input.counts?.['result.count'],
+			}),
+			'result.applied': Object.freeze({
+				...base.counts['result.applied'],
+				...input.counts?.['result.applied'],
+			}),
+			'result.derived': Object.freeze({
+				...base.counts['result.derived'],
+				...input.counts?.['result.derived'],
+			}),
+			'result.facts': Object.freeze({
+				...base.counts['result.facts'],
+				...input.counts?.['result.facts'],
+			}),
+			'fact.listed': Object.freeze({
+				...base.counts['fact.listed'],
+				...input.counts?.['fact.listed'],
+			}),
+		}),
+		links: Object.freeze({
+			copulas: Object.freeze([...(input.links?.copulas ?? base.links.copulas)]),
+			participles: Object.freeze([...(input.links?.participles ?? base.links.participles)]),
+			verbs: Object.freeze([...(input.links?.verbs ?? base.links.verbs)]),
+		}),
 		cues: Object.freeze({
 			met: Object.freeze([...(input.cues?.met ?? base.cues.met)]),
 			unmet: Object.freeze([...(input.cues?.unmet ?? base.cues.unmet)]),
 			unread: Object.freeze([...(input.cues?.unread ?? base.cues.unread)]),
+			approved: Object.freeze([...(input.cues?.approved ?? base.cues.approved)]),
+			denied: Object.freeze([...(input.cues?.denied ?? base.cues.denied)]),
+			submitted: Object.freeze([...(input.cues?.submitted ?? base.cues.submitted)]),
 		}),
 		frames: Object.freeze({ ...base.frames, ...input.frames }),
 		limits: Object.freeze({ ...base.limits, ...input.limits }),
@@ -1408,12 +1568,16 @@ export function mergeLexicon(base: Lexicon, input: LexiconInput): Lexicon {
 	})
 }
 
-/** Scans a cue phrase table keyed by `CheckState` (`met`, `unmet`, `unread`). */
-export function scanCues(prefix: readonly string[], input: unknown): readonly string[] {
+/** Scans a cue phrase table keyed by `keys` (defaults to `CheckState` keys: `met`, `unmet`, `unread`). */
+export function scanCues(
+	prefix: readonly string[],
+	input: unknown,
+	keys: readonly string[] = ['met', 'unmet', 'unread'],
+): readonly string[] {
 	if (!isRecord(input)) return [`${renderPath(prefix)} is not a table of cues`]
 	return Object.entries(input).flatMap(([state, list]) => {
-		if (!isCheckState(state)) {
-			return [`${renderPath([...prefix, state])} is not one of met, unmet, unread`]
+		if (!keys.includes(state)) {
+			return [`${renderPath([...prefix, state])} is not one of ${keys.join(', ')}`]
 		}
 		if (!isArray(list)) return [`${renderPath([...prefix, state])} is not a list of cue words`]
 		return list.flatMap((entry, index) =>
@@ -1468,6 +1632,18 @@ export function mergeTable<T>(
 export function mergeGlossary(base: Glossary, incoming: Glossary): Glossary {
 	const shorts = mergeTable(base.shorts, incoming.shorts)
 	const leads = mergeTable(base.leads, incoming.leads)
+	const agreements = mergeTable(base.agreements, incoming.agreements)
+	const mergedLabels = Object.freeze({ ...base.labels, ...incoming.labels })
+	const rawHeads = mergeTable(base.heads, incoming.heads)
+	const headEntries =
+		rawHeads === undefined
+			? []
+			: Object.entries(rawHeads).filter(([key, head]) => {
+					const label = findWord(mergedLabels, key)
+					return label !== undefined && findPhraseSpans(label, head).length > 0
+				})
+	const heads =
+		headEntries.length === 0 ? undefined : Object.freeze(Object.fromEntries(headEntries))
 	const questions = mergeTable(base.questions, incoming.questions)
 	const guides = mergeTable(base.guides, incoming.guides)
 	const senses = mergeTable(base.senses, incoming.senses)
@@ -1494,9 +1670,11 @@ export function mergeGlossary(base: Glossary, incoming: Glossary): Glossary {
 	const under = new Map(Object.entries(base.phrases ?? {}))
 	const over = new Map(Object.entries(incoming.phrases ?? {}))
 	return Object.freeze({
-		labels: Object.freeze({ ...base.labels, ...incoming.labels }),
+		labels: mergedLabels,
 		...(shorts === undefined ? {} : { shorts }),
 		...(leads === undefined ? {} : { leads }),
+		...(agreements === undefined ? {} : { agreements }),
+		...(heads === undefined ? {} : { heads }),
 		...(questions === undefined ? {} : { questions }),
 		...(guides === undefined ? {} : { guides }),
 		...(senses === undefined ? {} : { senses }),
@@ -1569,11 +1747,12 @@ export function scanVariants(input: unknown): readonly string[] {
 			return [`${framePath} is not a non-empty list of frames`]
 		}
 		const required = FRAME_SLOTS[id]
+		const offered = collectFrameSlots(id)
 		return pool.flatMap((frame, index) => {
 			const place = renderPath(['variants', id, String(index)])
 			const wordFindings = scanWord(place, frame)
 			if (!isString(frame)) return wordFindings
-			const unoffered = scanSlots(place, frame, required)
+			const unoffered = scanSlots(place, frame, offered)
 			const present = new Set(collectSlots(frame))
 			const omitted = required
 				.filter((slot) => !present.has(slot))
@@ -1951,6 +2130,7 @@ export function resolveNarratorOptions(options?: NarratorOptions) {
 			locale: optionalOption((_value): _value is unknown => true),
 			register: optionalOption((_value): _value is unknown => true),
 			variants: optionalOption((_value): _value is unknown => true),
+			minimal: optionalOption(isBoolean),
 		},
 		{ door: 'Narrator', refuse: (fault) => buildOptionError(fault, true) },
 	)
@@ -1965,6 +2145,7 @@ export function resolveNarratorVerifyOptions(options?: NarratorVerifyOptions) {
 				isRecord(value),
 			),
 			labels: defaultOption(isBoolean, true),
+			strict: optionalOption(isBoolean),
 		},
 		{ door: 'Narrator.verify', refuse: (fault) => buildOptionError(fault) },
 	)
@@ -2034,20 +2215,7 @@ export function resolveClarifierOptions(options?: ClarifierOptions) {
 				(value): value is number => isFiniteNumber(value) && value >= 0 && value <= 1,
 				DEFAULT_INTERPRET_FLOOR,
 			),
-			narrator: optionalOption(
-				(value): value is NarratorInterface =>
-					isObject(value) &&
-					isFunction(Reflect.get(value, 'phrase')) &&
-					isFunction(Reflect.get(value, 'label')) &&
-					isFunction(Reflect.get(value, 'short')) &&
-					isFunction(Reflect.get(value, 'value')) &&
-					isFunction(Reflect.get(value, 'line')) &&
-					isFunction(Reflect.get(value, 'describe')) &&
-					isFunction(Reflect.get(value, 'narrate')) &&
-					isFunction(Reflect.get(value, 'explain')) &&
-					isFunction(Reflect.get(value, 'audit')) &&
-					isFunction(Reflect.get(value, 'verify')),
-			),
+			narrator: optionalOption(isNarrator),
 		},
 		{ door: 'Clarifier', refuse: (fault) => buildOptionError(fault) },
 	)
@@ -2059,21 +2227,12 @@ export function resolveFormatterOptions(options?: FormatterOptions) {
 		options,
 		{
 			verbs: optionalOption(matchesStringMap),
-			narrator: optionalOption(
-				(value): value is NarratorInterface =>
-					isObject(value) &&
-					isFunction(Reflect.get(value, 'phrase')) &&
-					isFunction(Reflect.get(value, 'label')) &&
-					isFunction(Reflect.get(value, 'short')) &&
-					isFunction(Reflect.get(value, 'value')) &&
-					isFunction(Reflect.get(value, 'line')) &&
-					isFunction(Reflect.get(value, 'describe')) &&
-					isFunction(Reflect.get(value, 'narrate')) &&
-					isFunction(Reflect.get(value, 'explain')) &&
-					isFunction(Reflect.get(value, 'audit')) &&
-					isFunction(Reflect.get(value, 'verify')),
-			),
+			narrator: optionalOption(isNarrator),
 			defaults: defaultOption(isBoolean, true),
+			limit: optionalOption(
+				(value): value is number =>
+					isFiniteNumber(value) && Number.isSafeInteger(value) && value >= 1,
+			),
 		},
 		{ door: 'Formatter', refuse: (fault) => buildOptionError(fault) },
 	)
@@ -2164,6 +2323,8 @@ export function resolveProseOptions(options?: ProseOptions) {
 				'reasons',
 			),
 			layout: defaultOption(literalOf(PROSE_LAYOUTS), 'paragraph'),
+			aggregated: defaultOption(isBoolean, false),
+			shortened: defaultOption(isBoolean, false),
 		},
 		{ door: 'renderProse', refuse: (fault) => buildOptionError(fault) },
 	)
@@ -2180,10 +2341,12 @@ export function resolveReadbackOptions(options?: ReadbackOptions) {
 			locale: optionalOption((_value): _value is unknown => true),
 			register: optionalOption((_value): _value is unknown => true),
 			variants: optionalOption((_value): _value is unknown => true),
+			minimal: optionalOption(isBoolean),
 			subject: optionalOption((value): value is Readonly<Record<string, unknown>> =>
 				isRecord(value),
 			),
 			labels: optionalOption(isBoolean),
+			strict: optionalOption(isBoolean),
 		},
 		{ door: 'scanAccountNarration', refuse: (fault) => buildOptionError(fault, true) },
 	)
@@ -2278,8 +2441,10 @@ export function resolveReadbackOptions(options?: ReadbackOptions) {
 			locale,
 			register,
 			variants,
+			minimal: raw.minimal,
 			subject: raw.subject,
 			labels: raw.labels,
+			strict: raw.strict,
 		}),
 	)
 }
@@ -3101,6 +3266,165 @@ export function collectReasons(rule: Rule, result: RuleResult): readonly RuleRea
 	return isSuccess(read) ? read.value : []
 }
 
+/**
+ * Finds the operand positions that minimally fix a connective's Strong Kleene state.
+ *
+ * @remarks
+ * Mirrors {@link findDecidingOperands} except where a single settled operand fixes the connective:
+ * for `and` (`unmet`), `or` (`met`), or `implies` (`unmet` antecedent alongside `met` consequent),
+ * chooses the fixing operand citing the fewest distinct checks, breaking ties to the leftmost
+ * authored position. Unread connectives still cite every unread operand (`T3`).
+ *
+ * @param operator - The logical connective
+ * @param operands - The settled operand results, in authored order
+ * @returns The selected operand positions, in authored order
+ *
+ * @example
+ * ```ts
+ * import { findMinimalOperands } from '@orkestrel/interpret'
+ *
+ * findMinimalOperands('or', [
+ *   { state: 'met', reasons: [], end: 1 },
+ *   { state: 'met', reasons: [], end: 2 },
+ * ]) // [0]
+ * ```
+ */
+export function findMinimalOperands(
+	operator: LogicalOperator,
+	operands: readonly ExpressionResult[],
+): readonly number[] {
+	const states = operands.map((operand) => operand.state)
+	if (combineStates(operator, states) === 'unread') {
+		return findDecidingOperands(operator, states)
+	}
+	if (operator === 'and' && states.includes('unmet')) {
+		const bestIndex = operands.reduce<number | undefined>((best, operand, index) => {
+			if (operand.state !== 'unmet') return best
+			if (best === undefined) return index
+			const size = new Set(operand.reasons.map((reason) => canonicalize(reason.check))).size
+			const bestSize = new Set(
+				(operands[best]?.reasons ?? []).map((reason) => canonicalize(reason.check)),
+			).size
+			return size < bestSize ? index : best
+		}, undefined)
+		return bestIndex === undefined ? [] : [bestIndex]
+	}
+	if (operator === 'or' && states.includes('met')) {
+		const bestIndex = operands.reduce<number | undefined>((best, operand, index) => {
+			if (operand.state !== 'met') return best
+			if (best === undefined) return index
+			const size = new Set(operand.reasons.map((reason) => canonicalize(reason.check))).size
+			const bestSize = new Set(
+				(operands[best]?.reasons ?? []).map((reason) => canonicalize(reason.check)),
+			).size
+			return size < bestSize ? index : best
+		}, undefined)
+		return bestIndex === undefined ? [] : [bestIndex]
+	}
+	if (operator === 'implies' && states[0] === 'unmet' && states[1] === 'met') {
+		const leftCount = new Set(
+			(operands[0]?.reasons ?? []).map((reason) => canonicalize(reason.check)),
+		).size
+		const rightCount = new Set(
+			(operands[1]?.reasons ?? []).map((reason) => canonicalize(reason.check)),
+		).size
+		return leftCount <= rightCount ? [0] : [1]
+	}
+	return findDecidingOperands(operator, states)
+}
+
+/**
+ * Settles one expression recursively using minimal-cardinality witness selection at each single-branch connective.
+ *
+ * @param expression - The expression to settle
+ * @param checks - Every check, in the order `extractAtoms` gives the atoms
+ * @param start - The position of the expression's first check. Default: `0`
+ * @returns The settled state, minimal cited checks, and end offset
+ *
+ * @example
+ * ```ts
+ * import { settleMinimalExpression } from '@orkestrel/interpret'
+ * import { createAtom } from '@orkestrel/reason'
+ *
+ * settleMinimalExpression(createAtom('age', 'from', 18), []).state // 'unread'
+ * ```
+ */
+export function settleMinimalExpression(
+	expression: Expression,
+	checks: readonly CheckResult[],
+	start = 0,
+): ExpressionResult {
+	if (expression.form === 'atom') {
+		const result = checks[start]
+		return result === undefined
+			? { state: 'unread', reasons: [], end: start + 1 }
+			: { state: result.state, reasons: [{ check: expression.check, result }], end: start + 1 }
+	}
+	const settled: ExpressionResult[] = []
+	for (const operand of expression.operands) {
+		settled.push(settleMinimalExpression(operand, checks, settled.at(-1)?.end ?? start))
+	}
+	const states = settled.map((operand) => operand.state)
+	const rawReasons = findMinimalOperands(expression.operator, settled).flatMap(
+		(index) => settled[index]?.reasons ?? [],
+	)
+	const seenReasonKeys = new Set<string>()
+	const reasons = rawReasons.filter((reason) => {
+		const key = canonicalize(reason.check)
+		if (seenReasonKeys.has(key)) return false
+		seenReasonKeys.add(key)
+		return true
+	})
+	return {
+		state: combineStates(expression.operator, states),
+		reasons,
+		end: settled.at(-1)?.end ?? start,
+	}
+}
+
+/**
+ * Collects a minimal-cardinality sufficient witness set of reasons for a settled rule result, with
+ * ties broken in authored order.
+ *
+ * @param rule - The rule definition
+ * @param result - The rule evaluation result
+ * @returns The minimal cited reasons, preserving `T3` sufficiency
+ *
+ * @example
+ * ```ts
+ * import { collectMinimalReasons } from '@orkestrel/interpret'
+ * import { createAtom, createLogicalDefinition, createLogicalReasoner, createRule } from '@orkestrel/reason'
+ *
+ * const rule = createRule('r', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', true))
+ * const res = createLogicalReasoner().reason({ age: 21 }, createLogicalDefinition('d', 'Decision', [rule]))
+ * const first = 'rules' in res ? res.rules[0] : undefined
+ * first === undefined ? 0 : collectMinimalReasons(rule, first).length // 1
+ * ```
+ */
+export function collectMinimalReasons(rule: Rule, result: RuleResult): readonly RuleReason[] {
+	const read = attempt(() => {
+		const atoms = rule.premises.flatMap((premise) => extractAtoms(premise))
+		const checks = atoms.map((atom) => atom.check)
+		if (!matchesChecks(checks, result.checks)) return []
+		const premises: ExpressionResult[] = []
+		for (const premise of rule.premises) {
+			premises.push(settleMinimalExpression(premise, result.checks, premises.at(-1)?.end ?? 0))
+		}
+		const states = premises.map((premise) => premise.state)
+		const agreed =
+			states.length === result.premises.length &&
+			states.every((state, index) => state === result.premises[index]) &&
+			combineStates('and', states) === result.state
+		if (!agreed) return []
+		const reasons = findMinimalOperands('and', premises).flatMap(
+			(index) => premises[index]?.reasons ?? [],
+		)
+		const keys = reasons.map((reason) => canonicalize(reason.check))
+		return reasons.filter((_reason, index) => keys.indexOf(keys[index] ?? '') === index)
+	})
+	return isSuccess(read) ? read.value : []
+}
+
 // === The account's text
 
 /**
@@ -3528,7 +3852,7 @@ export function collectRefusalGaps(
  * @remarks
  * The part is the last of `parts`, or the entry its `index` counts to from one, and the parts before
  * it lead the sentence. A refusal that names none is the whole run's. Its field or its key prints
- * with the value it holds, an operator the engine does not know and a thrown error's message print
+ * with the value it holds, an operator the engine does not recognize and a thrown error's message print
  * quoted, and a cap that is no finite number does not print.
  *
  * @param refusal - The refusal
@@ -3786,7 +4110,7 @@ export function joinProseReasons(
  *
  * @param account - The account to realize as prose
  * @param narrator - The narrator supplying discourse words and field leads
- * @param options - Optional `detail` and `layout` settings
+ * @param options - Optional `detail`, `layout`, `aggregated`, and `shortened` settings
  * @returns Complete punctuated prose text
  */
 export function renderProse(
@@ -3796,6 +4120,7 @@ export function renderProse(
 ): string {
 	const resolved = resolveProseOptions(options)
 	if (account.lines.length === 0) return ''
+	const isLine = resolved.detail === 'line'
 	const full = resolved.detail === 'full'
 	const stop = narrator.phrase('prose', 'stop', DEFAULT_LEXICON.prose.stop)
 	const because = narrator.phrase('prose', 'because', DEFAULT_LEXICON.prose.because)
@@ -3804,62 +4129,50 @@ export function renderProse(
 	const leadWord = narrator.phrase('prose', 'lead', DEFAULT_LEXICON.prose.lead)
 	const pair = narrator.phrase('prose', 'pair', DEFAULT_LEXICON.prose.pair)
 	const last = narrator.phrase('prose', 'last', DEFAULT_LEXICON.prose.last)
+	const useShorts = resolved.shortened && supportsProseShorts(account, narrator)
 
-	if (resolved.detail === 'line') {
-		return account.lines
-			.filter((line) => line.role === 'verdict')
-			.map((verdict) => {
-				const children = verdict.lines.filter((child) => child.decisive)
-				const renderedReasons =
-					children.length === 0
-						? ''
-						: renderReasons(
-								children.map((child) => child.text),
-								{
-									reasons: ', ',
-									last: children.length === 2 ? ` ${pair} ` : `${last} `,
-								},
-							)
-				const body =
-					children.length === 1 &&
-					children[0] !== undefined &&
-					children[0].text.startsWith(verdict.text)
-						? children[0].text
-						: children.length === 0
-							? verdict.summary === ''
-								? verdict.text
-								: verdict.summary
-							: joinProseReasons(verdict.text, because, renderedReasons, leadWord)
-				return punctuateSentence(body, stop)
-			})
-			.filter((sentence) => sentence !== '')
-			.join(resolved.layout === 'sentence' ? ' ' : '\n\n')
-	}
-
-	const rootLines = full ? account.lines : account.lines.filter((line) => line.decisive)
-	const hasSectionSiblings = rootLines.some((sibling) => sibling.role !== 'verdict')
+	const rootLines = isLine
+		? account.lines.filter((line) => line.role === 'verdict')
+		: full
+			? account.lines
+			: account.lines.filter((line) => line.decisive)
+	const hasSectionSiblings = !isLine && rootLines.some((sibling) => sibling.role !== 'verdict')
 	const blocks = rootLines.map((verdict) => {
-		const children = full ? verdict.lines : verdict.lines.filter((item) => item.decisive)
+		const introduced = new Set<string>()
+		const children = isLine
+			? verdict.lines.filter((child) => child.decisive)
+			: full
+				? verdict.lines
+				: verdict.lines.filter((item) => item.decisive)
 		const soleRestated =
 			children.length === 1 &&
 			children[0] !== undefined &&
 			children[0].text.startsWith(verdict.text) &&
-			(full ? children[0].lines : children[0].lines.filter((item) => item.decisive)).length === 0
+			(isLine ||
+				(full ? children[0].lines : children[0].lines.filter((item) => item.decisive)).length === 0)
 		if (soleRestated && children[0] !== undefined) {
 			return punctuateSentence(children[0].text, stop)
 		}
 		if (children.length === 0) {
-			const useVerdictText =
-				verdict.summary === '' || (verdict.role === 'verdict' && hasSectionSiblings)
+			const useVerdictText = isLine
+				? verdict.summary === ''
+				: verdict.summary === '' || (verdict.role === 'verdict' && hasSectionSiblings)
 			return punctuateSentence(useVerdictText ? verdict.text : verdict.summary, stop)
 		}
-		const childSentences = children.map((child, index) => {
-			const grand = full ? child.lines : child.lines.filter((item) => item.decisive)
+		const baseItems = children.map((child) => {
+			const grand = isLine ? [] : full ? child.lines : child.lines.filter((item) => item.decisive)
 			const target =
-				grand.length === 1 && grand[0] !== undefined && grand[0].text.startsWith(child.text)
+				!isLine &&
+				grand.length === 1 &&
+				grand[0] !== undefined &&
+				grand[0].text.startsWith(child.text)
 					? grand[0]
 					: child
-			const subchildren = full ? target.lines : target.lines.filter((item) => item.decisive)
+			const subchildren = isLine
+				? []
+				: full
+					? target.lines
+					: target.lines.filter((item) => item.decisive)
 			const subtexts = subchildren.map((sub) => {
 				const chain: AccountLine[] = []
 				const visited = new Set<AccountLine>()
@@ -3906,24 +4219,326 @@ export function renderProse(
 							}),
 							leadWord,
 						)
-			const opposed =
-				verdict.state !== undefined && child.state !== undefined && verdict.state !== child.state
-			const fault = child.source.fault
+			const fault = target.source.fault ?? child.source.fault
 			const rawPath = fault?.path
 			const field =
+				target.source.check?.field ??
 				child.source.check?.field ??
 				(rawPath !== undefined && isFieldPath(rawPath) ? rawPath : undefined)
-			const leadPhrase = field === undefined ? '' : narrator.phrase('leads', formatField(field), '')
-			const opened = opposed
-				? `${contrast} ${body}`
-				: leadPhrase !== ''
-					? `${leadPhrase} ${body}`
-					: /^[a-z]/.test(body)
-						? `${index === 0 ? leadWord : also} ${body}`
-						: body
+			const fieldKey = field === undefined ? undefined : formatField(field)
+			const hasLead = fieldKey !== undefined && narrator.phrase('leads', fieldKey, '') !== ''
+			const check = target.source.check
+			const checkResult = target.source.result
+			const claim: AccountClaim | undefined =
+				target.lines.length === 0 &&
+				subchildren.length === 0 &&
+				check !== undefined &&
+				checkResult !== undefined &&
+				(checkResult.state === 'met' || checkResult.state === 'unmet')
+					? {
+							field: check.field,
+							comparison: check.operator,
+							actual: checkResult.actual,
+							expected: check.value,
+							state: checkResult.state,
+							decisive: child.decisive,
+						}
+					: undefined
+			return {
+				line: child,
+				body,
+				relation: inferProseRelation(child, verdict),
+				field,
+				fieldKey,
+				hasLead,
+				claim,
+				coordinated: false,
+			}
+		})
+		const fusedItems: typeof baseItems = []
+		const fusedConsumed = new Set<number>()
+		if (resolved.aggregated) {
+			for (let index = 0; index < baseItems.length; index += 1) {
+				if (fusedConsumed.has(index)) continue
+				const current = baseItems[index]
+				const next = baseItems[index + 1]
+				if (
+					current !== undefined &&
+					next !== undefined &&
+					!current.hasLead &&
+					!next.hasLead &&
+					current.relation === next.relation &&
+					current.line.decisive === next.line.decisive &&
+					current.field !== undefined &&
+					current.fieldKey !== undefined &&
+					current.claim !== undefined &&
+					next.claim !== undefined
+				) {
+					const forwardPair = matchesIntervalPair(current.claim, next.claim)
+					const reversePair = !forwardPair && matchesIntervalPair(next.claim, current.claim)
+					if (forwardPair || reversePair) {
+						const lower = forwardPair ? current.claim : next.claim
+						const upper = forwardPair ? next.claim : current.claim
+						if (isFiniteNumber(lower.expected) && isFiniteNumber(upper.expected)) {
+							const agreement = narrator.phrase('agreements', current.fieldKey, 'singular')
+							const be = narrator.phrase(agreement, 'be', DEFAULT_LEXICON.agreements.be.singular)
+							const doVerb = narrator.phrase(
+								agreement,
+								'do',
+								DEFAULT_LEXICON.agreements.do.singular,
+							)
+							const fusedBody = narrator.line('fact.compared', {
+								label: narrator.label(current.field),
+								actual: narrator.value(current.field, lower.actual),
+								comparison: narrator.phrase('comparisons', 'between'),
+								expected: narrator.line('value.range', {
+									minimum: narrator.value(current.field, lower.expected),
+									maximum: narrator.value(current.field, upper.expected),
+								}),
+								be,
+								do: doVerb,
+							})
+							fusedItems.push({ ...current, body: fusedBody, claim: undefined, coordinated: true })
+							fusedConsumed.add(index + 1)
+							continue
+						}
+					}
+				}
+				if (current !== undefined) fusedItems.push(current)
+			}
+		} else {
+			fusedItems.push(...baseItems)
+		}
+		const activeItems: typeof baseItems = []
+		const activeConsumed = new Set<number>()
+		if (resolved.aggregated) {
+			for (let index = 0; index < fusedItems.length; index += 1) {
+				if (activeConsumed.has(index)) continue
+				const first = fusedItems[index]
+				if (
+					first === undefined ||
+					first.hasLead ||
+					first.coordinated ||
+					first.claim === undefined ||
+					first.field === undefined ||
+					first.fieldKey === undefined ||
+					first.claim.comparison === 'equals' ||
+					first.claim.comparison === 'any' ||
+					first.claim.comparison === 'none' ||
+					first.claim.comparison === 'between' ||
+					first.claim.comparison === 'outside' ||
+					(first.claim.state === 'unmet' && isBoolean(first.claim.actual))
+				) {
+					if (first !== undefined) activeItems.push(first)
+					continue
+				}
+				const group = [first]
+				for (let offset = 1; offset <= 2; offset += 1) {
+					const candidate = fusedItems[index + offset]
+					if (
+						candidate === undefined ||
+						candidate.hasLead ||
+						candidate.coordinated ||
+						candidate.claim === undefined ||
+						candidate.fieldKey !== first.fieldKey ||
+						candidate.relation !== first.relation ||
+						candidate.line.decisive !== first.line.decisive ||
+						candidate.claim.state !== first.claim.state ||
+						candidate.claim.comparison === 'equals' ||
+						candidate.claim.comparison === 'any' ||
+						candidate.claim.comparison === 'none' ||
+						candidate.claim.comparison === 'between' ||
+						candidate.claim.comparison === 'outside' ||
+						(candidate.claim.state === 'unmet' && isBoolean(candidate.claim.actual)) ||
+						canonicalize(candidate.claim.actual) !== canonicalize(first.claim.actual)
+					) {
+						break
+					}
+					group.push(candidate)
+				}
+				if (group.length < 2) {
+					activeItems.push(first)
+					continue
+				}
+				const labelText = narrator.label(first.field)
+				const actualText = narrator.value(first.field, first.claim.actual)
+				const normalizedActual = actualText.replace(/\s+/g, ' ')
+				const splits = group.map((entry) => {
+					if (!entry.body.startsWith(labelText) || actualText.length === 0) return undefined
+					const afterLabel = entry.body.slice(labelText.length)
+					const needles =
+						normalizedActual === actualText ? [actualText] : [actualText, normalizedActual]
+					const spans: Array<{ readonly start: number; readonly end: number }> = []
+					for (const needle of needles) {
+						const startsWithWord = /[\p{L}\p{N}]/u.test(needle[0] ?? '')
+						const endsWithWord = /[\p{L}\p{N}]/u.test(needle[needle.length - 1] ?? '')
+						const limit = afterLabel.length - needle.length
+						for (let pos = 0; pos <= limit; pos += 1) {
+							if (!afterLabel.startsWith(needle, pos)) continue
+							const end = pos + needle.length
+							const prevChar = pos > 0 ? (afterLabel[pos - 1] ?? '') : ''
+							const nextChar = end < afterLabel.length ? (afterLabel[end] ?? '') : ''
+							const leftOk = !startsWithWord || !/[\p{L}\p{N}]/u.test(prevChar)
+							const rightOk = !endsWithWord || !/[\p{L}\p{N}]/u.test(nextChar)
+							if (leftOk && rightOk) spans.push({ start: pos, end })
+						}
+						if (spans.length > 0) break
+					}
+					const matchedSpan =
+						spans.find((span) => /^\s*[,;]/.test(afterLabel.slice(span.end))) ??
+						spans.find((span) => /^\s+(?:which|and|that)\b/i.test(afterLabel.slice(span.end))) ??
+						spans[0]
+					if (matchedSpan === undefined) return undefined
+					const splitAt = labelText.length + matchedSpan.end
+					const remainder = entry.body.slice(splitAt)
+					if (
+						remainder.trim() === '' ||
+						/^\s*(?:[,;]\s*(?:and\s+must\s+be|but\s+must\s+be|where\b)|\((?:expected|needs)\b)/i.test(
+							remainder,
+						)
+					) {
+						return undefined
+					}
+					return { prefix: entry.body.slice(0, splitAt), remainder }
+				})
+				const leadSplit = splits[0]
+				if (leadSplit === undefined || splits.some((split) => split === undefined)) {
+					activeItems.push(first)
+					continue
+				}
+				const restRemainders = splits.slice(1).flatMap((split) => {
+					if (split === undefined) return []
+					return [
+						split.remainder.replace(/^\s*[,;]\s*(?:which\s+|and\s+that\s+)?/i, '').trimStart(),
+					]
+				})
+				const joined =
+					restRemainders.length === 1
+						? `${leadSplit.prefix}${leadSplit.remainder} ${pair} ${restRemainders[0] ?? ''}`
+						: `${leadSplit.prefix}${leadSplit.remainder}, ${restRemainders[0] ?? ''}${last} ${restRemainders[1] ?? ''}`
+				activeItems.push({ ...first, body: joined, claim: undefined, coordinated: true })
+				for (let offset = 1; offset < group.length; offset += 1) {
+					activeConsumed.add(index + offset)
+				}
+			}
+		} else {
+			activeItems.push(...fusedItems)
+		}
+		const shortItems = useShorts
+			? activeItems.map((item) => {
+					if (item.field === undefined || item.fieldKey === undefined || item.body.trim() === '') {
+						return item
+					}
+					if (!introduced.has(item.fieldKey)) {
+						introduced.add(item.fieldKey)
+						return item
+					}
+					const labelText = narrator.label(item.field)
+					const shortText = narrator.short(item.field)
+					if (
+						shortText.trim() === '' ||
+						shortText.trim().toLowerCase() === labelText.trim().toLowerCase()
+					) {
+						return item
+					}
+					const startsWithBoundary =
+						item.body.startsWith(labelText) &&
+						(item.body.length === labelText.length ||
+							!/[\p{L}\p{N}]/u.test(item.body[labelText.length] ?? '')) &&
+						findPhraseSpans(item.body.slice(labelText.length), labelText).length === 0
+					const fallbackSpans = startsWithBoundary ? [] : findPhraseSpans(item.body, labelText)
+					const span = startsWithBoundary
+						? { start: 0, end: labelText.length }
+						: fallbackSpans.length === 1
+							? fallbackSpans[0]
+							: undefined
+					if (span === undefined) return item
+					const beforeQuotes = (item.body.slice(0, span.start).match(/"/g) ?? []).length
+					if (beforeQuotes % 2 === 1) return item
+					return {
+						...item,
+						body: `${item.body.slice(0, span.start)}${shortText}${item.body.slice(span.end)}`,
+					}
+				})
+			: activeItems
+		if (isLine) {
+			const renderedReasons = renderReasons(
+				shortItems.map((item) => item.body),
+				{ reasons: ', ', last: shortItems.length === 2 ? ` ${pair} ` : `${last} ` },
+			)
+			return punctuateSentence(
+				joinProseReasons(verdict.text, because, renderedReasons, leadWord),
+				stop,
+			)
+		}
+		const leadingSupportCount = shortItems.findIndex((item) => item.relation !== 'support')
+		const candidateSupportLen = leadingSupportCount === -1 ? shortItems.length : leadingSupportCount
+		const verdictTrimmed = verdict.text.trim()
+		const canCheckSubordinate =
+			candidateSupportLen >= 1 &&
+			candidateSupportLen <= 3 &&
+			!SENTENCE_END_PATTERN.test(verdictTrimmed) &&
+			findPhraseSpans(verdictTrimmed, because).length === 0
+		const supportSlice = canCheckSubordinate ? shortItems.slice(0, candidateSupportLen) : []
+		const canSubordinate =
+			supportSlice.length > 0 &&
+			supportSlice.every((item) => {
+				const trimmedBody = item.body.trim()
+				return (
+					!item.hasLead &&
+					trimmedBody.length > 0 &&
+					!SENTENCE_END_PATTERN.test(trimmedBody) &&
+					!/[.!?]\s+/.test(trimmedBody) &&
+					!trimmedBody.includes('; ') &&
+					findPhraseSpans(trimmedBody, because).length === 0
+				)
+			})
+		const subordinatedItems = canSubordinate ? supportSlice : []
+		const standaloneItems = canSubordinate ? shortItems.slice(candidateSupportLen) : shortItems
+		const rootSentence =
+			subordinatedItems.length === 0
+				? punctuateSentence(verdict.text, stop)
+				: punctuateSentence(
+						joinProseReasons(
+							verdict.text,
+							because,
+							renderReasons(
+								subordinatedItems.map((item) => item.body),
+								{
+									reasons: ', ',
+									last: subordinatedItems.length === 2 ? ` ${pair} ` : `${last} `,
+								},
+							),
+							leadWord,
+						),
+						stop,
+					)
+		const childSentences = standaloneItems.map((item, index) => {
+			const leadPhrase =
+				item.fieldKey === undefined ? '' : narrator.phrase('leads', item.fieldKey, '')
+			const headPhrase =
+				item.fieldKey === undefined ? '' : narrator.phrase('heads', item.fieldKey, '')
+			const rawLabel = item.field === undefined ? '' : narrator.label(item.field)
+			const headSpan =
+				headPhrase !== '' && rawLabel !== ''
+					? item.body.startsWith(rawLabel) &&
+						(item.body.length === rawLabel.length ||
+							!/[\p{L}\p{N}]/u.test(item.body[rawLabel.length] ?? ''))
+						? { start: 0, end: rawLabel.length }
+						: findPhraseSpans(item.body, rawLabel).find((span) => span.start === 0)
+					: undefined
+			const headBody =
+				headSpan === undefined ? item.body : `${headPhrase}${item.body.slice(headSpan.end)}`
+			const opened =
+				item.relation === 'contrast'
+					? `${contrast} ${item.body}`
+					: leadPhrase !== ''
+						? `${leadPhrase} ${item.body}`
+						: /^[a-z]/.test(headBody)
+							? `${index === 0 ? leadWord : also} ${headBody}`
+							: headBody
 			return punctuateSentence(opened, stop)
 		})
-		const rootSentence = punctuateSentence(verdict.text, stop)
 		return [rootSentence, ...childSentences].filter((sentence) => sentence !== '').join(' ')
 	})
 	return blocks.filter((block) => block !== '').join(resolved.layout === 'sentence' ? ' ' : '\n\n')
@@ -4268,17 +4883,23 @@ export function findUnclaimedNumbers(
 	numbers: readonly ReadNumber[],
 	entities: readonly Entity[],
 ): ReadonlyArray<number | string> {
-	const claimed = [
+	const claimedSpans = entities.flatMap((entity) =>
+		entity.span === undefined ? [] : [entity.span],
+	)
+	const claimedValues = [
 		...entities.flatMap<unknown>((entity) =>
-			isArray(entity.value) ? [...entity.value] : [entity.value],
+			entity.span !== undefined ? [] : isArray(entity.value) ? [...entity.value] : [entity.value],
 		),
 	]
 	return numbers.flatMap<number | string>((number) => {
 		if (number.foreign !== undefined) return []
+		if (claimedSpans.some((span) => number.start >= span.start && number.end <= span.end)) {
+			return []
+		}
 		if (number.unreadable !== undefined || number.value === undefined) return [number.raw]
-		const at = claimed.indexOf(number.value)
+		const at = claimedValues.indexOf(number.value)
 		if (at < 0) return [number.value]
-		claimed.splice(at, 1)
+		claimedValues.splice(at, 1)
 		return []
 	})
 }
@@ -4384,7 +5005,9 @@ export function settleEntities(
 	if (subject === undefined) return entities
 	const read = entities.map((entity) => {
 		const value = resolveField(subject, findEntityField(entity, mappings))
-		return value === entity.value ? entity : { ...entity, value }
+		const { span: _omittedSpan, ...withoutSpan } = entity
+		const normalizedEntity = entity.provenance.category === 'extracted' ? entity : withoutSpan
+		return value === normalizedEntity.value ? normalizedEntity : { ...normalizedEntity, value }
 	})
 	const filled = admission.defaulted.map<Entity>((field) => {
 		const key = formatField(field)
@@ -4460,6 +5083,62 @@ export function scanRecipeShape(recipe: Recipe): readonly string[] {
 					`Computation of "${formatField(computation.field)}" reads "${name}", which nothing fills`,
 			),
 	)
+	const invalidMeasures = recipe.mappings.flatMap((mapping) => {
+		const parts = mapping.measure?.parts
+		if (parts === undefined) return []
+		const key = formatField(mapping.field)
+		const errors: string[] = []
+		const cleaned = parts.map((part) => collapseWhitespace(part).toLowerCase())
+		if (cleaned.some((part) => part.length === 0)) {
+			errors.push(`Field "${key}" measure parts must not be blank`)
+		}
+		if (new Set(cleaned).size !== cleaned.length) {
+			errors.push(`Field "${key}" measure parts must not repeat`)
+		}
+		return errors
+	})
+	const invalidValues = recipe.mappings.flatMap((mapping) => {
+		if (mapping.values === undefined) return []
+		const key = formatField(mapping.field)
+		const errors: string[] = []
+		const seenValues = new Set<string | number | boolean>()
+		const seenAliases = new Set<string>()
+		for (const entry of mapping.values) {
+			if (seenValues.has(entry.value)) {
+				errors.push(`Field "${key}" repeats discrete value ${preview(entry.value)}`)
+			}
+			seenValues.add(entry.value)
+			for (const alias of entry.aliases) {
+				const cleaned = collapseWhitespace(alias).toLowerCase()
+				if (cleaned.length === 0) {
+					errors.push(`Field "${key}" value alias must not be blank`)
+				} else if (seenAliases.has(cleaned)) {
+					errors.push(`Field "${key}" repeats value alias ${preview(alias)}`)
+				} else {
+					seenAliases.add(cleaned)
+				}
+			}
+		}
+		if (compiled.success) {
+			const resolved = findFieldShape(shape, mapping.field)
+			if (resolved.declared && resolved.shape !== undefined) {
+				const optInner =
+					resolved.shape.category === 'optional' ? resolved.shape.inner : resolved.shape
+				const arrInner = optInner.category === 'array' ? optInner.items : optInner
+				const nullInner = arrInner.category === 'optional' ? arrInner.inner : arrInner
+				const inner = nullInner.category === 'nullable' ? nullInner.inner : nullInner
+				const valueContract = attempt(() => createContract(inner))
+				if (valueContract.success) {
+					for (const entry of mapping.values) {
+						if (!valueContract.value.is(entry.value)) {
+							errors.push(`Field "${key}" value ${preview(entry.value)} does not match its shape`)
+						}
+					}
+				}
+			}
+		}
+		return errors
+	})
 	return [
 		...scanShape(shape),
 		...(compiled.success
@@ -4471,6 +5150,8 @@ export function scanRecipeShape(recipe: Recipe): readonly string[] {
 		...computed,
 		...unfilled,
 		...unbound,
+		...invalidMeasures,
+		...invalidValues,
 	]
 }
 
@@ -4725,33 +5406,6 @@ export function matchesFieldNumber(
 }
 
 /**
- * Splits normalized read-back text into non-empty clauses using {@link CLAUSE_BREAK_PATTERN}.
- *
- * @param text - Normalized text to split
- * @returns Non-empty clauses with their original start and end offsets
- *
- * @example
- * ```ts
- * import { splitReadbackClauses } from '@orkestrel/interpret'
- *
- * splitReadbackClauses('Age is 30 and Cost is $900.00').map((clause) => clause.text.trim())
- * // ['Age is 30', 'Cost is $900.00']
- * ```
- */
-export function splitReadbackClauses(text: string): readonly ReadbackClause[] {
-	const breaks = [
-		...text.matchAll(new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)),
-	]
-	const starts = [0, ...breaks.map((found) => found.index + found[0].length)]
-	const ends = [...breaks.map((found) => found.index), text.length]
-	return starts.flatMap((start, index) => {
-		const end = ends[index] ?? text.length
-		const slice = text.slice(start, end)
-		return slice.trim().length === 0 ? [] : [{ text: slice, start, end }]
-	})
-}
-
-/**
  * Finds all Unicode whole-phrase spans of `phrase` inside `text`.
  *
  * @param text - The text to search
@@ -4942,13 +5596,7 @@ export function collectActiveCues(
 		unmet: new Set<string>(),
 		unread: new Set<string>(),
 	}
-	const stateTables = [
-		lexicon.cues,
-		lexicon.verdicts,
-		lexicon.rules,
-		lexicon.breaches,
-		lexicon.checks,
-	]
+	const stateTables = [lexicon.cues, lexicon.verdicts, lexicon.rules, lexicon.checks]
 	for (const state of ['met', 'unmet', 'unread'] as const) {
 		const target = buckets[state]
 		for (const table of stateTables) {
@@ -4969,6 +5617,7 @@ export function collectActiveCues(
 		lexicon.statuses.eligible,
 		lexicon.statuses.conditional,
 		lexicon.dispositions.approved,
+		...lexicon.cues.approved,
 	]) {
 		const cleaned = word.trim().toLowerCase()
 		if (cleaned !== '') buckets.met.add(cleaned)
@@ -4977,6 +5626,7 @@ export function collectActiveCues(
 		lexicon.eligibilities.ineligible,
 		lexicon.statuses.ineligible,
 		lexicon.dispositions.denied,
+		...lexicon.cues.denied,
 	]) {
 		const cleaned = word.trim().toLowerCase()
 		if (cleaned !== '') buckets.unmet.add(cleaned)
@@ -4987,6 +5637,7 @@ export function collectActiveCues(
 		lexicon.statuses.incomplete,
 		lexicon.statuses.unrated,
 		lexicon.dispositions.submitted,
+		...lexicon.cues.submitted,
 		lexicon.frames['result.refused'].replace(/\{\{[^}]+\}\}/g, '').replace(/\s+/g, ' '),
 		lexicon.frames['result.partial'].replace(/\{\{[^}]+\}\}/g, '').replace(/\s+/g, ' '),
 	]) {
@@ -5011,11 +5662,2071 @@ export function collectActiveLinks(lexicon: Lexicon): readonly string[] {
 	const links = new Set<string>()
 	for (const [id, frame] of Object.entries(lexicon.frames)) {
 		if (!id.startsWith('fact.') && id !== 'result.solution' && !id.startsWith('source.')) continue
-		const match = /\{\{label\}\}([^{]+)\{\{(?:actual|value)\}\}/.exec(frame)
-		const literal = match?.[1]?.trim().toLowerCase()
-		if (literal !== undefined && literal !== '' && !READBACK_FORWARD_CUE_PATTERN.test(literal)) {
-			links.add(literal)
+		for (const number of AGREEMENT_NUMBERS) {
+			const expanded = frame
+				.replaceAll('{{be}}', lexicon.agreements.be[number])
+				.replaceAll('{{do}}', lexicon.agreements.do[number])
+			const match = /\{\{label\}\}([^{]+)\{\{(?:actual|value)\}\}/.exec(expanded)
+			const literal = match?.[1]?.trim().toLowerCase()
+			if (literal !== undefined && literal !== '' && !READBACK_FORWARD_CUE_PATTERN.test(literal)) {
+				links.add(literal)
+			}
 		}
 	}
 	return Object.freeze([...links])
+}
+
+/**
+ * Extracts balanced pushdown syntactic scopes from normalized read-back text in linear time.
+ *
+ * @param text - Normalized read-back text
+ * @returns Ordered top-level `'sentence'` scopes with nested `'heading'`, `'clause'`, and `'aside'` children
+ *
+ * @example
+ * ```ts
+ * import { extractReadbackScopes } from '@orkestrel/interpret'
+ *
+ * extractReadbackScopes('Loan passes, because Age is 25 (minimum 21).')[0]?.scopes.map((s) => s.role)
+ * // ['nucleus', 'premise']
+ * ```
+ */
+export function extractReadbackScopes(text: string): readonly ReadbackScope[] {
+	if (text.trim().length === 0) return []
+	const textLength = text.length
+	const stack: Array<{
+		readonly close: string
+		readonly start: number
+		readonly children: ReadbackScope[]
+	}> = []
+	const topAsides: ReadbackScope[] = []
+	for (let index = 0; index < textLength; index += 1) {
+		const ch = text.charAt(index)
+		if (ch !== '(' && ch !== '[' && ch !== ')' && ch !== ']') continue
+		const slashPositions: number[] = []
+		for (let pos = index - 1; pos >= 0 && text.charCodeAt(pos) === 92; pos -= 1) {
+			slashPositions.push(pos)
+		}
+		if (slashPositions.length % 2 === 1) continue
+		if (ch === '(' || ch === '[') {
+			stack.push({ close: ch === '(' ? ')' : ']', start: index, children: [] })
+			continue
+		}
+		const matchIdx = stack.findLastIndex((frame) => frame.close === ch)
+		if (matchIdx === -1) continue
+		const dropped = stack.splice(matchIdx + 1)
+		for (const unclosed of dropped) topAsides.push(...unclosed.children)
+		const matched = stack.pop()
+		if (matched === undefined) continue
+		const aside: ReadbackScope = {
+			start: matched.start,
+			end: index + 1,
+			bracket: 'aside',
+			scopes: matched.children,
+		}
+		const parent = stack[stack.length - 1]
+		if (parent === undefined) topAsides.push(aside)
+		else parent.children.push(aside)
+	}
+	for (const unclosed of stack) topAsides.push(...unclosed.children)
+	topAsides.sort((left, right) => left.start - right.start)
+	const inAside = new Uint8Array(textLength)
+	const asideStartAt = new Int32Array(textLength).fill(-1)
+	for (let asideIdx = 0; asideIdx < topAsides.length; asideIdx += 1) {
+		const aside = topAsides[asideIdx]
+		if (aside === undefined) continue
+		inAside.fill(1, aside.start, aside.end)
+		asideStartAt[aside.start] = asideIdx
+	}
+	const sentenceBreaks: number[] = []
+	for (let index = 0; index < textLength; index += 1) {
+		if (inAside[index] !== 0) continue
+		const ch = text.charAt(index)
+		if (
+			ch === '\n' ||
+			ch === ';' ||
+			ch === '!' ||
+			ch === '?' ||
+			(ch === '.' && !/\d/.test(text.charAt(index + 1)))
+		) {
+			sentenceBreaks.push(index)
+		}
+	}
+	const starts = [0, ...sentenceBreaks.map((pos) => pos + 1)]
+	const ends = [...sentenceBreaks, textLength]
+	const leadPattern = /^(?:because|since|given\s+that|given|as|due\s+to|when|if|provided\s+that)\b/i
+	const sentences: ReadbackScope[] = []
+	for (let sentIdx = 0; sentIdx < starts.length; sentIdx += 1) {
+		const rawStart = starts[sentIdx] ?? 0
+		const rawEnd = ends[sentIdx] ?? textLength
+		const slice = text.slice(rawStart, rawEnd)
+		const leadTrim = slice.length - slice.trimStart().length
+		const trailTrim = slice.length - slice.trimEnd().length
+		const sentStart = rawStart + leadTrim
+		const sentEnd = rawEnd - trailTrim
+		if (sentStart >= sentEnd) continue
+		const sentSlice = text.slice(sentStart, sentEnd)
+		const firstMarkerMatch = [
+			...sentSlice.matchAll(
+				new RegExp(READBACK_CLAUSE_SCOPE_PATTERN.source, READBACK_CLAUSE_SCOPE_PATTERN.flags),
+			),
+		].find((entry) => inAside[sentStart + entry.index] === 0)
+		const firstMarkerPos =
+			firstMarkerMatch === undefined ? sentEnd : sentStart + firstMarkerMatch.index
+		const colonMatch = [...text.slice(sentStart, firstMarkerPos).matchAll(/:/g)].find((entry) => {
+			const pos = sentStart + entry.index
+			return inAside[pos] === 0 && !/\d:\d/.test(text.slice(Math.max(0, pos - 1), pos + 2))
+		})
+		const children: ReadbackScope[] = []
+		const colon = colonMatch === undefined ? -1 : sentStart + colonMatch.index
+		const hasHeading =
+			colon !== -1 &&
+			text.slice(sentStart, colon).trim().length > 0 &&
+			text.slice(colon + 1, sentEnd).trim().length > 0
+		if (hasHeading) {
+			const hSlice = text.slice(sentStart, colon)
+			const hStart = sentStart + (hSlice.length - hSlice.trimStart().length)
+			const hEnd = colon - (hSlice.length - hSlice.trimEnd().length)
+			const headingScopes: ReadbackScope[] = []
+			for (let pos = hStart; pos < hEnd; pos += 1) {
+				const asideIdx = asideStartAt[pos] ?? -1
+				if (asideIdx === -1) continue
+				const aside = topAsides[asideIdx]
+				if (aside !== undefined && aside.end <= hEnd) headingScopes.push(aside)
+			}
+			children.push({
+				start: hStart,
+				end: hEnd,
+				bracket: 'heading',
+				role: 'nucleus',
+				scopes: headingScopes,
+			})
+		}
+		const bodyRawStart = hasHeading ? colon + 1 : sentStart
+		const bodyRawSlice = text.slice(bodyRawStart, sentEnd)
+		const bodyStart = bodyRawStart + (bodyRawSlice.length - bodyRawSlice.trimStart().length)
+		const bodyEnd = sentEnd - (bodyRawSlice.length - bodyRawSlice.trimEnd().length)
+		if (bodyStart < bodyEnd) {
+			const bodyText = text.slice(bodyStart, bodyEnd)
+			const rawSplits: Array<{ readonly offset: number; readonly role: ReadbackRole }> = []
+			for (const match of bodyText.matchAll(
+				new RegExp(READBACK_CLAUSE_SCOPE_PATTERN.source, READBACK_CLAUSE_SCOPE_PATTERN.flags),
+			)) {
+				const abs = bodyStart + match.index
+				if (inAside[abs] !== 0) continue
+				const word = match[0].toLowerCase()
+				const role: ReadbackRole = /^(?:when|if|provided)/i.test(word)
+					? 'condition'
+					: /^(?:but|however|whereas)/i.test(word)
+						? 'nucleus'
+						: 'premise'
+				rawSplits.push({ offset: abs, role })
+			}
+			const clauseStarts: Array<{ readonly offset: number; readonly role: ReadbackRole }> = [
+				{
+					offset: bodyStart,
+					role: rawSplits[0]?.offset === bodyStart ? rawSplits[0].role : 'nucleus',
+				},
+				...rawSplits.filter((entry) => entry.offset > bodyStart),
+			]
+			const commaExpanded: Array<{
+				readonly start: number
+				readonly end: number
+				readonly role: ReadbackRole
+			}> = []
+			for (let idx = 0; idx < clauseStarts.length; idx += 1) {
+				const cur = clauseStarts[idx]
+				const nxt = clauseStarts[idx + 1]
+				if (cur === undefined) continue
+				const cEnd = nxt?.offset ?? bodyEnd
+				const cSlice = text.slice(cur.offset, cEnd)
+				const cStart = cur.offset + (cSlice.length - cSlice.trimStart().length)
+				const trimmedEnd = cEnd - (cSlice.length - cSlice.trimEnd().length)
+				if (cStart >= trimmedEnd) continue
+				const startsSubordinate =
+					idx === 0 &&
+					(cur.role === 'premise' || cur.role === 'condition') &&
+					leadPattern.test(text.slice(cStart, trimmedEnd))
+				const commaMatch = startsSubordinate
+					? [...text.slice(cStart, trimmedEnd).matchAll(/,/g)].find((entry) => {
+							const pos = cStart + entry.index
+							return (
+								inAside[pos] === 0 &&
+								!/^\s*(?:which|who|whom|whose|where)\b/i.test(text.slice(pos + 1, trimmedEnd))
+							)
+						})
+					: undefined
+				const commaPos = commaMatch === undefined ? -1 : cStart + commaMatch.index
+				if (commaPos > cStart && commaPos + 1 < trimmedEnd) {
+					const firstEnd =
+						commaPos -
+						(text.slice(cStart, commaPos).length - text.slice(cStart, commaPos).trimEnd().length)
+					const secondRaw = text.slice(commaPos + 1, trimmedEnd)
+					const secondStart = commaPos + 1 + (secondRaw.length - secondRaw.trimStart().length)
+					if (cStart < firstEnd) {
+						commaExpanded.push({ start: cStart, end: firstEnd, role: cur.role })
+					}
+					if (secondStart < trimmedEnd) {
+						commaExpanded.push({ start: secondStart, end: trimmedEnd, role: 'nucleus' })
+					}
+				} else {
+					commaExpanded.push({ start: cStart, end: trimmedEnd, role: cur.role })
+				}
+			}
+			for (const entry of commaExpanded) {
+				const clauseScopes: ReadbackScope[] = []
+				for (let pos = entry.start; pos < entry.end; pos += 1) {
+					const asideIdx = asideStartAt[pos] ?? -1
+					if (asideIdx === -1) continue
+					const aside = topAsides[asideIdx]
+					if (aside !== undefined && aside.end <= entry.end) clauseScopes.push(aside)
+				}
+				children.push({
+					start: entry.start,
+					end: entry.end,
+					bracket: 'clause',
+					role: entry.role,
+					scopes: clauseScopes,
+				})
+			}
+		}
+		sentences.push({ start: sentStart, end: sentEnd, bracket: 'sentence', scopes: children })
+	}
+	return sentences
+}
+
+/**
+ * Collects unified phrase entries for account names, part names, field labels, and short labels.
+ *
+ * @param accountName - The narrated top-level account name
+ * @param partNames - Child rule, group, factor, line, or scope names
+ * @param fields - Aggregated field records for the narration
+ * @param shorts - Optional `glossary.shorts` lookup table
+ * @returns Deduplicated phrase entries in scan order
+ *
+ * @example
+ * ```ts
+ * import { collectReadbackPhrases } from '@orkestrel/interpret'
+ *
+ * collectReadbackPhrases('Loan', ['Adult'], [], { age: 'Age' }).length // 2
+ * ```
+ */
+export function collectReadbackPhrases(
+	accountName: string,
+	partNames: readonly string[],
+	fields: readonly ReadbackField[],
+	shorts?: Readonly<Record<string, string>>,
+): readonly ReadbackPhrase[] {
+	const entries: ReadbackPhrase[] = []
+	const seen = new Set<string>()
+	const raw: ReadbackPhrase[] = [
+		...(accountName.trim().length > 0 ? [{ text: accountName.trim(), id: accountName }] : []),
+		...partNames
+			.filter((part) => part.trim().length > 0)
+			.map((part) => ({ text: part.trim(), id: part })),
+		...fields.flatMap<ReadbackPhrase>((field) => {
+			const list: ReadbackPhrase[] = []
+			if (field.label.trim().length > 0) {
+				list.push({ text: field.label.trim(), field: field.field })
+			}
+			const shortWord = findWord(shorts, field.key)
+			if (shortWord !== undefined && shortWord.trim().length > 0) {
+				list.push({ text: shortWord.trim(), field: field.field })
+			}
+			return list
+		}),
+	]
+	for (const entry of raw) {
+		const key = `${entry.text.toLowerCase()}|${entry.id ?? ''}|${entry.field === undefined ? '' : formatField(entry.field)}`
+		if (seen.has(key)) continue
+		seen.add(key)
+		entries.push(Object.freeze(entry))
+	}
+	return Object.freeze(entries)
+}
+
+/**
+ * Scans normalized read-back text for longest-match occurrences of phrase entries, dropping
+ * mentions strictly contained inside longer matched spans.
+ *
+ * @param text - Normalized read-back text
+ * @param phrases - Phrase entries to locate
+ * @returns Non-contained mentions ordered by `start` ascending
+ *
+ * @example
+ * ```ts
+ * import { scanReadbackMentions } from '@orkestrel/interpret'
+ *
+ * scanReadbackMentions('Applicant age is 25', [
+ * 	{ text: 'Applicant age', field: 'age' },
+ * 	{ text: 'age', field: 'other' },
+ * ]).map((m) => m.phrase.text) // ['Applicant age']
+ * ```
+ */
+export function scanReadbackMentions(
+	text: string,
+	phrases: readonly ReadbackPhrase[],
+): readonly ReadbackMention[] {
+	const raw = phrases.flatMap((phrase) =>
+		findPhraseSpans(text, phrase.text).map((span) => ({
+			start: span.start,
+			end: span.end,
+			phrase,
+		})),
+	)
+	const kept = raw
+		.filter(
+			(mention) =>
+				!raw.some(
+					(other) =>
+						other.start <= mention.start &&
+						other.end >= mention.end &&
+						(other.start < mention.start || other.end > mention.end),
+				),
+		)
+		.toSorted((left, right) => left.start - right.start || right.end - left.end)
+	const seen = new Set<string>()
+	const unique: ReadbackMention[] = []
+	for (const mention of kept) {
+		const key = `${mention.start}:${mention.end}:${mention.phrase.id ?? ''}:${mention.phrase.field === undefined ? '' : formatField(mention.phrase.field)}`
+		if (seen.has(key)) continue
+		seen.add(key)
+		unique.push(mention)
+	}
+	return unique
+}
+
+/**
+ * Derives typed truth propositions from an `Account` tree without mutating any line.
+ *
+ * @param account - The narrated account to inspect
+ * @returns Structured claims collected in pre-order across all account lines
+ *
+ * @example
+ * ```ts
+ * import { buildAccountLine, collectAccountClaims } from '@orkestrel/interpret'
+ *
+ * collectAccountClaims({
+ * 	id: 'a',
+ * 	name: 'A',
+ * 	lines: [buildAccountLine({ role: 'reason', text: 'Age', decisive: true, source: { check: { field: 'age', operator: 'from', value: 18 } } })],
+ * }).length // 1
+ * ```
+ */
+export function collectAccountClaims(account: Account): readonly AccountClaim[] {
+	const claims: AccountClaim[] = []
+	const stack: Array<{ readonly line: AccountLine; readonly decisive: boolean }> = account.lines
+		.map((line) => ({ line, decisive: line.decisive }))
+		.toReversed()
+	while (stack.length > 0) {
+		const current = stack.pop()
+		if (current === undefined) continue
+		const { line, decisive } = current
+		const {
+			check,
+			result,
+			rule,
+			fault,
+			refusal,
+			factor,
+			group,
+			equation,
+			deduction,
+			fact,
+			finding,
+			line: familyLine,
+			pass,
+			scope,
+		} = line.source
+		if (check !== undefined) {
+			const comparison = isComparison(check.operator) ? check.operator : undefined
+			const state = result?.state ?? line.state
+			claims.push({
+				field: check.field,
+				...(rule === undefined ? {} : { rule }),
+				...(comparison === undefined ? {} : { comparison }),
+				...(result !== undefined && 'actual' in result ? { actual: result.actual } : {}),
+				expected: check.value,
+				...(state === undefined ? {} : { state }),
+				decisive,
+			})
+		} else if (rule !== undefined) {
+			claims.push({
+				rule,
+				...(line.state === undefined ? {} : { state: line.state }),
+				decisive,
+			})
+		} else if (fault !== undefined) {
+			claims.push({ field: fault.path, decisive })
+		} else if (refusal !== undefined) {
+			if (refusal.field !== undefined) {
+				claims.push({
+					field: refusal.field,
+					...(refusal.actual === undefined ? {} : { actual: refusal.actual }),
+					decisive,
+				})
+			} else {
+				const partId =
+					refusal.group ?? refusal.factor ?? refusal.rule ?? refusal.equation ?? refusal.deduction
+				if (partId !== undefined) {
+					claims.push({
+						rule: partId,
+						...(refusal.actual === undefined ? {} : { actual: refusal.actual }),
+						decisive,
+					})
+				}
+			}
+		} else {
+			const partId =
+				factor ?? group ?? equation ?? deduction ?? finding ?? familyLine ?? pass ?? scope ?? fact
+			if (partId !== undefined) {
+				claims.push({
+					rule: partId,
+					...(line.state === undefined ? {} : { state: line.state }),
+					decisive,
+				})
+			}
+		}
+		for (let index = line.lines.length - 1; index >= 0; index -= 1) {
+			const child = line.lines[index]
+			if (child !== undefined) stack.push({ line: child, decisive: decisive && child.decisive })
+		}
+	}
+	return claims
+}
+
+/**
+ * Inverts a normalized text span back to raw character offsets through a `Normalizer` edit log.
+ *
+ * @param span - Normalized character span
+ * @param edits - Ordered edit records emitted by `Normalizer.normalize`
+ * @returns Raw character span corresponding to `span`
+ *
+ * @example
+ * ```ts
+ * import { computeTextSpan } from '@orkestrel/interpret'
+ *
+ * computeTextSpan({ start: 5, end: 7 }, [{ raw: { start: 0, end: 3 }, normalized: { start: 0, end: 4 } }])
+ * // { start: 4, end: 6 }
+ * ```
+ */
+export function computeTextSpan(span: TextSpan, edits: readonly TextEdit[]): TextSpan {
+	const ordered = edits.toSorted((left, right) => left.normalized.start - right.normalized.start)
+	const resolved = ordered.reduce<{
+		readonly start: number | undefined
+		readonly end: number | undefined
+		readonly delta: number
+	}>(
+		(acc, edit) => ({
+			start:
+				acc.start !== undefined
+					? acc.start
+					: span.start < edit.normalized.start
+						? span.start - acc.delta
+						: span.start < edit.normalized.end
+							? edit.raw.start
+							: undefined,
+			end:
+				acc.end !== undefined
+					? acc.end
+					: span.end <= edit.normalized.start
+						? span.end - acc.delta
+						: span.end <= edit.normalized.end
+							? edit.raw.end
+							: undefined,
+			delta:
+				acc.delta + (edit.normalized.end - edit.normalized.start - (edit.raw.end - edit.raw.start)),
+		}),
+		{ start: undefined, end: undefined, delta: 0 },
+	)
+	const start = Math.max(0, resolved.start ?? span.start - resolved.delta)
+	const end = Math.max(start, resolved.end ?? span.end - resolved.delta)
+	return { start, end }
+}
+
+/**
+ * Scales a non-negative decimal digit string by an integer scale factor in exact base-10
+ * arithmetic.
+ *
+ * @param digits - Unsigned digit string, optionally carrying thousands commas and a fractional part
+ * @param scale - Positive safe-integer multiplier
+ * @returns Exact scaled value, or `{ unreadable: 'precision' | 'overflow' }`
+ *
+ * @example
+ * ```ts
+ * import { computeScaledDecimal } from '@orkestrel/interpret'
+ *
+ * computeScaledDecimal('2.05', 1_000_000) // { value: 2050000 }
+ * computeScaledDecimal('0.0000000001', 1000) // { unreadable: 'precision' }
+ * ```
+ */
+export function computeScaledDecimal(digits: string, scale: number): DecimalScaleResult {
+	const trimmedDigits = digits.trim()
+	if (!/^(?:\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)$/.test(trimmedDigits)) {
+		return { unreadable: 'precision' }
+	}
+	const cleaned = trimmedDigits.replace(/,/g, '')
+	if (!isFiniteNumber(scale) || scale <= 0 || !Number.isSafeInteger(scale)) {
+		return { unreadable: 'precision' }
+	}
+	const parts = cleaned.split('.')
+	const wholePart = parts[0] === undefined || parts[0] === '' ? '0' : parts[0]
+	const fracPart = parts[1] ?? ''
+	const fracLength = fracPart.length
+	const productText = (BigInt(`${wholePart}${fracPart}`) * BigInt(scale)).toString()
+	if (productText === '0') return { value: 0 }
+	const trailingMatch = /0+$/.exec(productText)
+	const stripped = Math.min(fracLength, trailingMatch?.[0].length ?? 0)
+	const trimmed = productText.slice(0, productText.length - stripped)
+	const remainingDecimals = fracLength - stripped
+	if (remainingDecimals > 6) return { unreadable: 'precision' }
+	const wholeDigits =
+		remainingDecimals === 0
+			? trimmed
+			: trimmed.length <= remainingDecimals
+				? '0'
+				: trimmed.slice(0, trimmed.length - remainingDecimals)
+	if (BigInt(wholeDigits) > BigInt(Number.MAX_SAFE_INTEGER)) return { unreadable: 'overflow' }
+	const formatted =
+		remainingDecimals === 0
+			? trimmed
+			: trimmed.length <= remainingDecimals
+				? `0.${'0'.repeat(remainingDecimals - trimmed.length)}${trimmed}`
+				: `${trimmed.slice(0, trimmed.length - remainingDecimals)}.${trimmed.slice(trimmed.length - remainingDecimals)}`
+	const value = Number(formatted)
+	if (!isFiniteNumber(value) || value > Number.MAX_SAFE_INTEGER) return { unreadable: 'overflow' }
+	if (remainingDecimals === 0) {
+		return Number.isSafeInteger(value) && BigInt(value).toString() === formatted
+			? { value }
+			: { unreadable: 'overflow' }
+	}
+	return value.toFixed(remainingDecimals) === formatted ? { value } : { unreadable: 'precision' }
+}
+
+/**
+ * Folds prior same-domain turns chronologically with AGM conflict contraction so contested fields
+ * do not carry over across turns.
+ *
+ * @param turns - Chronological prior interpretations
+ * @param recipe - Target recipe whose domain and mappings govern carry-over
+ * @returns Carried entities ready for `Clarifier` settlement
+ *
+ * @example
+ * ```ts
+ * import { objectShape, numberShape } from '@orkestrel/contract'
+ * import { createQuantitativeDefinition, createFactorGroup, createFieldFactor } from '@orkestrel/reason'
+ * import { collectCarriedEntities } from '@orkestrel/interpret'
+ *
+ * const recipe = {
+ * 	id: 'r1',
+ * 	name: 'R',
+ * 	domain: 'd',
+ * 	intents: ['calculate'],
+ * 	mappings: [{ entity: 'hours', aliases: [], field: 'hours' }],
+ * 	computations: [],
+ * 	shape: objectShape({ hours: numberShape() }),
+ * 	definition: createQuantitativeDefinition('r1', 'R', [createFactorGroup('g', 'sum', [createFieldFactor('hours', 'hours')])]),
+ * }
+ * collectCarriedEntities([], recipe) // []
+ * ```
+ */
+export function collectCarriedEntities(
+	turns: readonly Interpretation[],
+	recipe: Recipe,
+): readonly Entity[] {
+	const carriedByField = new Map<string, Entity>()
+	const domainLower = recipe.domain.toLowerCase()
+	for (const turn of turns) {
+		if (turn.recipe !== undefined) {
+			if (turn.recipe !== recipe.id) continue
+		} else if (
+			turn.intent.domain === undefined ||
+			turn.intent.domain.toLowerCase() !== domainLower
+		) {
+			continue
+		}
+		const contested = new Set<string>()
+		for (const refusal of turn.refusals?.items ?? []) {
+			if (
+				refusal.field !== undefined &&
+				(refusal.reason === 'conflict' ||
+					refusal.reason === 'correction' ||
+					refusal.reason === 'negation' ||
+					refusal.reason === 'tie' ||
+					refusal.reason === 'dimension' ||
+					refusal.reason === 'part')
+			) {
+				const key = formatField(refusal.field)
+				contested.add(key)
+				carriedByField.delete(key)
+			}
+		}
+		for (const entity of turn.entities) {
+			const { category, detail } = entity.provenance
+			if (category !== 'extracted' && category !== 'proposed' && category !== 'carried') continue
+			const supplied = category === 'proposed' || (category === 'carried' && detail === 'proposed')
+			const mapping = recipe.mappings.find((candidate) => candidate.entity === entity.name)
+			if (mapping === undefined && !supplied) continue
+			const key =
+				mapping !== undefined
+					? formatField(mapping.field)
+					: formatField(findEntityField(entity, recipe.mappings))
+			if (category === 'carried' && contested.has(key)) continue
+			carriedByField.set(key, {
+				name: entity.name,
+				...(mapping === undefined && entity.field !== undefined ? { field: entity.field } : {}),
+				value: entity.value,
+				provenance: { category: 'carried', ...(supplied ? { detail: 'proposed' } : {}) },
+				confidence: CONFIDENCE_CARRIED,
+			})
+		}
+	}
+	const ordered: Entity[] = []
+	const emitted = new Set<string>()
+	for (const mapping of recipe.mappings) {
+		const key = formatField(mapping.field)
+		const candidate = carriedByField.get(key)
+		if (candidate === undefined || candidate.name !== mapping.entity) continue
+		ordered.push(candidate)
+		emitted.add(key)
+	}
+	for (const [key, candidate] of carriedByField) {
+		if (emitted.has(key)) continue
+		ordered.push(candidate)
+	}
+	return ordered
+}
+
+/**
+ * Computes the exact decimal absolute difference between a finite numeric actual value and an
+ * ordered single-bound check target (`above`, `below`, `from`, `to`), returning `undefined` when
+ * zero, non-finite, exponent-formatted, or for any other operator.
+ *
+ * @param check - The authored check predicate
+ * @param result - The evaluated check result
+ * @returns The strictly positive exact decimal margin, or `undefined` when suppressed
+ *
+ * @example
+ * ```ts
+ * import { computeCheckMargin } from '@orkestrel/interpret'
+ * import { createCheck } from '@orkestrel/reason'
+ *
+ * const check = createCheck('age', 'from', 18)
+ * computeCheckMargin(check, { check, state: 'met', actual: 25 }) // 7
+ * ```
+ */
+export function computeCheckMargin(check: Check, result: CheckResult): number | undefined {
+	if (
+		(check.operator !== 'above' &&
+			check.operator !== 'below' &&
+			check.operator !== 'from' &&
+			check.operator !== 'to') ||
+		(result.state !== 'met' && result.state !== 'unmet') ||
+		!isFiniteNumber(result.actual) ||
+		!isFiniteNumber(check.value)
+	) {
+		return undefined
+	}
+	const leftText = String(result.actual)
+	const rightText = String(check.value)
+	if (/[eE]/.test(leftText) || /[eE]/.test(rightText)) return undefined
+	const leftMatch = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(leftText)
+	const rightMatch = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(rightText)
+	if (leftMatch === null || rightMatch === null) return undefined
+	const leftFrac = leftMatch[3] ?? ''
+	const rightFrac = rightMatch[3] ?? ''
+	const scale = Math.max(leftFrac.length, rightFrac.length)
+	const leftSigned = `${leftMatch[1] ?? ''}${leftMatch[2] ?? '0'}${leftFrac.padEnd(scale, '0')}`
+	const rightSigned = `${rightMatch[1] ?? ''}${rightMatch[2] ?? '0'}${rightFrac.padEnd(scale, '0')}`
+	const delta = BigInt(leftSigned) - BigInt(rightSigned)
+	if (delta === 0n) return undefined
+	const absText = (delta < 0n ? -delta : delta).toString()
+	if (scale === 0) {
+		const value = Number(absText)
+		return isFiniteNumber(value) &&
+			value > 0 &&
+			Number.isSafeInteger(value) &&
+			BigInt(value).toString() === absText
+			? value
+			: undefined
+	}
+	const padded = absText.padStart(scale + 1, '0')
+	const intPart = padded.slice(0, padded.length - scale)
+	const fracPart = padded.slice(padded.length - scale).replace(/0+$/, '')
+	const decimal = fracPart === '' ? intPart : `${intPart}.${fracPart}`
+	const value = Number(decimal)
+	if (!isFiniteNumber(value) || value <= 0 || /[eE]/.test(String(value))) return undefined
+	if (fracPart === '') {
+		return Number.isSafeInteger(value) && BigInt(value).toString() === decimal ? value : undefined
+	}
+	return fracPart.length <= 20 &&
+		value
+			.toFixed(fracPart.length)
+			.replace(/(\.\d*?)0+$/, '$1')
+			.replace(/\.$/, '') === decimal
+		? value
+		: undefined
+}
+
+/**
+ * Normalizes nested negations inside a guide expression using Strong Kleene De Morgan laws,
+ * leaving `xor` unexpanded and inverting ordered numeric atoms only when `shape` proves the field
+ * is a required non-nullable number.
+ *
+ * @param expression - The source logical expression
+ * @param shape - Optional contract shape typing the subject's fields
+ * @returns An equivalent normalized expression in Strong Kleene three-valued logic
+ *
+ * @example
+ * ```ts
+ * import { normalizeNegation } from '@orkestrel/interpret'
+ * import { createAtom, createCompound } from '@orkestrel/reason'
+ *
+ * normalizeNegation(createCompound('not', [createCompound('not', [createAtom('ok', 'equals', true)])]))
+ * ```
+ */
+export function normalizeNegation(expression: Expression, shape?: ContractShape): Expression {
+	const stack: Array<
+		| {
+				readonly phase: 'visit'
+				readonly node: Expression
+				readonly negated: boolean
+				readonly depth: number
+		  }
+		| {
+				readonly phase: 'build'
+				readonly operator: LogicalOperator
+				readonly count: number
+		  }
+		| { readonly phase: 'wrapNot' }
+	> = [{ phase: 'visit', node: expression, negated: false, depth: 0 }]
+	const results: Expression[] = []
+	while (stack.length > 0) {
+		const frame = stack.pop()
+		if (frame === undefined) continue
+		if (frame.phase === 'wrapNot') {
+			const inner = results.pop()
+			if (inner !== undefined) {
+				results.push({ form: 'compound', operator: 'not', operands: [inner] })
+			}
+			continue
+		}
+		if (frame.phase === 'build') {
+			const children = results.splice(results.length - frame.count, frame.count)
+			results.push({ form: 'compound', operator: frame.operator, operands: children })
+			continue
+		}
+		const { node, negated, depth } = frame
+		if (depth > GUARD_DEPTH_LIMIT) {
+			results.push(negated ? { form: 'compound', operator: 'not', operands: [node] } : node)
+			continue
+		}
+		if (node.form === 'atom') {
+			if (!negated) {
+				results.push(node)
+				continue
+			}
+			const op = node.check.operator
+			if (op === 'equals' || op === 'not' || op === 'any' || op === 'none') {
+				const flipped =
+					op === 'equals' ? 'not' : op === 'not' ? 'equals' : op === 'any' ? 'none' : 'any'
+				results.push({ form: 'atom', check: { ...node.check, operator: flipped } })
+				continue
+			}
+			const segments = isArray(node.check.field) ? node.check.field : [node.check.field]
+			const leaf =
+				shape === undefined
+					? undefined
+					: segments.reduce<ContractShape | undefined>((current, segment) => {
+							if (current === undefined || current.category !== 'object') return undefined
+							if (!Object.hasOwn(current.properties, segment)) return undefined
+							const property = current.properties[segment]
+							return property !== undefined && property.category !== 'optional'
+								? property
+								: undefined
+						}, shape)
+			const validBound =
+				op === 'above' || op === 'below' || op === 'from' || op === 'to'
+					? isFiniteNumber(node.check.value)
+					: (op === 'between' || op === 'outside') &&
+						isArray(node.check.value) &&
+						node.check.value.length === 2 &&
+						isFiniteNumber(node.check.value[0]) &&
+						isFiniteNumber(node.check.value[1]) &&
+						node.check.value[0] <= node.check.value[1]
+			if (
+				leaf?.category === 'number' &&
+				validBound &&
+				(op === 'above' ||
+					op === 'to' ||
+					op === 'below' ||
+					op === 'from' ||
+					op === 'between' ||
+					op === 'outside')
+			) {
+				const flipped =
+					op === 'above'
+						? 'to'
+						: op === 'to'
+							? 'above'
+							: op === 'below'
+								? 'from'
+								: op === 'from'
+									? 'below'
+									: op === 'between'
+										? 'outside'
+										: 'between'
+				results.push({ form: 'atom', check: { ...node.check, operator: flipped } })
+				continue
+			}
+			results.push({ form: 'compound', operator: 'not', operands: [node] })
+			continue
+		}
+		const { operator, operands } = node
+		if (operator === 'not' && operands.length === 1 && operands[0] !== undefined) {
+			stack.push({ phase: 'visit', node: operands[0], negated: !negated, depth: depth + 1 })
+			continue
+		}
+		if (
+			(operator === 'and' || operator === 'or') &&
+			operands.length === 1 &&
+			operands[0] !== undefined
+		) {
+			stack.push({ phase: 'visit', node: operands[0], negated, depth: depth + 1 })
+			continue
+		}
+		if (operator === 'and' || operator === 'or') {
+			const nextOperator = negated ? (operator === 'and' ? 'or' : 'and') : operator
+			stack.push({ phase: 'build', operator: nextOperator, count: operands.length })
+			for (let index = operands.length - 1; index >= 0; index -= 1) {
+				const operand = operands[index]
+				if (operand !== undefined) {
+					stack.push({ phase: 'visit', node: operand, negated, depth: depth + 1 })
+				}
+			}
+			continue
+		}
+		if (operator === 'implies' && operands.length === 2) {
+			const [left, right] = operands
+			if (left !== undefined && right !== undefined) {
+				if (negated) {
+					stack.push({ phase: 'build', operator: 'and', count: 2 })
+					stack.push({ phase: 'visit', node: right, negated: true, depth: depth + 1 })
+					stack.push({ phase: 'visit', node: left, negated: false, depth: depth + 1 })
+				} else {
+					stack.push({ phase: 'build', operator: 'implies', count: 2 })
+					stack.push({ phase: 'visit', node: right, negated: false, depth: depth + 1 })
+					stack.push({ phase: 'visit', node: left, negated: false, depth: depth + 1 })
+				}
+				continue
+			}
+		}
+		if (negated) stack.push({ phase: 'wrapNot' })
+		stack.push({ phase: 'build', operator, count: operands.length })
+		for (let index = operands.length - 1; index >= 0; index -= 1) {
+			const operand = operands[index]
+			if (operand !== undefined) {
+				stack.push({ phase: 'visit', node: operand, negated: false, depth: depth + 1 })
+			}
+		}
+	}
+	return results[0] ?? expression
+}
+
+/**
+ * Infers the structural discourse relation between a child line and its parent verdict line in
+ * {@link renderProse}.
+ *
+ * @remarks
+ * Every decisive child realizes `'support'` regardless of surface state match; `'contrast'` fires
+ * only on non-decisive settled lines whose state opposes a settled parent verdict.
+ *
+ * @param line - The child account line
+ * @param verdict - The enclosing parent verdict line
+ * @returns The derived {@link ProseRelation}
+ *
+ * @example
+ * ```ts
+ * import { buildAccountLine, inferProseRelation } from '@orkestrel/interpret'
+ *
+ * const verdict = buildAccountLine({ role: 'verdict', state: 'met', decisive: true, text: 'Passes' })
+ * const child = buildAccountLine({ role: 'reason', state: 'met', decisive: true, text: 'Meets age' })
+ * inferProseRelation(child, verdict) // 'support'
+ * ```
+ */
+export function inferProseRelation(line: AccountLine, verdict: AccountLine): ProseRelation {
+	if (line.decisive) return 'support'
+	if (
+		(verdict.state === 'met' || verdict.state === 'unmet') &&
+		(line.state === 'met' || line.state === 'unmet') &&
+		verdict.state !== line.state
+	) {
+		return 'contrast'
+	}
+	return 'addition'
+}
+
+/**
+ * Determines whether two bound claims form an inclusive `[minimum, maximum]` interval pair on one
+ * field with identical actual values and `minimum <= maximum`.
+ *
+ * @param lower - The inclusive lower claim (`operator: 'from'`, `state: 'met'`)
+ * @param upper - The inclusive upper claim (`operator: 'to'`, `state: 'met'`)
+ * @returns True if both claims fuse safely into an inclusive range; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { matchesIntervalPair } from '@orkestrel/interpret'
+ *
+ * matchesIntervalPair(
+ *   { field: 'age', comparison: 'from', actual: 30, expected: 18, state: 'met', decisive: true },
+ *   { field: 'age', comparison: 'to', actual: 30, expected: 65, state: 'met', decisive: true },
+ * ) // true
+ * ```
+ */
+export function matchesIntervalPair(lower: AccountClaim, upper: AccountClaim): boolean {
+	return (
+		lower.field !== undefined &&
+		upper.field !== undefined &&
+		formatField(lower.field) === formatField(upper.field) &&
+		lower.state === 'met' &&
+		upper.state === 'met' &&
+		lower.comparison === 'from' &&
+		upper.comparison === 'to' &&
+		isFiniteNumber(lower.expected) &&
+		isFiniteNumber(upper.expected) &&
+		lower.expected <= upper.expected &&
+		isFiniteNumber(lower.actual) &&
+		Object.is(lower.actual, upper.actual)
+	)
+}
+
+/**
+ * Resolves the declared grammatical number for a field path from a glossary, defaulting to
+ * `'singular'`.
+ *
+ * @param field - The field path
+ * @param glossary - The domain glossary
+ * @returns The declared {@link AgreementNumber} (`'singular'` or `'plural'`)
+ *
+ * @example
+ * ```ts
+ * import { resolveAgreementNumber } from '@orkestrel/interpret'
+ *
+ * resolveAgreementNumber('items', { labels: { items: 'Line items' }, agreements: { items: 'plural' } }) // 'plural'
+ * ```
+ */
+export function resolveAgreementNumber(field: FieldPath, glossary: Glossary): AgreementNumber {
+	return findWord(glossary.agreements, formatField(field)) === 'plural' ? 'plural' : 'singular'
+}
+
+/**
+ * Resolves a count-bearing frame template from `lexicon.counts` through `Intl.PluralRules(locale)`,
+ * falling back to `.other` and then `lexicon.frames[key]`.
+ *
+ * @param key - The {@link CountKey} identifying the frame
+ * @param count - The numeric tally driving plural-rule selection
+ * @param lexicon - The resolved lexicon in force
+ * @param locale - BCP-47 locale tag
+ * @returns The selected frame template string
+ *
+ * @example
+ * ```ts
+ * import { DEFAULT_LEXICON, resolveCountFrame } from '@orkestrel/interpret'
+ *
+ * resolveCountFrame('result.derived', 2, DEFAULT_LEXICON, 'en-US')
+ * ```
+ */
+export function resolveCountFrame(
+	key: CountKey,
+	count: number,
+	lexicon: Lexicon,
+	locale: string,
+): string {
+	const table = lexicon.counts[key]
+	const fallback = lexicon.frames[key]
+	const selected = attempt(() => new Intl.PluralRules(locale).select(count))
+	const category = isSuccess(selected) ? selected.value : 'other'
+	return table[category] ?? table.other ?? fallback
+}
+
+/**
+ * Determines whether declared short labels in an account are case-insensitively injective across
+ * every field label, part name, and account name so `short()` substitution cannot introduce reference
+ * collisions.
+ *
+ * @param account - The account to inspect
+ * @param narrator - The narrator supplying labels, shorts, and heads
+ * @returns True when every active short label is globally injective across the account; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createNarrator, supportsProseShorts } from '@orkestrel/interpret'
+ *
+ * const narrator = createNarrator({ glossary: { labels: { age: 'Applicant age' }, shorts: { age: 'age' } } })
+ * supportsProseShorts({ id: 'd', name: 'Decision', lines: [] }, narrator) // true
+ * ```
+ */
+export function supportsProseShorts(account: Account, narrator: NarratorInterface): boolean {
+	const fieldsByKey = new Map<string, FieldPath>()
+	const partNames = new Set<string>()
+	const accountLower = account.name.trim().toLowerCase()
+	if (accountLower !== '') partNames.add(accountLower)
+	const statusStems = (['met', 'unmet', 'unread'] as const).flatMap((state) => [
+		narrator.phrase('rules', state, ''),
+		narrator.phrase('verdicts', state, ''),
+		narrator.phrase('breaches', state, ''),
+	])
+	const cleanStems = [
+		...new Set(statusStems.map((stem) => stem.trim().toLowerCase()).filter((stem) => stem !== '')),
+	].toSorted((left, right) => right.length - left.length)
+	const stack: AccountLine[] = [...account.lines]
+	const visited = new Set<AccountLine>()
+	while (stack.length > 0) {
+		const line = stack.pop()
+		if (line === undefined || visited.has(line)) continue
+		visited.add(line)
+		const candidateField =
+			line.source.check?.field ??
+			(line.source.fault !== undefined && isFieldPath(line.source.fault.path)
+				? line.source.fault.path
+				: line.source.refusal?.field)
+		if (candidateField !== undefined) {
+			const key = formatField(candidateField)
+			if (!fieldsByKey.has(key)) fieldsByKey.set(key, candidateField)
+		}
+		if (
+			line.source.rule !== undefined ||
+			line.source.group !== undefined ||
+			line.source.factor !== undefined ||
+			line.source.equation !== undefined ||
+			line.source.deduction !== undefined ||
+			line.source.pass !== undefined ||
+			line.source.line !== undefined ||
+			line.source.scope !== undefined
+		) {
+			const trimmed = line.text.trim().toLowerCase()
+			if (trimmed !== '') partNames.add(trimmed)
+			const colonPart = trimmed.split(':')[0]?.trim()
+			if (colonPart !== undefined && colonPart !== '') partNames.add(colonPart)
+			const parenPart = trimmed.split('(')[0]?.trim()
+			if (parenPart !== undefined && parenPart !== '') partNames.add(parenPart)
+			for (const stem of cleanStems) {
+				if (!trimmed.endsWith(` ${stem}`)) continue
+				const beforeStem = trimmed.slice(0, trimmed.length - stem.length - 1).trim()
+				const withoutCopula = beforeStem
+					.replace(/\s+is$/i, '')
+					.replace(/^(?:outcome\s+(?:under|for)|result\s+for)\s+/i, '')
+					.trim()
+				if (withoutCopula !== '') partNames.add(withoutCopula)
+			}
+		}
+		for (const child of line.lines) stack.push(child)
+	}
+	const entries = [...fieldsByKey.entries()].map(([key, field]) => {
+		const label = narrator.label(field).trim().toLowerCase()
+		const shortWord = narrator.short(field).trim().toLowerCase()
+		const head = narrator.phrase('heads', key, '').trim().toLowerCase()
+		return { key, label, shortWord, head }
+	})
+	const seenShorts = new Set<string>()
+	for (const entry of entries) {
+		if (entry.shortWord === '' || seenShorts.has(entry.shortWord)) return false
+		seenShorts.add(entry.shortWord)
+		if (entry.shortWord === entry.label) continue
+		if (partNames.has(entry.shortWord)) return false
+		if (
+			entries.some(
+				(other) =>
+					other.key !== entry.key &&
+					(other.label === entry.shortWord ||
+						other.shortWord === entry.shortWord ||
+						(other.head !== '' && other.head === entry.shortWord)),
+			)
+		) {
+			return false
+		}
+	}
+	return true
+}
+
+/**
+ * Converts an exact `BigInt` rational `numerator / denominator` into an exact JS number with at
+ * most six fractional digits and safe JS integer magnitude, or returns `{ unreadable }`.
+ *
+ * @param numerator - Exact rational numerator
+ * @param denominator - Exact non-zero rational denominator
+ * @returns Exact scalar value within six decimal places, or `{ unreadable }` on precision or overflow
+ *
+ * @example
+ * ```ts
+ * import { computeRationalDecimal } from '@orkestrel/interpret'
+ *
+ * computeRationalDecimal(1n, 2n) // { value: 0.5 }
+ * computeRationalDecimal(1n, 3n) // { unreadable: 'precision' }
+ * ```
+ */
+export function computeRationalDecimal(numerator: bigint, denominator: bigint): DecimalScaleResult {
+	if (denominator === 0n) return { unreadable: 'precision' }
+	const normNum = denominator < 0n ? -numerator : numerator
+	const normDen = denominator < 0n ? -denominator : denominator
+	const scaledNum = 1_000_000n * normNum
+	if (scaledNum % normDen !== 0n) return { unreadable: 'precision' }
+	const scaled = scaledNum / normDen
+	if (scaled === 0n) return { value: 0 }
+	const absPadded = (scaled < 0n ? -scaled : scaled).toString().padStart(7, '0')
+	const splitAt = absPadded.length - 6
+	const formatted = computeScaledDecimal(
+		`${absPadded.slice(0, splitAt)}.${absPadded.slice(splitAt)}`,
+		1,
+	)
+	return formatted.value === undefined
+		? formatted
+		: { value: scaled < 0n ? -formatted.value : formatted.value }
+}
+
+/**
+ * Converts a finite scalar `value` from `fromUnit` into `toUnit` using closed exact rational
+ * factors (and affine offsets for temperature), admitting results with at most six fractional
+ * digits and safe JS integer magnitude.
+ *
+ * @param value - The source scalar quantity
+ * @param fromUnit - Source unit token or alias resolved by {@link parseQuantityUnit}
+ * @param toUnit - Target unit token or alias resolved by {@link parseQuantityUnit}
+ * @returns The converted scalar value, `{ unreadable }` on precision or overflow failure, or
+ * `undefined` when units are unknown or belong to incompatible dimensions or bases
+ *
+ * @example
+ * ```ts
+ * import { computeQuantityValue } from '@orkestrel/interpret'
+ *
+ * computeQuantityValue(30, 'minutes', 'hour') // { value: 0.5 }
+ * computeQuantityValue(20, 'minutes', 'hour') // { unreadable: 'precision' }
+ * ```
+ */
+export function computeQuantityValue(
+	value: number,
+	fromUnit: string,
+	toUnit: string,
+): DecimalScaleResult | undefined {
+	const from = parseQuantityUnit(fromUnit)
+	const to = parseQuantityUnit(toUnit)
+	if (from === undefined || to === undefined) return undefined
+	if (from.dimension !== to.dimension || from.base !== to.base) return undefined
+	if (from.offset === undefined && to.offset === undefined) {
+		return computeQuantitySum([{ value, unit: fromUnit }], toUnit)
+	}
+	if (Number.isNaN(value)) return { unreadable: 'precision' }
+	if (!Number.isFinite(value)) return { unreadable: 'overflow' }
+	const fraction = parseDecimalFraction(String(value))
+	if (fraction === undefined) {
+		return { unreadable: Math.abs(value) >= 1 ? 'overflow' : 'precision' }
+	}
+	const [baseNum, baseDen] = fraction
+	const [fromOffNum, fromOffDen] = from.offset ?? [0n, 1n]
+	const shiftedInNum =
+		from.offset === undefined ? baseNum : baseNum * fromOffDen + fromOffNum * baseDen
+	const shiftedInDen = from.offset === undefined ? baseDen : baseDen * fromOffDen
+	const scaledNum = shiftedInNum * from.numerator * to.denominator
+	const scaledDen = shiftedInDen * from.denominator * to.numerator
+	const [toOffNum, toOffDen] = to.offset ?? [0n, 1n]
+	const rawNum = to.offset === undefined ? scaledNum : scaledNum * toOffDen - toOffNum * scaledDen
+	const rawDen = to.offset === undefined ? scaledDen : scaledDen * toOffDen
+	return computeRationalDecimal(rawNum, rawDen)
+}
+
+/**
+ * Sums exact rational physical {@link QuantityPart} quantities sharing one non-affine base into `toUnit`,
+ * admitting results with at most six fractional digits and safe integer magnitude.
+ *
+ * @param parts - Non-empty constituent quantities sharing `toUnit`'s dimension and base
+ * @param toUnit - Target unit token or alias resolved by {@link parseQuantityUnit}
+ * @returns The summed target scalar, `{ unreadable }` on precision or overflow failure, or
+ * `undefined` on empty parts, affine temperature units, or incompatible dimensions or bases
+ *
+ * @example
+ * ```ts
+ * import { computeQuantitySum } from '@orkestrel/interpret'
+ *
+ * computeQuantitySum([{ value: 5, unit: 'hours' }, { value: 30, unit: 'minutes' }], 'hour') // { value: 5.5 }
+ * ```
+ */
+export function computeQuantitySum(
+	parts: readonly QuantityPart[],
+	toUnit: string,
+): DecimalScaleResult | undefined {
+	if (parts.length === 0) return undefined
+	const target = parseQuantityUnit(toUnit)
+	if (target === undefined || target.offset !== undefined) return undefined
+	const units: QuantityUnit[] = []
+	for (const part of parts) {
+		const unit = parseQuantityUnit(part.unit)
+		if (
+			unit === undefined ||
+			unit.offset !== undefined ||
+			unit.dimension !== target.dimension ||
+			unit.base !== target.base
+		) {
+			return undefined
+		}
+		units.push(unit)
+	}
+	const resolvedParts: Array<{
+		readonly unit: QuantityUnit
+		readonly num: bigint
+		readonly den: bigint
+	}> = []
+	for (let idx = 0; idx < parts.length; idx += 1) {
+		const part = parts[idx]
+		const unit = units[idx]
+		if (part === undefined || unit === undefined) continue
+		if (Number.isNaN(part.value)) return { unreadable: 'precision' }
+		if (!Number.isFinite(part.value)) return { unreadable: 'overflow' }
+		const fraction = parseDecimalFraction(String(part.value))
+		if (fraction === undefined) {
+			return { unreadable: Math.abs(part.value) >= 1 ? 'overflow' : 'precision' }
+		}
+		resolvedParts.push({ unit, num: fraction[0], den: fraction[1] })
+	}
+	const total = resolvedParts.reduce<{ readonly num: bigint; readonly den: bigint }>(
+		(acc, part) => {
+			const termNum = part.num * part.unit.numerator
+			const termDen = part.den * part.unit.denominator
+			if (acc.den === termDen) return { num: acc.num + termNum, den: acc.den }
+			if (acc.den % termDen === 0n) {
+				return { num: acc.num + termNum * (acc.den / termDen), den: acc.den }
+			}
+			if (termDen % acc.den === 0n) {
+				return { num: acc.num * (termDen / acc.den) + termNum, den: termDen }
+			}
+			return { num: acc.num * termDen + termNum * acc.den, den: acc.den * termDen }
+		},
+		{ num: 0n, den: 1n },
+	)
+	return computeRationalDecimal(total.num * target.denominator, total.den * target.numerator)
+}
+
+/**
+ * Computes each recipe field's {@link FieldStatus} and 3-valued Strong Kleene partition impact
+ * (`partitions`, `gain`) against a {@link ClarifyResult} without altering stored result schemas.
+ *
+ * @param recipe - Recipe declaring mappings, computations, shape, and target definition
+ * @param result - Clarification output whose resolved entities, defaults, and ambiguities anchor the state
+ * @returns One {@link FieldStanding} record per recipe field in declaration order
+ *
+ * @example
+ * ```ts
+ * import { numberShape, objectShape } from '@orkestrel/contract'
+ * import { createAtom, createLogicalDefinition, createRule } from '@orkestrel/reason'
+ * import { collectFieldStandings } from '@orkestrel/interpret'
+ *
+ * const recipe = {
+ * 	id: 'r',
+ * 	name: 'R',
+ * 	domain: 'd',
+ * 	intents: ['check'],
+ * 	mappings: [{ entity: 'age', aliases: [], field: 'age' }],
+ * 	computations: [],
+ * 	shape: objectShape({ age: numberShape() }),
+ * 	definition: createLogicalDefinition('r', 'R', [createRule('ok', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', true))]),
+ * }
+ * collectFieldStandings(recipe, { entities: [], ambiguities: [], repairs: [], defaulted: [] })[0]?.partitions // 2
+ * ```
+ */
+export function collectFieldStandings(
+	recipe: Recipe,
+	result: ClarifyResult,
+): readonly FieldStanding[] {
+	const fieldMeta = new Map<string, FieldPath>()
+	for (const mapping of recipe.mappings) {
+		const key = formatField(mapping.field)
+		if (!fieldMeta.has(key)) fieldMeta.set(key, mapping.field)
+	}
+	for (const computation of recipe.computations) {
+		const key = formatField(computation.field)
+		if (!fieldMeta.has(key)) fieldMeta.set(key, computation.field)
+	}
+	const shapeStack: Array<{ readonly node: ContractShape; readonly path: readonly string[] }> = [
+		{ node: recipe.shape, path: [] },
+	]
+	while (shapeStack.length > 0) {
+		const entry = shapeStack.pop()
+		if (entry === undefined) continue
+		const current =
+			entry.node.category === 'optional' || entry.node.category === 'nullable'
+				? entry.node.inner
+				: entry.node
+		if (current.category === 'object') {
+			const keys = Object.keys(current.properties)
+			if (keys.length === 0 && entry.path.length > 0) {
+				const leaf: FieldPath = entry.path.length === 1 ? (entry.path[0] ?? entry.path) : entry.path
+				const leafKey = formatField(leaf)
+				if (!fieldMeta.has(leafKey)) fieldMeta.set(leafKey, leaf)
+			} else {
+				for (let idx = keys.length - 1; idx >= 0; idx -= 1) {
+					const prop = keys[idx]
+					if (prop === undefined) continue
+					const child = current.properties[prop]
+					if (child !== undefined) shapeStack.push({ node: child, path: [...entry.path, prop] })
+				}
+			}
+			continue
+		}
+		if (entry.path.length > 0) {
+			const leaf: FieldPath = entry.path.length === 1 ? (entry.path[0] ?? entry.path) : entry.path
+			const leafKey = formatField(leaf)
+			if (!fieldMeta.has(leafKey)) fieldMeta.set(leafKey, leaf)
+		}
+	}
+	for (const ambiguity of result.ambiguities) {
+		const key = formatField(ambiguity.field)
+		if (!fieldMeta.has(key)) fieldMeta.set(key, ambiguity.field)
+	}
+
+	const requiredKeys = new Set(collectRequiredFields(recipe.shape))
+	const defaultedKeys = new Set(result.defaulted.map((field) => formatField(field)))
+	const ambiguityByField = new Map<string, Ambiguity>()
+	for (const ambiguity of result.ambiguities) {
+		const key = formatField(ambiguity.field)
+		if (!ambiguityByField.has(key)) ambiguityByField.set(key, ambiguity)
+	}
+	const entityByField = new Map<string, Entity>()
+	for (const entity of result.entities) {
+		const key = formatField(findEntityField(entity, recipe.mappings))
+		entityByField.set(key, entity)
+	}
+	const computedMap = new Map(
+		recipe.computations.map((computation) => [formatField(computation.field), computation]),
+	)
+	const statusByField = new Map<string, FieldStatus>()
+	for (const key of fieldMeta.keys()) {
+		const ambiguity = ambiguityByField.get(key)
+		if (ambiguity !== undefined) {
+			statusByField.set(
+				key,
+				ambiguity.fault === undefined
+					? 'doubted'
+					: ambiguity.fault.reason === 'missing'
+						? 'missing'
+						: 'faulted',
+			)
+			continue
+		}
+		const entity = entityByField.get(key)
+		if (computedMap.has(key) && entity === undefined) {
+			statusByField.set(key, 'blocked')
+			continue
+		}
+		if (entity !== undefined) {
+			statusByField.set(
+				key,
+				entity.provenance.category === 'default' || defaultedKeys.has(key)
+					? 'defaulted'
+					: 'settled',
+			)
+			continue
+		}
+		if (defaultedKeys.has(key)) {
+			statusByField.set(key, 'defaulted')
+			continue
+		}
+		statusByField.set(key, requiredKeys.has(key) ? 'missing' : 'optional')
+	}
+
+	const knownKeys = new Set<string>()
+	const settledEntities: Entity[] = []
+	for (const entity of result.entities) {
+		const key = formatField(findEntityField(entity, recipe.mappings))
+		const status = statusByField.get(key)
+		if (status === 'settled' || status === 'defaulted') {
+			knownKeys.add(key)
+			settledEntities.push(entity)
+		}
+	}
+	const baseSubject = buildSubject(settledEntities, recipe.mappings)
+	for (const [key, field] of fieldMeta) {
+		if (
+			!knownKeys.has(key) &&
+			defaultedKeys.has(key) &&
+			resolveField(baseSubject, field) !== undefined
+		) {
+			knownKeys.add(key)
+		}
+	}
+
+	const enabledRules =
+		recipe.definition.reasoning === 'logical'
+			? recipe.definition.rules.filter((rule) => rule.enabled !== false)
+			: []
+	const concluders =
+		recipe.definition.reasoning === 'logical'
+			? collectConcluders(enabledRules)
+			: new Map<string, readonly Rule[]>()
+	const goalRule =
+		recipe.definition.reasoning === 'logical' ? findGoalRule(recipe.definition) : undefined
+	const rootRules =
+		goalRule !== undefined
+			? [goalRule]
+			: enabledRules.filter((rule) => {
+					const concluded = Object.keys(extractConclusions(rule.conclusion))
+					return (
+						concluded.length === 0 ||
+						!enabledRules.some(
+							(other) =>
+								other.id !== rule.id &&
+								other.premises.some((premise) =>
+									extractAtoms(premise).some((atom) =>
+										concluded.includes(formatField(atom.check.field)),
+									),
+								),
+						)
+					)
+				})
+	const lastEnabled = enabledRules.at(-1)
+	const effectiveRootRules =
+		rootRules.length > 0 ? rootRules : lastEnabled !== undefined ? [lastEnabled] : []
+
+	const enabledGroups =
+		recipe.definition.reasoning === 'quantitative'
+			? recipe.definition.groups.filter((group) => group.enabled !== false)
+			: []
+
+	const orderedRules = enabledRules
+		.map((rule, index) => ({ rule, index }))
+		.sort(
+			(left, right) =>
+				(left.rule.priority ?? 0) - (right.rule.priority ?? 0) || left.index - right.index,
+		)
+	const baselineRuleStates = new Map<string, CheckState>()
+	const baselineConclusions: Record<string, unknown> = {}
+	for (let pass = 0; pass <= orderedRules.length; pass += 1) {
+		const beforeBaseline = orderedRules
+			.map((item) => baselineRuleStates.get(item.rule.id) ?? '')
+			.join('|')
+		for (let r = 0; r < orderedRules.length; r += 1) {
+			const item = orderedRules[r]
+			if (item === undefined) continue
+			const rule = item.rule
+			const premiseStates = rule.premises.map((premise) => {
+				const atoms = extractAtoms(premise)
+				const checkResults: CheckResult[] = atoms.map((atom) => {
+					const cKey = formatField(atom.check.field)
+					const directVal = resolveField(baseSubject, atom.check.field)
+					const actual =
+						directVal !== undefined
+							? directVal
+							: Object.hasOwn(baselineConclusions, cKey)
+								? baselineConclusions[cKey]
+								: undefined
+					if (actual !== undefined) {
+						return {
+							check: atom.check,
+							state: settleComparison(actual, atom.check.operator, atom.check.value),
+							actual,
+						}
+					}
+					const bearers = findConditionRules(atom.check, concluders)
+					if (bearers.length === 0) {
+						return {
+							check: atom.check,
+							state: settleComparison(undefined, atom.check.operator, atom.check.value),
+							actual: undefined,
+						}
+					}
+					if (bearers.every((bearer) => baselineRuleStates.get(bearer.id) === 'unmet')) {
+						return {
+							check: atom.check,
+							state: readClosedState(atom.check.operator),
+							actual: undefined,
+						}
+					}
+					return { check: atom.check, state: 'unread', actual: undefined }
+				})
+				return settleExpression(premise, checkResults).state
+			})
+			const nextState: CheckState =
+				premiseStates.length === 0 ? 'met' : combineStates('and', premiseStates)
+			if (nextState === 'met') {
+				for (const [conKey, conVal] of Object.entries(extractConclusions(rule.conclusion))) {
+					if (!Object.hasOwn(baselineConclusions, conKey)) baselineConclusions[conKey] = conVal
+				}
+			}
+			if (baselineRuleStates.get(rule.id) !== nextState) {
+				baselineRuleStates.set(rule.id, nextState)
+			}
+		}
+		if (
+			orderedRules.map((item) => baselineRuleStates.get(item.rule.id) ?? '').join('|') ===
+			beforeBaseline
+		) {
+			break
+		}
+	}
+	const baselineRootStates = effectiveRootRules.map(
+		(rule) => baselineRuleStates.get(rule.id) ?? 'unread',
+	)
+	const baselineRootState: CheckState =
+		effectiveRootRules.length === 0 || baselineRootStates.some((state) => state === 'unread')
+			? 'unread'
+			: (baselineRootStates[0] ?? 'met')
+
+	const standings: FieldStanding[] = []
+	for (const [key, field] of fieldMeta) {
+		const status = statusByField.get(key) ?? 'optional'
+		const required = requiredKeys.has(key)
+		if (knownKeys.has(key) && ambiguityByField.get(key) === undefined) {
+			standings.push({ field, status, required, partitions: 0, gain: 0 })
+			continue
+		}
+
+		// Collect target field plus computed fields unblocked solely by settling `key`.
+		const reachedFields = new Set<string>([key])
+		for (let pass = 0; pass < computedMap.size; pass += 1) {
+			const unblocked: string[] = []
+			for (const [compKey, computation] of computedMap) {
+				if (reachedFields.has(compKey)) continue
+				const vars = variablesOf(computation.expression)
+				if (
+					vars.some((name) => {
+						const baseName = name.replace(/\.\d+$/u, '')
+						return [...reachedFields].some((r) => baseName === r || baseName.startsWith(`${r}.`))
+					}) &&
+					vars.every((name) => {
+						const baseName = name.replace(/\.\d+$/u, '')
+						return (
+							knownKeys.has(baseName) ||
+							[...reachedFields].some((r) => baseName === r || baseName.startsWith(`${r}.`))
+						)
+					})
+				) {
+					unblocked.push(compKey)
+				}
+			}
+			if (unblocked.length === 0) break
+			for (const compKey of unblocked) reachedFields.add(compKey)
+		}
+
+		if (
+			recipe.definition.reasoning === 'logical' ||
+			recipe.definition.reasoning === 'quantitative'
+		) {
+			if (recipe.definition.reasoning === 'logical' && baselineRootState !== 'unread') {
+				standings.push({ field, status, required, partitions: 0, gain: 0 })
+				continue
+			}
+			const baselineRefused =
+				recipe.definition.reasoning === 'quantitative' &&
+				enabledGroups.some((group) =>
+					group.factors
+						.filter((factor) => factor.enabled !== false && factor.required === true)
+						.some((factor) =>
+							(factor.checks ?? []).some(
+								(check) =>
+									settleComparison(
+										resolveField(baseSubject, check.field),
+										check.operator,
+										check.value,
+									) === 'unmet',
+							),
+						),
+				)
+			if (baselineRefused) {
+				standings.push({ field, status, required, partitions: 0, gain: 0 })
+				continue
+			}
+			const activeFactors =
+				recipe.definition.reasoning === 'quantitative'
+					? enabledGroups.flatMap((group) =>
+							group.factors
+								.filter((factor) => factor.enabled !== false)
+								.filter(
+									(factor) =>
+										!(factor.checks ?? []).some(
+											(check) =>
+												settleComparison(
+													resolveField(baseSubject, check.field),
+													check.operator,
+													check.value,
+												) === 'unmet',
+										),
+								),
+						)
+					: []
+			const activeRules = enabledRules.filter(
+				(rule) => (baselineRuleStates.get(rule.id) ?? 'unread') === 'unread',
+			)
+			const touchedChecks =
+				recipe.definition.reasoning === 'logical'
+					? activeRules
+							.flatMap((rule) =>
+								rule.premises.flatMap((premise) => extractAtoms(premise).map((atom) => atom.check)),
+							)
+							.filter((check) => {
+								const cKey = formatField(check.field)
+								return [...reachedFields].some((r) => cKey === r || cKey.startsWith(`${r}.`))
+							})
+					: activeFactors.flatMap((factor) =>
+							(factor.checks ?? []).filter((check) => {
+								const cKey = formatField(check.field)
+								return [...reachedFields].some((r) => cKey === r || cKey.startsWith(`${r}.`))
+							}),
+						)
+			if (touchedChecks.length === 0) {
+				if (recipe.definition.reasoning === 'logical') {
+					standings.push({ field, status, required, partitions: 0, gain: 0 })
+					continue
+				}
+				const activeSourceReads = activeFactors.some((factor) => {
+					if (factor.source.origin === 'static') return false
+					const sKey = formatField(factor.source.field)
+					return [...reachedFields].some((r) => sKey === r || sKey.startsWith(`${r}.`))
+				})
+				if (!activeSourceReads) {
+					standings.push({ field, status, required, partitions: 0, gain: 0 })
+					continue
+				}
+				const otherMissingPresent = activeFactors.some((factor) => {
+					const checkMissing = (factor.checks ?? []).some((check) => {
+						const cKey = formatField(check.field)
+						return (
+							!knownKeys.has(cKey) &&
+							![...reachedFields].some((r) => cKey === r || cKey.startsWith(`${r}.`))
+						)
+					})
+					if (checkMissing) return true
+					if (factor.source.origin === 'static') return false
+					const sKey = formatField(factor.source.field)
+					return (
+						!knownKeys.has(sKey) &&
+						![...reachedFields].some((r) => sKey === r || sKey.startsWith(`${r}.`))
+					)
+				})
+				standings.push({
+					field,
+					status,
+					required,
+					partitions: 1,
+					gain: !otherMissingPresent ? 1 : 0,
+				})
+				continue
+			}
+
+			const checksByReachedField = new Map<string, Check[]>()
+			for (const check of touchedChecks) {
+				const cKey = formatField(check.field)
+				const list = checksByReachedField.get(cKey) ?? []
+				list.push(check)
+				checksByReachedField.set(cKey, list)
+			}
+			const perFieldWitnesses: Array<{
+				readonly fieldKey: string
+				readonly values: readonly unknown[]
+			}> = []
+			for (const [fKey, fChecks] of checksByReachedField) {
+				const rawCandidates: unknown[] = []
+				const numBounds: number[] = []
+				const hasBool = fChecks.some((check) => typeof check.value === 'boolean')
+				const hasNonBoolLiteral = fChecks.some((check) => {
+					if (typeof check.value === 'boolean') return false
+					if (typeof check.value === 'number' && Number.isFinite(check.value)) return false
+					if (Array.isArray(check.value)) {
+						return check.value.some((item) => typeof item !== 'number' || !Number.isFinite(item))
+					}
+					return check.value !== undefined
+				})
+				for (const check of fChecks) {
+					if (typeof check.value === 'boolean') {
+						rawCandidates.push(true, false)
+					} else if (typeof check.value === 'number' && Number.isFinite(check.value)) {
+						numBounds.push(check.value)
+					} else if (Array.isArray(check.value)) {
+						for (const item of check.value) {
+							if (typeof item === 'number' && Number.isFinite(item)) numBounds.push(item)
+							else rawCandidates.push(item)
+						}
+					} else if (check.value !== undefined) {
+						rawCandidates.push(check.value)
+					}
+				}
+				if (hasBool && !hasNonBoolLiteral && numBounds.length === 0) {
+					rawCandidates.push(true, false)
+				}
+				if (numBounds.length > 0) {
+					const uniqueSorted = [...new Set(numBounds)].sort((a, b) => a - b)
+					const first = uniqueSorted[0]
+					if (first !== undefined) rawCandidates.push(first - 1)
+					for (let idx = 0; idx < uniqueSorted.length; idx += 1) {
+						const boundVal = uniqueSorted[idx]
+						if (boundVal === undefined) continue
+						rawCandidates.push(boundVal)
+						const nextBound = uniqueSorted[idx + 1]
+						if (nextBound !== undefined) rawCandidates.push((boundVal + nextBound) / 2)
+					}
+					const last = uniqueSorted[uniqueSorted.length - 1]
+					if (last !== undefined) rawCandidates.push(last + 1)
+				}
+				if (hasNonBoolLiteral) rawCandidates.push('__orkestrel_other__')
+				if (rawCandidates.length === 0) rawCandidates.push(0, '__orkestrel_other__')
+				const sigSet = new Set<string>()
+				const chosen: unknown[] = []
+				for (const candidate of rawCandidates) {
+					const sig = fChecks
+						.map((check) => settleComparison(candidate, check.operator, check.value))
+						.join('|')
+					if (!sigSet.has(sig)) {
+						sigSet.add(sig)
+						chosen.push(candidate)
+					}
+				}
+				perFieldWitnesses.push({ fieldKey: fKey, values: chosen })
+			}
+			const rows = perFieldWitnesses.reduce<ReadonlyArray<Record<string, unknown>>>(
+				(currentRows, item) => {
+					const nextRows: Array<Record<string, unknown>> = []
+					for (const row of currentRows) {
+						for (const val of item.values) {
+							if (nextRows.length >= 64) break
+							nextRows.push({ ...row, [item.fieldKey]: val })
+						}
+						if (nextRows.length >= 64) break
+					}
+					return nextRows
+				},
+				[{}],
+			)
+			const uniqueCombo = new Map<string, Record<string, unknown>>()
+			for (const row of rows) {
+				const sig = touchedChecks
+					.map((check) =>
+						settleComparison(row[formatField(check.field)], check.operator, check.value),
+					)
+					.join('|')
+				if (!uniqueCombo.has(sig)) uniqueCombo.set(sig, row)
+			}
+			const scenarios: ReadonlyArray<Readonly<Record<string, unknown>>> = [...uniqueCombo.values()]
+
+			if (recipe.definition.reasoning === 'logical') {
+				const gain = scenarios.filter((assignment) => {
+					const ruleStates = new Map<string, CheckState>()
+					const conclusions: Record<string, unknown> = {}
+					for (let pass = 0; pass <= orderedRules.length; pass += 1) {
+						const beforeStates = orderedRules
+							.map((item) => ruleStates.get(item.rule.id) ?? '')
+							.join('|')
+						for (let r = 0; r < orderedRules.length; r += 1) {
+							const item = orderedRules[r]
+							if (item === undefined) continue
+							const rule = item.rule
+							const premiseStates = rule.premises.map((premise) => {
+								const atoms = extractAtoms(premise)
+								const checkResults: CheckResult[] = atoms.map((atom) => {
+									const cKey = formatField(atom.check.field)
+									const directVal = Object.hasOwn(assignment, cKey)
+										? assignment[cKey]
+										: resolveField(baseSubject, atom.check.field)
+									const actual =
+										directVal !== undefined
+											? directVal
+											: Object.hasOwn(conclusions, cKey)
+												? conclusions[cKey]
+												: undefined
+									if (actual !== undefined) {
+										return {
+											check: atom.check,
+											state: settleComparison(actual, atom.check.operator, atom.check.value),
+											actual,
+										}
+									}
+									const bearers = findConditionRules(atom.check, concluders)
+									if (bearers.length === 0) {
+										return {
+											check: atom.check,
+											state: settleComparison(undefined, atom.check.operator, atom.check.value),
+											actual: undefined,
+										}
+									}
+									if (bearers.every((bearer) => ruleStates.get(bearer.id) === 'unmet')) {
+										return {
+											check: atom.check,
+											state: readClosedState(atom.check.operator),
+											actual: undefined,
+										}
+									}
+									return { check: atom.check, state: 'unread', actual: undefined }
+								})
+								return settleExpression(premise, checkResults).state
+							})
+							const nextState: CheckState =
+								premiseStates.length === 0 ? 'met' : combineStates('and', premiseStates)
+							if (nextState === 'met') {
+								for (const [conKey, conVal] of Object.entries(
+									extractConclusions(rule.conclusion),
+								)) {
+									if (!Object.hasOwn(conclusions, conKey)) conclusions[conKey] = conVal
+								}
+							}
+							if (ruleStates.get(rule.id) !== nextState) {
+								ruleStates.set(rule.id, nextState)
+							}
+						}
+						if (
+							orderedRules.map((item) => ruleStates.get(item.rule.id) ?? '').join('|') ===
+							beforeStates
+						) {
+							break
+						}
+					}
+					const rootStates = effectiveRootRules.map((rule) => ruleStates.get(rule.id) ?? 'unread')
+					const rootState: CheckState =
+						effectiveRootRules.length === 0 || rootStates.some((state) => state === 'unread')
+							? 'unread'
+							: (rootStates[0] ?? 'met')
+					return rootState !== 'unread'
+				}).length
+				standings.push({
+					field,
+					status,
+					required,
+					partitions: scenarios.length,
+					gain,
+				})
+				continue
+			}
+
+			const gain = scenarios.reduce((count, scenario) => {
+				const refutesRequired = activeFactors
+					.filter((factor) => factor.required === true)
+					.some((factor) =>
+						(factor.checks ?? []).some((check) => {
+							const cKey = formatField(check.field)
+							const actual = Object.hasOwn(scenario, cKey)
+								? scenario[cKey]
+								: resolveField(baseSubject, check.field)
+							return settleComparison(actual, check.operator, check.value) === 'unmet'
+						}),
+					)
+				if (refutesRequired) return count + 1
+				const leavesOtherUnread = activeFactors.some((factor) => {
+					const states = (factor.checks ?? []).map((check) => {
+						const cKey = formatField(check.field)
+						const actual = Object.hasOwn(scenario, cKey)
+							? scenario[cKey]
+							: resolveField(baseSubject, check.field)
+						return settleComparison(actual, check.operator, check.value)
+					})
+					if (states.some((state) => state === 'unmet')) return false
+					if (states.some((state) => state === 'unread')) return true
+					if (factor.source.origin === 'static') return false
+					const sKey = formatField(factor.source.field)
+					return (
+						!knownKeys.has(sKey) &&
+						![...reachedFields].some((r) => sKey === r || sKey.startsWith(`${r}.`))
+					)
+				})
+				return leavesOtherUnread ? count : count + 1
+			}, 0)
+			standings.push({ field, status, required, partitions: scenarios.length, gain })
+			continue
+		}
+
+		if (recipe.definition.reasoning === 'symbolic') {
+			const solvedOrKnown = new Set(knownKeys)
+			const { equations } = recipe.definition
+			for (let pass = 0; pass < equations.length; pass += 1) {
+				const resolvedTargets = equations
+					.filter((equation) => {
+						const targetBase = equation.target.replace(/\.\d+$/u, '')
+						if (solvedOrKnown.has(targetBase)) return false
+						const equationVars = [
+							...new Set([...collectVariables(equation.left), ...collectVariables(equation.right)]),
+						]
+						const inputVars = equationVars.filter((name) => name !== equation.target)
+						return inputVars.every((name) => {
+							const baseName = name.replace(/\.\d+$/u, '')
+							return solvedOrKnown.has(baseName)
+						})
+					})
+					.map((equation) => equation.target.replace(/\.\d+$/u, ''))
+				if (resolvedTargets.length === 0) break
+				for (const target of resolvedTargets) solvedOrKnown.add(target)
+			}
+			const referencesField = equations.some((equation) => {
+				const equationVars = [
+					...new Set([...collectVariables(equation.left), ...collectVariables(equation.right)]),
+				]
+				return equationVars.some((name) => {
+					const baseName = name.replace(/\.\d+$/u, '')
+					return [...reachedFields].some((r) => baseName === r || baseName.startsWith(`${r}.`))
+				})
+			})
+			const settlesEquation = equations.some((equation) => {
+				if (solvedOrKnown.has(equation.target.replace(/\.\d+$/u, ''))) return false
+				const equationVars = [
+					...new Set([...collectVariables(equation.left), ...collectVariables(equation.right)]),
+				]
+				const inputVars = equationVars.filter((name) => name !== equation.target)
+				const missingInputs = inputVars.filter(
+					(name) => !solvedOrKnown.has(name.replace(/\.\d+$/u, '')),
+				)
+				return (
+					missingInputs.length > 0 &&
+					missingInputs.every((name) => {
+						const baseName = name.replace(/\.\d+$/u, '')
+						return [...reachedFields].some((r) => baseName === r || baseName.startsWith(`${r}.`))
+					})
+				)
+			})
+			standings.push({
+				field,
+				status,
+				required,
+				partitions: referencesField ? 1 : 0,
+				gain: settlesEquation ? 1 : 0,
+			})
+			continue
+		}
+
+		// Deductive definition: inspect enabled deductions' subject `has(key, value)` premises.
+		const enabledDeductions = recipe.definition.deductions.filter(
+			(deduction) => deduction.enabled !== false,
+		)
+		const inspectsField = enabledDeductions.some((deduction) =>
+			deduction.premises.some((fact) => {
+				const subjKey = findSubjectKey(fact, true)
+				return (
+					subjKey !== undefined &&
+					[...reachedFields].some((r) => subjKey === r || subjKey.startsWith(`${r}.`))
+				)
+			}),
+		)
+		const settlesPremise = enabledDeductions.some((deduction) => {
+			const subjectKeys = deduction.premises.flatMap((fact) => {
+				const subjKey = findSubjectKey(fact, true)
+				return subjKey === undefined ? [] : [subjKey]
+			})
+			if (
+				!subjectKeys.some((subjKey) =>
+					[...reachedFields].some((r) => subjKey === r || subjKey.startsWith(`${r}.`)),
+				)
+			) {
+				return false
+			}
+			const missingKeys = subjectKeys.filter((subjKey) => !knownKeys.has(subjKey))
+			return (
+				missingKeys.length > 0 &&
+				missingKeys.every((subjKey) =>
+					[...reachedFields].some((r) => subjKey === r || subjKey.startsWith(`${r}.`)),
+				)
+			)
+		})
+		standings.push({
+			field,
+			status,
+			required,
+			partitions: inspectsField ? 2 : 0,
+			gain: settlesPremise ? 2 : 0,
+		})
+	}
+	return standings
+}
+
+/**
+ * Orders open clarification ambiguities deterministically by requirement, 3-valued Strong Kleene
+ * partition gain (`decisive > short-circuiting > active > moot`), transitive computation fan-out,
+ * fault severity, and authored order.
+ *
+ * @param ambiguities - Unresolved ambiguity prompts collected during clarification
+ * @param recipe - Recipe supplying mappings, computations, shape, and target definition
+ * @param entities - Entities already resolved in this clarification pass
+ * @returns A freshly sorted array of ambiguities without mutating the input array
+ *
+ * @example
+ * ```ts
+ * import { booleanShape, numberShape, objectShape } from '@orkestrel/contract'
+ * import { createAtom, createLogicalDefinition, createRule } from '@orkestrel/reason'
+ * import { computeAmbiguityOrder } from '@orkestrel/interpret'
+ *
+ * const recipe = {
+ * 	id: 'r',
+ * 	name: 'R',
+ * 	domain: 'd',
+ * 	intents: ['check'],
+ * 	mappings: [
+ * 		{ entity: 'extra', aliases: [], field: 'extra' },
+ * 		{ entity: 'age', aliases: [], field: 'age' },
+ * 	],
+ * 	computations: [],
+ * 	shape: objectShape({ age: numberShape(), extra: booleanShape() }),
+ * 	definition: createLogicalDefinition('r', 'R', [createRule('ok', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', true))]),
+ * }
+ * computeAmbiguityOrder(
+ * 	[
+ * 		{ field: 'extra', question: 'Extra?', candidates: [], required: true },
+ * 		{ field: 'age', question: 'Age?', candidates: [], required: true },
+ * 	],
+ * 	recipe,
+ * 	[],
+ * ).map((entry) => entry.field) // ['age', 'extra']
+ * ```
+ */
+export function computeAmbiguityOrder(
+	ambiguities: readonly Ambiguity[],
+	recipe: Recipe,
+	entities: readonly Entity[],
+): readonly Ambiguity[] {
+	if (ambiguities.length <= 1) return [...ambiguities]
+	const standings = collectFieldStandings(recipe, {
+		entities,
+		ambiguities,
+		repairs: [],
+		defaulted: [],
+	})
+	const byField = new Map(standings.map((entry) => [formatField(entry.field), entry]))
+	const scored = ambiguities.map((ambiguity, index) => {
+		const key = formatField(ambiguity.field)
+		const standing = byField.get(key)
+		const partitions = standing?.partitions ?? 0
+		const gain = standing?.gain ?? 0
+		const tier =
+			partitions > 0 && gain === partitions
+				? 3
+				: partitions > 0 && gain > 0
+					? 2
+					: partitions > 0
+						? 1
+						: 0
+		const seenTargets = new Set<string>([key])
+		for (let pass = 0; pass < recipe.computations.length; pass += 1) {
+			const newlyReached = recipe.computations
+				.map((computation) => ({
+					compKey: formatField(computation.field),
+					vars: variablesOf(computation.expression),
+				}))
+				.filter(
+					({ compKey, vars }) =>
+						!seenTargets.has(compKey) &&
+						vars.some((name) => seenTargets.has(name.replace(/\.\d+$/u, ''))),
+				)
+				.map(({ compKey }) => compKey)
+			if (newlyReached.length === 0) break
+			for (const compKey of newlyReached) seenTargets.add(compKey)
+		}
+		const fanOut = seenTargets.size - 1
+		const severity =
+			ambiguity.fault === undefined ? 0 : ambiguity.fault.reason === 'missing' ? 1 : 2
+		return { ambiguity, index, tier, partitions, gain, fanOut, severity }
+	})
+	return scored
+		.sort((left, right) => {
+			const reqDiff = (right.ambiguity.required ? 1 : 0) - (left.ambiguity.required ? 1 : 0)
+			if (reqDiff !== 0) return reqDiff
+			if (right.tier !== left.tier) return right.tier - left.tier
+			if (left.tier === 2 && right.tier === 2) {
+				const ratioDiff = right.gain * left.partitions - left.gain * right.partitions
+				if (ratioDiff !== 0) return ratioDiff
+			}
+			if (right.fanOut !== left.fanOut) return right.fanOut - left.fanOut
+			if (right.severity !== left.severity) return right.severity - left.severity
+			return left.index - right.index
+		})
+		.map((item) => item.ambiguity)
 }

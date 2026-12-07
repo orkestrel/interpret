@@ -24,6 +24,7 @@ import {
 import {
 	ACCOUNT_ROLES,
 	ACCOUNT_SHAPE_DEPTH,
+	FIELD_STATUSES,
 	GAP_PARTS,
 	GAP_WORDS,
 	INTERPRET_ERROR_CODES,
@@ -33,12 +34,65 @@ import {
 	NUMBER_REFUSAL_REASONS,
 	NUMBER_REFUSAL_LIMIT,
 	PROVENANCE_CATEGORIES,
+	QUANTITY_DIMENSIONS,
+	QUANTITY_UNITS,
 	READBACK_POLARITIES,
 } from './constants.js'
 
 // A recipe, an interpretation, an amendment, and an account as shapes, so they reach an LLM, a tool,
 // and MCP as JSON Schema. An interpretation and an account are shaped in their JSON projections,
 // where a non-finite number is `null`.
+
+/** Describes an ordered non-negative integer {@link TextSpan}. */
+export const textSpanShape: ContractShape = objectShape({
+	start: numberShape({ min: 0, integer: true }),
+	end: numberShape({ min: 0, integer: true }),
+})
+
+/** Describes a structured {@link QuantityBound}. */
+export const quantityBoundShape: ContractShape = unionShape(
+	objectShape({ relation: literalShape(['above', 'from']), minimum: numberShape() }),
+	objectShape({ relation: literalShape(['below', 'to']), maximum: numberShape() }),
+	objectShape({
+		relation: literalShape(['between']),
+		minimum: numberShape(),
+		maximum: numberShape(),
+	}),
+)
+
+/** Describes an {@link EntityMeasure}. */
+export const entityMeasureShape: ContractShape = unionShape(
+	...QUANTITY_DIMENSIONS.map((dimension) => {
+		const units = Object.values(QUANTITY_UNITS)
+			.filter((entry) => entry.dimension === dimension)
+			.map((entry) => entry.unit)
+		return dimension === 'count'
+			? objectShape({
+					dimension: literalShape([dimension]),
+					unit: literalShape(units),
+					parts: optionalShape(arrayShape(stringShape({ min: 1 }), { min: 1 })),
+				})
+			: objectShape({
+					dimension: literalShape([dimension]),
+					unit: literalShape(units),
+				})
+	}),
+)
+
+/** Describes an {@link EntityValue}. */
+export const entityValueShape: ContractShape = objectShape({
+	value: unionShape(stringShape(), numberShape(), booleanShape()),
+	aliases: arrayShape(stringShape({ min: 1 }), { min: 1 }),
+})
+
+/** Describes a {@link FieldStanding}. */
+export const fieldStandingShape: ContractShape = objectShape({
+	field: fieldPathShape,
+	status: literalShape(FIELD_STATUSES),
+	required: booleanShape(),
+	partitions: numberShape({ min: 0, integer: true }),
+	gain: numberShape({ min: 0, integer: true }),
+})
 
 /** Describes a number `scanNumbers` read. */
 export const readNumberShape: ContractShape = objectShape({
@@ -64,6 +118,8 @@ export const readNumberShape: ContractShape = objectShape({
 	phone: optionalShape(booleanShape()),
 	reference: optionalShape(stringShape()),
 	unit: optionalShape(stringShape()),
+	dimension: optionalShape(literalShape(QUANTITY_DIMENSIONS)),
+	bound: optionalShape(quantityBoundShape),
 	sentence: numberShape(),
 	segment: numberShape(),
 })
@@ -86,11 +142,25 @@ export const numberRefusalsShape: ContractShape = objectShape({
 })
 
 /** Describes an `EntityRule`. */
-export const entityRuleShape: ContractShape = objectShape({
-	entity: stringShape(),
-	aliases: arrayShape(stringShape()),
-	field: fieldPathShape,
-})
+export const entityRuleShape: ContractShape = unionShape(
+	objectShape({
+		entity: stringShape(),
+		aliases: arrayShape(stringShape()),
+		field: fieldPathShape,
+	}),
+	objectShape({
+		entity: stringShape(),
+		aliases: arrayShape(stringShape()),
+		field: fieldPathShape,
+		measure: entityMeasureShape,
+	}),
+	objectShape({
+		entity: stringShape(),
+		aliases: arrayShape(stringShape()),
+		field: fieldPathShape,
+		values: arrayShape(entityValueShape, { min: 1 }),
+	}),
+)
 
 /**
  * Creates the shape of a `Recipe`.
@@ -144,6 +214,7 @@ export const entityShape: ContractShape = objectShape({
 	value: optionalShape(jsonShape()),
 	provenance: provenanceShape,
 	confidence: numberShape(),
+	span: optionalShape(textSpanShape),
 })
 
 /** Describes an `Ambiguity`. */
@@ -271,6 +342,7 @@ export const readbackResultShape: ContractShape = objectShape({
 		unexpected: arrayShape(numberShape()),
 	}),
 	labels: arrayShape(fieldPathShape),
+	comparisons: arrayShape(fieldPathShape),
 })
 
 /** Describes an `EntityInput`. */

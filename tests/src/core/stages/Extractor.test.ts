@@ -88,6 +88,7 @@ describe('Extractor', () => {
 		expect(rating.extract('calculate my quote at 85')).toEqual({
 			intent: { action: 'compute', domain: 'rating', confidence: 1 },
 			numbers: [85],
+			occurrences: [expect.objectContaining({ value: 85 })],
 		})
 
 		const audit = new Extractor({
@@ -96,6 +97,7 @@ describe('Extractor', () => {
 		expect(audit.extract('review compliance audit')).toEqual({
 			intent: { action: 'evaluate', domain: 'compliance', confidence: 1 },
 			numbers: [],
+			occurrences: [],
 		})
 
 		const explicitOverride = new Extractor({

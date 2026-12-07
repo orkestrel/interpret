@@ -1,4 +1,4 @@
-import { createContract, isRecord } from '@orkestrel/contract'
+import { createContract, GUARD_DEPTH_LIMIT, isRecord } from '@orkestrel/contract'
 import { createProgram } from '@orkestrel/program'
 import { createRater } from '@orkestrel/rater'
 import {
@@ -17,13 +17,23 @@ import {
 	isAccount,
 	isAccountLine,
 	isAccountSource,
+	isAccountClaim,
 	isAmendment,
 	isEntityInput,
 	isGlossaryGap,
+	isNarrator,
+	isReadbackBracket,
+	isReadbackRole,
+	isReadbackScope,
+	isTextEdit,
+	createNarrator,
 	isAmbiguity,
+	isBoundRelation,
 	isComputedField,
 	isEntity,
+	isEntityMeasure,
 	isEntityRule,
+	isEntityValue,
 	isFamilyDerivation,
 	isFamilyFinding,
 	isFamilyLine,
@@ -41,13 +51,18 @@ import {
 	isFamilyWorksheetFactor,
 	isFamilyWorksheetGroup,
 	isFieldRecord,
+	isFieldStanding,
+	isFieldStatus,
 	isFrameName,
 	isFramePool,
 	isGlossary,
 	isNarratorRegister,
+	isNumberRefusal,
 	isProseKey,
 	isProseLayout,
 	isProseOptions,
+	isQuantityBound,
+	isQuantityDimension,
 	isReadbackResult,
 	isReadbackScalar,
 	isIntent,
@@ -58,6 +73,7 @@ import {
 	isStageFailure,
 	isStageRecord,
 	isRecipe,
+	isTextSpan,
 	NARRATOR_REGISTERS,
 	REGISTER_VARIANTS,
 	entityShape,
@@ -1156,6 +1172,7 @@ describe('isReadbackResult', () => {
 				unexpected: [42, -1.5],
 			},
 			labels: ['age'],
+			comparisons: [],
 		}
 		expect(isReadbackResult(valid)).toBe(true)
 		expect(isReadbackResult({ ...valid, foreign: true })).toBe(false)
@@ -1194,6 +1211,7 @@ describe('isReadbackResult', () => {
 			polarity: 'matched',
 			values: { missing: [], swaps: [], unexpected: [] },
 			labels: [],
+			comparisons: [],
 		}
 		expect(isReadbackResult({ ...base, polarity: 'unknown' })).toBe(false)
 		expect(
@@ -1360,5 +1378,214 @@ describe('prose and sense validators', () => {
 		expect(isRecipe(valid)).toBe(true)
 		expect(isRecipe({ ...valid, keywords: 'mortgage' })).toBe(false)
 		expect(isRecipe({ ...valid, keywords: [42] })).toBe(false)
+	})
+})
+
+describe('Wave 3A structural and interface guards', () => {
+	it('validates ReadbackBracket, ReadbackRole, and depth-bounded ReadbackScope totals', () => {
+		expect(isReadbackBracket('sentence')).toBe(true)
+		expect(isReadbackBracket('heading')).toBe(true)
+		expect(isReadbackBracket('aside')).toBe(true)
+		expect(isReadbackBracket('clause')).toBe(true)
+		expect(isReadbackBracket('paragraph')).toBe(false)
+		expect(isReadbackRole('nucleus')).toBe(true)
+		expect(isReadbackRole('premise')).toBe(true)
+		expect(isReadbackRole('condition')).toBe(true)
+		expect(isReadbackRole('other')).toBe(false)
+
+		const validScope = {
+			start: 0,
+			end: 10,
+			bracket: 'sentence',
+			role: 'nucleus',
+			scopes: [{ start: 1, end: 5, bracket: 'aside', scopes: [] }],
+		}
+		expect(isReadbackScope(validScope)).toBe(true)
+		expect(
+			isReadbackScope({
+				...validScope,
+				scopes: [{ start: 5, end: 2, bracket: 'aside', scopes: [] }],
+			}),
+		).toBe(false)
+
+		const root: Record<string, unknown> = { start: 0, end: 10, bracket: 'sentence', scopes: [] }
+		const deep = Array.from({ length: GUARD_DEPTH_LIMIT + 1 }).reduce<Record<string, unknown>>(
+			(child) => ({ start: 0, end: 10, bracket: 'clause', scopes: [child] }),
+			root,
+		)
+		expect(isReadbackScope(deep)).toBe(false)
+		for (const hostile of [...ADVERSARIAL, ...createHostileValues()]) {
+			expect(isReadbackScope(hostile)).toBe(false)
+		}
+	})
+
+	it('validates TextEdit, AccountClaim, and Narrator totally', () => {
+		expect(isTextEdit({ raw: { start: 0, end: 3 }, normalized: { start: 0, end: 4 } })).toBe(true)
+		expect(isTextEdit({ raw: { start: 3, end: 1 }, normalized: { start: 0, end: 1 } })).toBe(false)
+		expect(
+			isAccountClaim({
+				field: ['loan', 'age'],
+				comparison: 'from',
+				expected: 21,
+				actual: 25,
+				state: 'met',
+				decisive: true,
+			}),
+		).toBe(true)
+		expect(isAccountClaim({ decisive: 'yes' })).toBe(false)
+
+		const narrator = createNarrator()
+		expect(isNarrator(narrator)).toBe(true)
+		expect(isNarrator({})).toBe(false)
+		for (const hostile of [...ADVERSARIAL, ...createHostileValues()]) {
+			expect(isTextEdit(hostile)).toBe(false)
+			expect(isAccountClaim(hostile)).toBe(false)
+			expect(isNarrator(hostile)).toBe(false)
+		}
+
+		const secondReadThrowsReads: number[] = []
+		const secondReadThrows = { start: 0, end: 5, bracket: 'sentence' }
+		Object.defineProperty(secondReadThrows, 'scopes', {
+			get: () => {
+				secondReadThrowsReads.push(1)
+				if (secondReadThrowsReads.length > 1) throw new Error('second read throws')
+				return []
+			},
+		})
+		expect(isReadbackScope(secondReadThrows)).toBe(false)
+		const secondReadNullReads: number[] = []
+		const secondReadNull = { start: 0, end: 5, bracket: 'sentence' }
+		Object.defineProperty(secondReadNull, 'scopes', {
+			get: () => {
+				secondReadNullReads.push(1)
+				return secondReadNullReads.length > 1 ? null : []
+			},
+		})
+		expect(isReadbackScope(secondReadNull)).toBe(false)
+		const badIteratorArray: unknown[] = []
+		Object.defineProperty(badIteratorArray, Symbol.iterator, {
+			value: () => {
+				throw new Error('iterator throws')
+			},
+		})
+		expect(() =>
+			isReadbackScope({
+				start: 0,
+				end: 5,
+				bracket: 'sentence',
+				scopes: badIteratorArray,
+			}),
+		).not.toThrow()
+		expect(
+			isReadbackScope({
+				start: 0,
+				end: 5,
+				bracket: 'sentence',
+				scopes: badIteratorArray,
+			}),
+		).toBe(true)
+		const wideChildren = Array.from({ length: 200_000 }, (_unused, index) => ({
+			start: index,
+			end: index + 1,
+			bracket: 'aside',
+			scopes: [],
+		}))
+		expect(
+			isReadbackScope({
+				start: 0,
+				end: 200_000,
+				bracket: 'sentence',
+				scopes: wideChildren,
+			}),
+		).toBe(true)
+	})
+
+	it('validates Wave 3C span, measure, value, bound, refusal, and standing guards totally', () => {
+		expect(isTextSpan({ start: 0, end: 5 })).toBe(true)
+		expect(isTextSpan({ start: -1, end: 5 })).toBe(false)
+		expect(isQuantityDimension('duration')).toBe(true)
+		expect(isQuantityDimension('power')).toBe(false)
+		expect(isBoundRelation('from')).toBe(true)
+		expect(isBoundRelation('near')).toBe(false)
+		expect(isQuantityBound({ relation: 'from', minimum: 10 })).toBe(true)
+		expect(isQuantityBound({ relation: 'to', maximum: 20 })).toBe(true)
+		expect(isQuantityBound({ relation: 'between', minimum: 10, maximum: 20 })).toBe(true)
+		expect(isQuantityBound({ relation: 'between', minimum: 10 })).toBe(false)
+		expect(isQuantityBound({ relation: 'from', minimum: 10, maximum: 20 })).toBe(false)
+		expect(isEntityMeasure({ dimension: 'duration', unit: 'hour' })).toBe(true)
+		expect(isEntityMeasure({ dimension: 'count', unit: 'each', parts: ['adult', 'child'] })).toBe(
+			true,
+		)
+		expect(isEntityMeasure({ dimension: 'duration', unit: 'hour', parts: ['extra'] })).toBe(false)
+		expect(isEntityMeasure({ dimension: 'length', unit: 'hour' })).toBe(false)
+		expect(isEntityValue({ value: true, aliases: ['yes', 'granted'] })).toBe(true)
+		expect(isEntityValue({ value: true, aliases: [] })).toBe(false)
+		expect(isFieldStatus('blocked')).toBe(true)
+		expect(isFieldStatus('open')).toBe(false)
+		expect(
+			isFieldStanding({ field: 'age', status: 'missing', required: true, partitions: 2, gain: 1 }),
+		).toBe(true)
+		expect(
+			isFieldStanding({ field: 'age', status: 'missing', required: true, partitions: -1, gain: 0 }),
+		).toBe(false)
+
+		expect(
+			isEntityRule({
+				entity: 'hours',
+				aliases: [],
+				field: 'hours',
+				measure: { dimension: 'duration', unit: 'hour' },
+			}),
+		).toBe(true)
+		expect(
+			isEntityRule({
+				entity: 'clearance',
+				aliases: [],
+				field: 'clearance',
+				values: [{ value: true, aliases: ['yes'] }],
+			}),
+		).toBe(true)
+		expect(
+			isEntityRule({
+				entity: 'bad',
+				aliases: [],
+				field: 'bad',
+				measure: { dimension: 'count', unit: 'each' },
+				values: [{ value: true, aliases: ['yes'] }],
+			}),
+		).toBe(false)
+
+		expect(
+			isEntity({
+				name: 'hours',
+				value: 5,
+				provenance: { category: 'extracted' },
+				confidence: 1,
+				span: { start: 0, end: 7 },
+			}),
+		).toBe(true)
+		expect(
+			isEntity({
+				name: 'hours',
+				value: 5,
+				provenance: { category: 'extracted' },
+				confidence: 1,
+				span: { start: -1, end: 7 },
+			}),
+		).toBe(false)
+
+		expect(isNumberRefusal({ text: 'watts', start: 0, end: 5, reason: 'dimension' })).toBe(true)
+		expect(isNumberRefusal({ text: '2', start: 0, end: 1, reason: 'part' })).toBe(true)
+
+		for (const hostile of [...ADVERSARIAL, ...createHostileValues()]) {
+			expect(isTextSpan(hostile)).toBe(false)
+			expect(isQuantityDimension(hostile)).toBe(false)
+			expect(isBoundRelation(hostile)).toBe(false)
+			expect(isQuantityBound(hostile)).toBe(false)
+			expect(isEntityMeasure(hostile)).toBe(false)
+			expect(isEntityValue(hostile)).toBe(false)
+			expect(isFieldStatus(hostile)).toBe(false)
+			expect(isFieldStanding(hostile)).toBe(false)
+		}
 	})
 })

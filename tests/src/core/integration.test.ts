@@ -1,6 +1,8 @@
 import type { InterpretEventMap, InterpretOptions } from '@src/core'
 import {
 	COMMON_FORMATS,
+	collectFieldStandings,
+	compileEntities,
 	createNarrator,
 	DEFAULT_LEXICON,
 	Extractor,
@@ -8,6 +10,7 @@ import {
 	Interpret,
 	Normalizer,
 	NARRATOR_REGISTERS,
+	quantityBoundShape,
 	renderAccount,
 	renderProse,
 	scanAccountNarration,
@@ -28,7 +31,13 @@ import {
 } from '@orkestrel/reason'
 import { createQualifier } from '@orkestrel/qualifier'
 import { createProgram } from '@orkestrel/program'
-import { numberShape, objectShape, optionalShape, stringShape } from '@orkestrel/contract'
+import {
+	booleanShape,
+	numberShape,
+	objectShape,
+	optionalShape,
+	stringShape,
+} from '@orkestrel/contract'
 import { captureError, createRecorders, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
@@ -637,4 +646,184 @@ describe('interprets integration', () => {
 			rater.destroy()
 		},
 	)
+
+	it('executes the full Wave 3C workflow with units, compounds, values, bounds, ranking, limit, refusal explanation, and bounded 65KB runtime', () => {
+		const glossary = {
+			labels: {
+				hours: 'Training hours',
+				clearance: 'Export clearance',
+				cap: 'Expense cap',
+			},
+			units: { hours: 'hour', cap: 'money' },
+			formats: { hour: COMMON_FORMATS.hour, money: COMMON_FORMATS.usd },
+		}
+		const definition = createLogicalDefinition('grant', 'Project grant', [
+			createRule(
+				'allow',
+				[createAtom('clearance', 'equals', true), createAtom('hours', 'from', 4)],
+				createAtom('granted', 'equals', true),
+				{ name: 'Grant gate' },
+			),
+		])
+		const interpret = new Interpret({
+			extractor: new Extractor({
+				actions: { check: 'check' },
+				domains: { grant: ['grant'] },
+			}),
+			formatter: new Formatter({ limit: 1 }),
+			narrator: { register: 'plain', glossary },
+			recipes: [
+				{
+					id: 'grant',
+					name: 'Grant',
+					domain: 'grant',
+					intents: ['check'],
+					mappings: [
+						{
+							entity: 'hours',
+							aliases: [],
+							field: 'hours',
+							measure: { dimension: 'duration', unit: 'hour' },
+						},
+						{
+							entity: 'clearance',
+							aliases: [],
+							field: 'clearance',
+							values: [
+								{ value: true, aliases: ['yes', 'granted'] },
+								{ value: false, aliases: ['no', 'denied'] },
+							],
+						},
+						{
+							entity: 'cap',
+							aliases: [],
+							field: 'cap',
+							measure: { dimension: 'currency', unit: 'usd' },
+						},
+					],
+					computations: [],
+					definition,
+					shape: objectShape({
+						hours: numberShape(),
+						clearance: booleanShape(),
+						cap: quantityBoundShape,
+					}),
+				},
+			],
+		})
+
+		const badUnit = interpret.interpret('check grant cap 440 watts')
+		expect(badUnit.refusals?.items[0]?.reason).toBe('dimension')
+		expect(interpret.narrator.explain(requireValue(badUnit.refusals?.items[0]))).toContain(
+			'unit does not match the expected measure',
+		)
+		expect(badUnit.ambiguities).toHaveLength(3)
+		expect(badUnit.ambiguities[0]?.field).not.toBe('cap')
+		expect(badUnit.prompt.match(/\?/g)).toHaveLength(1)
+
+		const solved = interpret.interpret(
+			'check grant hours 5 hours and 30 minutes, clearance granted, cap at most 50000',
+		)
+		expect(solved.subject).toEqual({
+			hours: 5.5,
+			clearance: true,
+			cap: { relation: 'to', maximum: 50000 },
+		})
+		const reasonResult = createLogicalReasoner().reason(requireValue(solved.subject), definition)
+		const prose = renderProse(interpret.narrate(definition, reasonResult), interpret.narrator)
+		expect(
+			interpret.narrator.verify(prose, definition, reasonResult, {
+				subject: requireValue(solved.subject),
+			}).passed,
+		).toBe(true)
+
+		const suffix =
+			' hours 5 hours and 30 minutes, not 31 panels, 17 panels, clearance granted, cap at most 50000.'
+		const bigText = `${'background project note without numbers. '.repeat(1700).slice(0, 65_536 - suffix.length)}${suffix}`
+		const bigMappings = [
+			{
+				entity: 'hours',
+				aliases: [],
+				field: 'hours',
+				measure: { dimension: 'duration' as const, unit: 'hour' },
+			},
+			{
+				entity: 'panels',
+				aliases: ['panel'],
+				field: 'panels',
+				measure: { dimension: 'count' as const, unit: 'each' },
+			},
+			{
+				entity: 'clearance',
+				aliases: [],
+				field: 'clearance',
+				values: [
+					{ value: true, aliases: ['granted'] },
+					{ value: false, aliases: ['denied'] },
+				],
+			},
+			{
+				entity: 'cap',
+				aliases: [],
+				field: 'cap',
+				measure: { dimension: 'currency' as const, unit: 'usd' },
+			},
+		]
+		const bigShape = objectShape({
+			hours: numberShape(),
+			panels: numberShape(),
+			clearance: booleanShape(),
+			cap: quantityBoundShape,
+		})
+		const started = performance.now()
+		const bigNumbers = scanNumbers(bigText)
+		const bigCompiled = compileEntities(bigNumbers, bigMappings, bigText, bigShape)
+		const bigStandings = collectFieldStandings(
+			buildInterpretRecipe({ mappings: bigMappings, shape: bigShape, definition }),
+			{ entities: bigCompiled.entities, ambiguities: [], repairs: [], defaulted: [] },
+		)
+		const elapsed = performance.now() - started
+		expect(elapsed).toBeLessThan(500)
+		expect(bigCompiled.entities).toHaveLength(4)
+		expect(bigStandings.length).toBeGreaterThanOrEqual(4)
+
+		const worstValuesText = 'gold, '.repeat(12_000).slice(0, 65_536)
+		const tValStart = performance.now()
+		const worstValCompiled = compileEntities(
+			[],
+			[
+				{
+					entity: 'tier',
+					aliases: ['tier'],
+					field: 'tier',
+					values: [
+						{ value: 'gold', aliases: ['gold'] },
+						{ value: 'silver', aliases: ['silver'] },
+					],
+				},
+			],
+			worstValuesText,
+			objectShape({ tier: stringShape() }),
+		)
+		expect(performance.now() - tValStart).toBeLessThan(500)
+		expect(worstValCompiled.entities[0]?.value).toBe('gold')
+
+		const worstNegText = 'not 1, '.repeat(10_000).slice(0, 65_536)
+		const tNegStart = performance.now()
+		compileEntities(
+			scanNumbers(worstNegText),
+			[
+				{
+					entity: 'panels',
+					aliases: ['panel'],
+					field: 'panels',
+					measure: { dimension: 'count', unit: 'each' },
+				},
+			],
+			worstNegText,
+			objectShape({ panels: numberShape() }),
+		)
+		expect(performance.now() - tNegStart).toBeLessThan(500)
+		interpret.destroy()
+	})
 })

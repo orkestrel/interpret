@@ -28,11 +28,13 @@ import {
 	nullShape,
 	numberShape,
 	objectShape,
+	optionalShape,
 	seededRandom,
 	stringShape,
 	undefinedShape,
 	unionShape,
 } from '@orkestrel/contract'
+import { createQualificationDefinition, createQualifier, createRuling } from '@orkestrel/qualifier'
 import {
 	AGGREGATIONS,
 	COMPARISONS,
@@ -72,14 +74,18 @@ import {
 import { captureError, createHostileValues, requireValue } from '@orkestrel/test'
 import {
 	canonicalize,
+	COMMON_FORMATS,
 	compileEntities,
+	FamilyNarrator,
 	isInterpretError,
 	Narrator,
+	NARRATOR_REGISTERS,
 	NUMBER_REFUSAL_REASONS,
 	NUMBER_UNREADABLE_REASONS,
 	renderAccount,
 	renderProse,
 	renderSubject,
+	scanAccountNarration,
 	scanNumbers,
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
@@ -5787,6 +5793,7 @@ describe('Narrator', () => {
 				polarity: 'matched',
 				values: { missing: [], swaps: [], unexpected: [] },
 				labels: [],
+				comparisons: [],
 			})
 		})
 
@@ -6231,6 +6238,7 @@ describe('Narrator', () => {
 				polarity: 'matched',
 				values: { missing: [], swaps: [], unexpected: [] },
 				labels: [],
+				comparisons: [],
 			})
 
 			const unknownRuleQual: FamilyQualification = {
@@ -6608,20 +6616,20 @@ describe('Narrator', () => {
 				plain: [
 					'Credit review passes',
 					'  Age rule is met',
-					'    Applicant age is 25, which is at least 21',
-					'  Credit score equals 720, and that is at least 640',
+					'    Applicant age is 25, which is at least 21 (a difference of 4)',
+					'  Credit score equals 720, and that is at least 640 (a difference of 80)',
 				].join('\n'),
 				concise: [
 					'Credit review: passed',
 					'  Age rule: met',
-					'    Applicant age: 25, meets 21',
-					'  Credit score: 720, meets 640',
+					'    Applicant age: 25, meets 21 (margin 4)',
+					'  Credit score: 720, meets 640 (margin 80)',
 				].join('\n'),
 				clause: [
-					'Credit review is approved',
+					'Credit review is satisfied',
 					'  Age rule is satisfied',
-					'    Applicant age is recorded as 25, which is at least 21',
-					'  Credit score stands at 720, which is at least 640',
+					'    Applicant age is recorded as 25, which is at least 21 (margin of 4)',
+					'  Credit score stands at 720, which is at least 640 (margin of 80)',
 				].join('\n'),
 			})
 
@@ -6630,7 +6638,7 @@ describe('Narrator', () => {
 				detail: 'line',
 			})
 			expect(clauseSummary).toBe(
-				'Outcome under Credit review is approved, because Age rule is satisfied (Applicant age is recorded as 25, which is at least 21); and Credit score stands at 720, which is at least 640',
+				'Outcome under Credit review is satisfied, because Age rule is satisfied (Applicant age is recorded as 25, which is at least 21 (margin of 4)); and Credit score stands at 720, which is at least 640 (margin of 80)',
 			)
 			expect(clauseNarrator.verify(clauseSummary, definition, result, { subject }).passed).toBe(
 				true,
@@ -6901,6 +6909,7 @@ describe('Narrator', () => {
 				polarity: 'matched',
 				values: { missing: [], swaps: [], unexpected: [] },
 				labels: [],
+				comparisons: [],
 			})
 			const vetoed = glossaryCues.verify(
 				'Loan review vetoed: Age is 25 and Score is 720',
@@ -7087,6 +7096,1803 @@ describe('Narrator', () => {
 					{ subject: { age: 16 } },
 				).passed,
 			).toBe(false)
+		})
+
+		it('supports choice disjunctions, breach goal verdicts, strict causal/unexpected gating, and comparisons flips', () => {
+			const moneyNarrator = new Narrator({
+				glossary: {
+					labels: { amount: 'Amount' },
+					units: { amount: 'money' },
+					formats: { money: { style: 'currency', currency: 'USD' } },
+				},
+			})
+			expect(moneyNarrator.choice('amount', [])).toBe('')
+			expect(moneyNarrator.choice('amount', [10])).toBe('$10.00')
+			expect(moneyNarrator.choice('amount', [10, 20, 30])).toBe('$10.00, $20.00, or $30.00')
+
+			const breachDef = createLogicalDefinition('breach-goal', 'Late fee breach', [
+				createRule(
+					'hit',
+					[createAtom('late', 'equals', true)],
+					createAtom('flagged', 'equals', true),
+					{
+						name: 'Late fee breach',
+					},
+				),
+			])
+			const breachRes = createLogicalReasoner().reason({ late: true }, breachDef)
+			const standardBreach = renderAccount(
+				new Narrator({
+					glossary: { senses: { hit: 'breach' }, labels: { late: 'Late arrival' } },
+				}).narrate(breachDef, breachRes),
+				{ detail: 'line' },
+			)
+			expect(standardBreach).toBe('Late fee breach holds, because Late arrival is true')
+			const plainBreach = renderAccount(
+				new Narrator({
+					register: 'plain',
+					glossary: { senses: { hit: 'breach' }, labels: { late: 'Late arrival' } },
+				}).narrate(breachDef, breachRes),
+				{ detail: 'line' },
+			)
+			expect(plainBreach).toBe('Late fee breach is triggered, because Late arrival is true')
+
+			const cmpDef = createLogicalDefinition('cmp-def', 'Age policy', [
+				createRule('age-rule', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', true), {
+					name: 'Age check',
+				}),
+			])
+			const cmpRes = createLogicalReasoner().reason({ age: 25 }, cmpDef)
+			const cmpNarrator = new Narrator({ glossary: { labels: { age: 'Applicant age' } } })
+			const flipped = cmpNarrator.verify(
+				'Age policy holds: Applicant age is 25, which is below 18',
+				cmpDef,
+				cmpRes,
+				{ subject: { age: 25 } },
+			)
+			expect(flipped.passed).toBe(false)
+			expect(flipped.comparisons).toEqual(['age'])
+
+			const causalText = 'Age check applies and Applicant age is 25 because Age policy holds'
+			expect(cmpNarrator.verify(causalText, cmpDef, cmpRes, { subject: { age: 25 } }).passed).toBe(
+				true,
+			)
+			const strictCausal = cmpNarrator.verify(causalText, cmpDef, cmpRes, {
+				subject: { age: 25 },
+				strict: true,
+			})
+			expect(strictCausal.passed).toBe(false)
+			expect(strictCausal.polarity).toBe('ambiguous')
+
+			const extraText = 'Age policy holds: Applicant age is 25 (extra 999)'
+			expect(cmpNarrator.verify(extraText, cmpDef, cmpRes, { subject: { age: 25 } }).passed).toBe(
+				true,
+			)
+			const strictExtra = cmpNarrator.verify(extraText, cmpDef, cmpRes, {
+				subject: { age: 25 },
+				strict: true,
+			})
+			expect(strictExtra.passed).toBe(false)
+			expect(strictExtra.values.unexpected).toEqual([999])
+		})
+
+		it('catches refused/cue breach inversions, family full accounts, clause scalar links/swaps, percent/negated/non-copular comparisons, and condition reversals', () => {
+			const breachDef = createLogicalDefinition('br', 'Sanction Check', [
+				createRule(
+					'sanction',
+					[createAtom('flagged', 'equals', true)],
+					createAtom('hit', 'equals', true),
+					{
+						name: 'Sanction',
+					},
+				),
+			])
+			const breachNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { flagged: 'Flagged' }, senses: { sanction: 'breach' } },
+			})
+			const breachCycleDef = createLogicalDefinition('br', 'Sanction Check', [
+				createRule(
+					'sanction',
+					[createAtom('hit', 'equals', true)],
+					createAtom('hit', 'equals', true),
+					{ name: 'Sanction' },
+				),
+			])
+			const refusedBreach = createLogicalReasoner().reason({}, breachCycleDef)
+			expect(
+				breachNarrator.verify(
+					'Sanction Check is triggered. Flagged is not known.',
+					breachCycleDef,
+					refusedBreach,
+				).passed,
+			).toBe(false)
+			expect(
+				breachNarrator.verify('Sanction Check is triggered', breachCycleDef, refusedBreach)
+					.polarity,
+			).toBe('inverted')
+
+			const metBreach = createLogicalReasoner().reason({ flagged: true }, breachDef)
+			const unmetBreach = createLogicalReasoner().reason({ flagged: false }, breachDef)
+			expect(
+				breachNarrator.verify('Sanction Check is breached. Flagged is true.', breachDef, metBreach)
+					.polarity,
+			).not.toBe('inverted')
+			expect(
+				breachNarrator.verify(
+					'Sanction Check is cleared. Flagged is false.',
+					breachDef,
+					unmetBreach,
+				).polarity,
+			).not.toBe('inverted')
+
+			const clauseStatusDef = createLogicalDefinition('st', 'Loan review', [
+				createRule(
+					's1',
+					[createAtom('status', 'equals', 'denied')],
+					createAtom('ok', 'equals', true),
+					{
+						name: 'Status rule',
+					},
+				),
+			])
+			const clauseStatusRes = createLogicalReasoner().reason({ status: 'denied' }, clauseStatusDef)
+			const clauseStatusNarrator = new Narrator({
+				register: 'clause',
+				glossary: {
+					labels: { status: 'Status', tier: 'Tier', plan: 'Plan' },
+				},
+			})
+			const clauseStatusText = renderAccount(
+				clauseStatusNarrator.narrate(clauseStatusDef, clauseStatusRes),
+			)
+			expect(
+				clauseStatusNarrator.verify(clauseStatusText, clauseStatusDef, clauseStatusRes, {
+					subject: { status: 'denied' },
+				}).passed,
+			).toBe(true)
+
+			const swapDef = createLogicalDefinition('sw', 'Plan review', [
+				createRule(
+					's1',
+					[createAtom('tier', 'equals', 'gold'), createAtom('plan', 'equals', 'silver')],
+					createAtom('ok', 'equals', true),
+					{ name: 'Plan rule' },
+				),
+			])
+			const swapRes = createLogicalReasoner().reason({ tier: 'gold', plan: 'silver' }, swapDef)
+			expect(
+				clauseStatusNarrator.verify(
+					'Plan review is satisfied: Tier is recorded as silver and Plan is recorded as gold.',
+					swapDef,
+					swapRes,
+					{ subject: { tier: 'gold', plan: 'silver' } },
+				).passed,
+			).toBe(false)
+
+			const rateDef = createLogicalDefinition('rt', 'Rate review', [
+				createRule(
+					'r1',
+					[createAtom('rate', 'from', 0.05), createAtom('rate', 'to', 0.2)],
+					createAtom('ok', 'equals', true),
+					{ name: 'Rate check' },
+				),
+			])
+			const rateRes = createLogicalReasoner().reason({ rate: 0.1 }, rateDef)
+			const rateNarrator = new Narrator({
+				glossary: { labels: { rate: 'Rate' }, units: { rate: 'percent' } },
+			})
+			const rateProse = renderProse(rateNarrator.narrate(rateDef, rateRes), rateNarrator)
+			expect(
+				rateNarrator.verify(rateProse, rateDef, rateRes, { subject: { rate: 0.1 } }).passed,
+			).toBe(true)
+
+			const ageDef = createLogicalDefinition('ag', 'Age check', [
+				createRule('r1', [createAtom('age', 'from', 20)], createAtom('ok', 'equals', true), {
+					name: 'Age rule',
+				}),
+			])
+			const ageMet = createLogicalReasoner().reason({ age: 25 }, ageDef)
+			const ageNarrator = new Narrator({ glossary: { labels: { age: 'Age' } } })
+			expect(
+				ageNarrator.verify('Age check holds: Age is 25, which is not at least 20', ageDef, ageMet, {
+					subject: { age: 25 },
+				}).comparisons,
+			).toEqual(['age'])
+			expect(
+				ageNarrator.verify('Age check holds: Age is 25, less than 20', ageDef, ageMet, {
+					subject: { age: 25 },
+				}).comparisons,
+			).toEqual(['age'])
+			expect(
+				ageNarrator.verify('Age is 25 when Age check holds', ageDef, ageMet, {
+					subject: { age: 25 },
+					strict: true,
+				}).polarity,
+			).toBe('ambiguous')
+
+			const famQual: FamilyQualification = {
+				id: 'fq',
+				name: 'Applicant qualification',
+				passes: [
+					createLogicalDefinition('p1', 'Pass 1', [
+						createRule('opt', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', true), {
+							name: 'Optional note',
+						}),
+					]),
+				],
+			}
+			const famRes: FamilyQualificationResult = {
+				id: 'fq',
+				name: 'Applicant qualification',
+				eligibility: 'eligible',
+				scopes: { s1: 'met' },
+				findings: [],
+				derivations: [],
+				success: true,
+				refusals: [],
+				faults: [],
+			}
+			const famFullText = renderAccount(ageNarrator.narrate(famQual, famRes), { detail: 'full' })
+			expect(
+				ageNarrator.verify(famFullText, famQual, famRes, { subject: { age: 25 } }).passed,
+			).toBe(true)
+		})
+
+		it('isolates breach cues from requirement goals, catches standard refused breach triggers, and accepts breach subrule cues across registers', () => {
+			const reqDef = createLogicalDefinition('req', 'Loan Review', [
+				createRule('age-rule', [createAtom('age', 'from', 21)], createAtom('ok', 'equals', true), {
+					name: 'Age check',
+				}),
+			])
+			const conciseReq = new Narrator({
+				register: 'concise',
+				glossary: { labels: { age: 'Age' } },
+			})
+			const reqMet = createLogicalReasoner().reason({ age: 25 }, reqDef)
+			const reqUnmet = createLogicalReasoner().reason({ age: 18 }, reqDef)
+			expect(
+				conciseReq.verify('Loan Review passed with clear approval, Age is 25.', reqDef, reqMet),
+			).toMatchObject({ passed: true, polarity: 'matched' })
+			expect(conciseReq.verify('Loan Review is clear. Age is 18.', reqDef, reqUnmet).passed).toBe(
+				false,
+			)
+			expect(conciseReq.verify('Loan Review is triggered. Age is 25.', reqDef, reqMet).passed).toBe(
+				false,
+			)
+			expect(
+				conciseReq.verify('Loan Review failed, review triggered. Age is 18.', reqDef, reqUnmet),
+			).toMatchObject({ passed: true, polarity: 'matched' })
+
+			const breachCycleDef = createLogicalDefinition('bc', 'Sanction Check', [
+				createRule(
+					'sanction',
+					[createAtom('hit', 'equals', true)],
+					createAtom('hit', 'equals', true),
+					{
+						name: 'Sanction',
+					},
+				),
+			])
+			const refusedBreach = createLogicalReasoner().reason({}, breachCycleDef)
+			const breachMissingDef = createLogicalDefinition('bm', 'Sanction Check', [
+				createRule(
+					'sanction',
+					[createAtom('flagged', 'equals', true)],
+					createAtom('hit', 'equals', true),
+					{ name: 'Sanction' },
+				),
+			])
+			const unreadBreach = createLogicalReasoner().reason({}, breachMissingDef)
+			for (const register of NARRATOR_REGISTERS) {
+				const regNarrator = new Narrator({
+					register,
+					glossary: { labels: { flagged: 'Flagged', hit: 'Hit' }, senses: { sanction: 'breach' } },
+				})
+				expect(
+					regNarrator.verify(
+						'Sanction Check is triggered. Flagged is not known.',
+						breachCycleDef,
+						refusedBreach,
+					).passed,
+				).toBe(false)
+				expect(
+					regNarrator.verify(
+						'Sanction Check is triggered. Flagged is not known.',
+						breachMissingDef,
+						unreadBreach,
+					).passed,
+				).toBe(false)
+			}
+
+			const subruleBreachDef = createLogicalDefinition('sr', 'Loan', [
+				createRule(
+					'sanction',
+					[createAtom('flagged', 'equals', true)],
+					createAtom('sanction', 'equals', true),
+					{ name: 'Sanction Check' },
+				),
+				createRule(
+					'loan',
+					[createAtom('sanction', 'not', true)],
+					createAtom('loan', 'equals', true),
+					{
+						name: 'Loan rule',
+					},
+				),
+			])
+			const subruleMet = createLogicalReasoner().reason({ flagged: true }, subruleBreachDef)
+			const subruleUnmet = createLogicalReasoner().reason({ flagged: false }, subruleBreachDef)
+			for (const register of NARRATOR_REGISTERS) {
+				const subNarrator = new Narrator({
+					register,
+					glossary: { labels: { flagged: 'Flagged' }, senses: { sanction: 'breach' } },
+				})
+				expect(
+					subNarrator.verify(
+						'Loan does not hold because Sanction Check is breached and Flagged is true.',
+						subruleBreachDef,
+						subruleMet,
+					),
+				).toMatchObject({ passed: true, polarity: 'matched' })
+				expect(
+					subNarrator.verify(
+						'Loan holds because Sanction Check is cleared and Flagged is false.',
+						subruleBreachDef,
+						subruleUnmet,
+					),
+				).toMatchObject({ passed: true, polarity: 'matched' })
+				expect(
+					subNarrator.verify(
+						'Loan does not hold because Sanction Check is cleared and Flagged is true.',
+						subruleBreachDef,
+						subruleMet,
+					),
+				).toMatchObject({ passed: false, polarity: 'ambiguous' })
+				expect(
+					subNarrator.verify(
+						'Loan holds because Sanction Check is breached and Flagged is false.',
+						subruleBreachDef,
+						subruleUnmet,
+					),
+				).toMatchObject({ passed: false, polarity: 'ambiguous' })
+			}
+		})
+	})
+
+	describe('narration margins, agreement, NNF, and prose rules', () => {
+		it('propagates minimal witness through Narrator, FamilyNarrator, and scanAccountNarration', () => {
+			const def = createLogicalDefinition('witness', 'Witness check', [
+				createRule(
+					'goal',
+					[
+						createCompound('or', [
+							createCompound('and', [createAtom('a', 'from', 10), createAtom('b', 'from', 10)]),
+							createAtom('c', 'from', 10),
+						]),
+					],
+					createAtom('approved', 'equals', true),
+				),
+			])
+			const subject = { a: 20, b: 20, c: 20 }
+			const res = createLogicalReasoner().reason(subject, def)
+			const glossary: Glossary = { labels: { a: 'Alpha', b: 'Beta', c: 'Gamma' } }
+
+			const standardText = renderAccount(new Narrator({ glossary }).narrate(def, res))
+			expect(standardText).toContain('Alpha is 20')
+			expect(standardText).toContain('Beta is 20')
+
+			const minNarrator = new Narrator({ glossary, minimal: true })
+			const minText = renderAccount(minNarrator.narrate(def, res))
+			expect(minText).toContain('Gamma is 20')
+			expect(minText).not.toContain('Alpha')
+			expect(minNarrator.verify(minText, def, res, { subject })).toMatchObject({
+				passed: true,
+				polarity: 'matched',
+			})
+			expect(
+				scanAccountNarration(minText, def, res, { glossary, minimal: true, subject }).passed,
+			).toBe(true)
+
+			const qualDef = createQualificationDefinition('qual', 'Access', [def], {
+				rulings: [createRuling('ru', 'witness', 'goal', 'restriction')],
+			})
+			const qualRes = createQualifier().qualify(subject, qualDef)
+			const family = new FamilyNarrator(new Narrator({ glossary, minimal: true }))
+			const familyText = renderAccount(family.narrate(qualDef, qualRes), { detail: 'full' })
+			expect(familyText).toContain('Gamma is 20')
+			expect(familyText).not.toContain('Alpha')
+		})
+
+		it('controls fact.margin across registers, suppressions, opt-in standard override, and verify tamper checks', () => {
+			const def = createLogicalDefinition('m', 'Margin review', [
+				createRule(
+					'r',
+					[
+						createAtom('age', 'from', 21),
+						createAtom('zero', 'from', 10),
+						createAtom('rate', 'to', 0.5),
+						createAtom('rounded', 'from', 1),
+					],
+					createAtom('approved', 'equals', true),
+				),
+			])
+			const subject = { age: 25, zero: 10, rate: 0.4, rounded: 1.001 }
+			const res = createLogicalReasoner().reason(subject, def)
+			const glossary: Glossary = {
+				labels: {
+					age: 'Applicant age',
+					zero: 'Exact floor',
+					rate: 'Fee rate',
+					rounded: 'Rounded metric',
+				},
+				units: { rate: 'pct', rounded: 'roundZero' },
+				formats: { pct: { style: 'percent' }, roundZero: { maximumFractionDigits: 2 } },
+			}
+			const plain = new Narrator({ register: 'plain', glossary })
+			const plainText = renderAccount(plain.narrate(def, res))
+			expect(plainText).toContain('Applicant age is 25, which is at least 21 (a difference of 4)')
+			expect(plainText).toContain('Exact floor equals 10, and that is at least 10')
+			expect(plainText).not.toContain('Exact floor is 10, which is at least 10 (a difference')
+			expect(plainText).not.toContain('(a difference of 0.1)')
+			expect(plainText).not.toContain('(a difference of 0.001)')
+			expect(plain.verify(plainText, def, res, { subject }).passed).toBe(true)
+
+			const tampered = plainText.replace('(a difference of 4)', '(a difference of 999)')
+			expect(plain.verify(tampered, def, res, { subject })).toMatchObject({
+				passed: true,
+				values: { unexpected: [999] },
+			})
+			expect(plain.verify(tampered, def, res, { subject, strict: true })).toMatchObject({
+				passed: false,
+				values: { unexpected: [999] },
+			})
+
+			const pctFormatted = new Narrator({
+				register: 'concise',
+				glossary: { labels: { age: 'Applicant age' }, units: { age: 'pct' } },
+				formatters: { pct: (n) => `${String(n * 100)}%` },
+			})
+			const ptsFormatted = new Narrator({
+				register: 'concise',
+				glossary: { labels: { age: 'Applicant age' }, units: { age: 'pts' } },
+				formatters: { pts: (n) => `${String(n)} pts` },
+			})
+			const singleDef = createLogicalDefinition('s', 'Single', [
+				createRule('r', [createAtom('age', 'from', 21)], createAtom('ok', 'equals', true)),
+			])
+			const singleRes = createLogicalReasoner().reason({ age: 25 }, singleDef)
+			expect(renderAccount(pctFormatted.narrate(singleDef, singleRes))).not.toContain('margin')
+			const ptsText = renderAccount(ptsFormatted.narrate(singleDef, singleRes))
+			expect(ptsText).toContain('(margin 4 pts)')
+			expect(
+				ptsFormatted.verify(ptsText, singleDef, singleRes, { subject: { age: 25 } }).passed,
+			).toBe(true)
+
+			const optInStandard = new Narrator({
+				register: 'standard',
+				glossary: { labels: { age: 'Applicant age' } },
+				lexicon: { frames: { 'fact.margin': '{{fact}} [diff {{margin}}]' } },
+			})
+			expect(renderAccount(optInStandard.narrate(singleDef, singleRes))).toContain('[diff 4]')
+		})
+
+		it('applies Strong Kleene NNF in non-standard guides while preserving standard parity (C0)', () => {
+			const def = createLogicalDefinition(
+				'g',
+				'Guide check',
+				[
+					createRule(
+						'direct',
+						[createCompound('not', [createAtom('flag', 'equals', true)])],
+						createAtom('a', 'equals', true),
+						{ name: 'Direct negation' },
+					),
+					createRule(
+						'typed',
+						[
+							createCompound('not', [
+								createCompound('and', [
+									createAtom('age', 'from', 21),
+									createAtom('score', 'from', 640),
+								]),
+							]),
+						],
+						createAtom('b', 'equals', true),
+						{ name: 'Typed negation' },
+					),
+				],
+				{
+					shape: objectShape({
+						flag: integerShape(),
+						age: integerShape(),
+						score: optionalShape(numberShape()),
+					}),
+				},
+			)
+			const glossary: Glossary = {
+				labels: { flag: 'Flag', age: 'Applicant age', score: 'Credit score' },
+			}
+			const stdGuide = renderAccount(new Narrator({ register: 'standard', glossary }).describe(def))
+			expect(stdGuide).toContain(
+				'not (Applicant age is at least 21 and Credit score is at least 640)',
+			)
+
+			const plainGuide = renderAccount(new Narrator({ register: 'plain', glossary }).describe(def))
+			expect(plainGuide).toContain('Flag is not true')
+			expect(plainGuide).toContain(
+				'Applicant age is under 21 or not (Credit score is at least 640)',
+			)
+		})
+
+		it('coordinates declared plural agreements and plural counts without rewriting custom comparisons (T7)', () => {
+			const glossary: Glossary = {
+				labels: { items: 'Line items', amount: 'Total amount' },
+				agreements: { items: 'plural' },
+			}
+			const def = createLogicalDefinition('agr', 'Order review', [
+				createRule(
+					'goal',
+					[createAtom('items', 'equals', 3), createAtom('amount', 'equals', 100)],
+					createAtom('ok', 'equals', true),
+					{ name: 'Order review' },
+				),
+			])
+			const subject = { items: 3, amount: 100 }
+			const res = createLogicalReasoner().reason(subject, def)
+
+			expect(
+				renderAccount(new Narrator({ register: 'standard', glossary }).narrate(def, res)),
+			).toContain('Line items is 3')
+			const clauseText = renderAccount(
+				new Narrator({ register: 'clause', glossary }).narrate(def, res),
+			)
+			expect(clauseText).toContain('Line items are recorded as 3')
+			expect(clauseText).not.toContain('Line items equals')
+			expect(clauseText).not.toContain('Line items stands at')
+			expect(clauseText).toContain('Total amount')
+
+			const plainNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { items: 'Line items' }, agreements: { items: 'plural' } },
+				lexicon: { comparisons: { from: { holds: 'meets baseline', fails: 'misses baseline' } } },
+			})
+			const cmpDef = createLogicalDefinition('cmp', 'Item floor', [
+				createRule('r', [createAtom('items', 'from', 2)], createAtom('ok', 'equals', true)),
+			])
+			expect(
+				renderAccount(
+					plainNarrator.narrate(cmpDef, createLogicalReasoner().reason({ items: 5 }, cmpDef)),
+				),
+			).toContain('Line items are 5, which meets baseline 2')
+
+			const listedDef = createLogicalDefinition('list', 'List review', [
+				createRule('r', [createAtom('code', 'any', ['A'])], createAtom('ok', 'equals', true)),
+			])
+			const listedNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { code: 'Codes' }, agreements: { code: 'plural' } },
+				lexicon: { limits: { list: 0 } },
+			})
+			expect(
+				renderAccount(
+					listedNarrator.narrate(
+						listedDef,
+						createLogicalReasoner().reason({ code: 'A' }, listedDef),
+					),
+				),
+			).toContain('1 listed value')
+		})
+
+		it('protects quoted spans under shortened and enforces all because subordination guards', () => {
+			const def = createLogicalDefinition('q', 'Review', [
+				createRule(
+					'goal',
+					[
+						createAtom('age', 'from', 21),
+						createAtom('age', 'from', 18),
+						createAtom('note', 'not', '"Applicant age"'),
+					],
+					createAtom('ok', 'equals', true),
+					{ name: 'Review' },
+				),
+			])
+			const subject = { age: 25, note: 'other' }
+			const res = createLogicalReasoner().reason(subject, def)
+			const narrator = new Narrator({
+				glossary: {
+					labels: { age: 'Applicant age', note: 'Review note' },
+					shorts: { age: 'age' },
+				},
+			})
+			const prose = renderProse(narrator.narrate(def, res), narrator, { shortened: true })
+			expect(prose).toContain('age is 25')
+			expect(prose).toContain('"Applicant age"')
+			expect(narrator.verify(prose, def, res, { subject }).passed).toBe(true)
+
+			const fourDef = createLogicalDefinition('f', 'Four checks', [
+				createRule(
+					'goal',
+					[
+						createAtom('a', 'from', 1),
+						createAtom('b', 'from', 1),
+						createAtom('c', 'from', 1),
+						createAtom('d', 'from', 1),
+					],
+					createAtom('ok', 'equals', true),
+					{ name: 'Four checks' },
+				),
+			])
+			const fourRes = createLogicalReasoner().reason({ a: 2, b: 2, c: 2, d: 2 }, fourDef)
+			const fourNarrator = new Narrator({
+				glossary: { labels: { a: 'a', b: 'b', c: 'c', d: 'd' } },
+			})
+			const fourProse = renderProse(fourNarrator.narrate(fourDef, fourRes), fourNarrator)
+			expect(fourProse).toContain('Four checks holds. Here, a is 2')
+		})
+
+		it('grounds or rejects margins, range bounds, units, and clause agreement across registers', () => {
+			const reasoner = createLogicalReasoner()
+			const ageDef = createLogicalDefinition('age-def', 'Age check', [
+				createRule('r', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', true)),
+			])
+			const ageSubject = { age: 25 }
+			const ageRes = reasoner.reason(ageSubject, ageDef)
+			const stdNarrator = new Narrator({
+				register: 'standard',
+				glossary: { labels: { age: 'Applicant age' } },
+			})
+			const stdText = renderAccount(stdNarrator.narrate(ageDef, ageRes))
+			expect(stdText).not.toContain('margin')
+			expect(
+				stdNarrator.verify(stdText, ageDef, ageRes, { subject: ageSubject, strict: true }).passed,
+			).toBe(true)
+			expect(
+				stdNarrator.verify(
+					'Age check passes, because Applicant age is 25 and is at least 18 (margin 7).',
+					ageDef,
+					ageRes,
+					{ subject: ageSubject, strict: true },
+				).passed,
+			).toBe(false)
+
+			const plainNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { age: 'Applicant age' } },
+			})
+			const plainText = renderAccount(plainNarrator.narrate(ageDef, ageRes))
+			expect(plainText).toContain('a difference of 7')
+			expect(
+				plainNarrator.verify(plainText, ageDef, ageRes, { subject: ageSubject, strict: true })
+					.passed,
+			).toBe(true)
+
+			const pctDef = createLogicalDefinition('pct-def', 'Rate check', [
+				createRule('r', [createAtom('rate', 'to', 0.5)], createAtom('ok', 'equals', true)),
+			])
+			const pctSubject = { rate: 0.2 }
+			const pctRes = reasoner.reason(pctSubject, pctDef)
+			const unitPctNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { rate: 'Utilization' },
+					units: { rate: 'pct' },
+					formats: { pct: { style: 'unit', unit: 'percent' } },
+				},
+			})
+			const unitPctText = renderAccount(unitPctNarrator.narrate(pctDef, pctRes))
+			expect(unitPctText).not.toContain('margin')
+			expect(
+				unitPctNarrator.verify(unitPctText, pctDef, pctRes, { subject: pctSubject, strict: true })
+					.passed,
+			).toBe(true)
+			expect(
+				unitPctNarrator.verify(
+					'Rate check holds, because Utilization is 0.2%, which is at most 0.5% (margin 0.3).',
+					pctDef,
+					pctRes,
+					{ subject: pctSubject, strict: true },
+				).passed,
+			).toBe(false)
+
+			const customPctDef = createLogicalDefinition('zero-pct', 'Zero rate check', [
+				createRule('r', [createAtom('rate', 'from', 0)], createAtom('ok', 'equals', true)),
+			])
+			const customPctRes = reasoner.reason({ rate: 0 }, customPctDef)
+			const customPctNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { rate: 'Rate' },
+					units: { rate: 'pct' },
+				},
+				formatters: { pct: (value) => `${String(value)}%` },
+			})
+			const customPctText = renderAccount(customPctNarrator.narrate(customPctDef, customPctRes))
+			expect(customPctText).not.toContain('margin')
+			expect(
+				customPctNarrator.verify(customPctText, customPctDef, customPctRes, {
+					subject: { rate: 0 },
+					strict: true,
+				}).passed,
+			).toBe(true)
+
+			const zeroMarginNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { age: 'Applicant age' },
+					units: { age: 'yr' },
+				},
+				formatters: { yr: (value) => (value === 0 ? '0' : String(value)) },
+			})
+			const zeroMarginDef = createLogicalDefinition('tiny', 'Tiny gap', [
+				createRule('r', [createAtom('age', 'from', 21)], createAtom('ok', 'equals', true)),
+			])
+			const tinyNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { age: 'Applicant age' },
+					units: { age: 'yr' },
+				},
+				formatters: { yr: (value) => (value === 0.4 ? '0' : String(value)) },
+			})
+			const tinyRes = reasoner.reason({ age: 21.4 }, zeroMarginDef)
+			const tinyText = renderAccount(tinyNarrator.narrate(zeroMarginDef, tinyRes))
+			expect(tinyText).not.toContain('margin')
+			expect(
+				zeroMarginNarrator.verify(
+					'Tiny gap holds, because Applicant age is 21.4, which is at least 21 (margin 0.4).',
+					zeroMarginDef,
+					tinyRes,
+					{ subject: { age: 21.4 }, strict: true },
+				).passed,
+			).toBe(true)
+			expect(
+				tinyNarrator.verify(
+					'Tiny gap holds, because Applicant age is 21.4, which is at least 21 (margin 0.4).',
+					zeroMarginDef,
+					tinyRes,
+					{ subject: { age: 21.4 }, strict: true },
+				).passed,
+			).toBe(false)
+
+			const bandDef = createLogicalDefinition('band-def', 'Band check', [
+				createRule(
+					'r',
+					[createAtom('age', 'from', 18), createAtom('age', 'to', 30)],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const bandRes = reasoner.reason({ age: 25 }, bandDef)
+			const bandNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { age: 'Applicant age' } },
+			})
+			expect(
+				bandNarrator.verify(
+					'Band check holds, because Applicant age is 25, which is between 30 and 18.',
+					bandDef,
+					bandRes,
+					{ subject: { age: 25 } },
+				).passed,
+			).toBe(false)
+
+			const revLogicalDef = createLogicalDefinition('rev-deg', 'Temperature check', [
+				createRule(
+					'r',
+					[createAtom('temp', 'between', [10, 20])],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const revTempRes = reasoner.reason({ temp: 15 }, revLogicalDef)
+			const tempNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { temp: 'Room temperature' },
+					units: { temp: 'celsius' },
+				},
+			})
+			expect(
+				tempNarrator.verify(
+					'Temperature check holds, because Room temperature is 15°C, which is between 20°C and 10°C.',
+					revLogicalDef,
+					revTempRes,
+					{ subject: { temp: 15 } },
+				).passed,
+			).toBe(false)
+
+			const cadDef = createLogicalDefinition('cad-def', 'Budget check', [
+				createRule(
+					'r',
+					[createAtom('cap', 'between', [100, 500])],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const cadRes = reasoner.reason({ cap: 250 }, cadDef)
+			const cadNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { cap: 'Cap' }, units: { cap: 'cad' } },
+			})
+			expect(
+				cadNarrator.verify(
+					'Budget check holds, because Cap is CA$250, which is between CA$500 and CA$100.',
+					cadDef,
+					cadRes,
+					{ subject: { cap: 250 } },
+				).passed,
+			).toBe(false)
+			expect(
+				cadNarrator.verify(
+					'Budget check holds, because Cap is CA$250, which is outside CA$100 and CA$500.',
+					cadDef,
+					cadRes,
+					{ subject: { cap: 250 } },
+				).passed,
+			).toBe(false)
+
+			const chfNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { cap: 'Cap' }, units: { cap: 'chf' } },
+			})
+			expect(
+				chfNarrator.verify(
+					'Budget check holds, because Cap is CHF 250, which is between CHF 500 and CHF 100.',
+					cadDef,
+					cadRes,
+					{ subject: { cap: 250 } },
+				).passed,
+			).toBe(false)
+
+			const yearDef = createLogicalDefinition('yr-def', 'Year window', [
+				createRule(
+					'r',
+					[createAtom('yr', 'between', [2020, 2026])],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const yrRes = reasoner.reason({ yr: 2024 }, yearDef)
+			const yrNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { yr: 'Filing year' }, units: { yr: 'year' } },
+			})
+			expect(
+				yrNarrator.verify(
+					'Year window holds, because Filing year is 2024, which is between 2026 and 2020.',
+					yearDef,
+					yrRes,
+					{ subject: { yr: 2024 } },
+				).passed,
+			).toBe(false)
+
+			const headDef = createLogicalDefinition('head-def', 'Head check', [
+				createRule(
+					'goal',
+					[
+						createAtom('score', 'from', 600),
+						createAtom('a', 'from', 1),
+						createAtom('b', 'from', 1),
+						createAtom('c', 'from', 1),
+					],
+					createAtom('ok', 'equals', true),
+					{ name: 'Head check' },
+				),
+			])
+			const headSubject = { score: 650, a: 2, b: 2, c: 2 }
+			const headRes = reasoner.reason(headSubject, headDef)
+			const headNarrator = new Narrator({
+				glossary: {
+					labels: { score: 'applicant credit score', a: 'Alpha', b: 'Beta', c: 'Gamma' },
+					heads: { score: 'Credit score' },
+				},
+			})
+			const headProse = renderProse(headNarrator.narrate(headDef, headRes), headNarrator)
+			expect(headProse).toContain('Head check holds. Credit score is 650')
+			expect(headProse).not.toContain('applicant credit score')
+			expect(
+				headNarrator.verify(headProse, headDef, headRes, { subject: headSubject }).passed,
+			).toBe(true)
+
+			const clauseFaultNarrator = new Narrator({
+				register: 'clause',
+				glossary: {
+					labels: { items: 'Line items', tags: 'Item tags' },
+					agreements: { items: 'plural', tags: 'plural' },
+				},
+			})
+			const door = createSubjectDoor()
+			const typeFault = door.admit(
+				{ items: 'bad' },
+				objectShape({ items: numberShape({ min: 2 }) }),
+			).faults[0]
+			const constraintFault = door.admit(
+				{ items: 1 },
+				objectShape({ items: numberShape({ min: 2 }) }),
+			).faults[0]
+			const lengthFault = door.admit(
+				{ tags: [] },
+				objectShape({ tags: arrayShape(stringShape(), { min: 1 }) }),
+			).faults[0]
+			expect(clauseFaultNarrator.explain(requireValue(typeFault, 'Expected type fault'))).toContain(
+				'Line items are supplied',
+			)
+			expect(
+				clauseFaultNarrator.explain(requireValue(constraintFault, 'Expected constraint fault')),
+			).toContain('Line items are supplied')
+			expect(
+				clauseFaultNarrator.explain(requireValue(lengthFault, 'Expected length fault')),
+			).toContain('Item tags must satisfy')
+
+			const pluralIntervalDef = createLogicalDefinition('pl-band', 'Band', [
+				createRule(
+					'r',
+					[createAtom('items', 'from', 2), createAtom('items', 'to', 10)],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const pluralIntervalSubject = { items: 5 }
+			const pluralIntervalRes = reasoner.reason(pluralIntervalSubject, pluralIntervalDef)
+			const pluralIntervalNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { items: 'Line items' },
+					agreements: { items: 'plural' },
+				},
+				variants: {
+					'fact.compared': [
+						'{{label}} stands at {{actual}}, {{comparison}} {{expected}}',
+						'{{label}} {{be}} {{actual}}, which {{comparison}} {{expected}}',
+					],
+				},
+			})
+			const pluralProse = renderProse(
+				pluralIntervalNarrator.narrate(pluralIntervalDef, pluralIntervalRes),
+				pluralIntervalNarrator,
+				{ aggregated: true },
+			)
+			expect(pluralProse).toContain('Line items are 5, which')
+			expect(pluralProse).not.toContain('stands at')
+			expect(
+				pluralIntervalNarrator.verify(pluralProse, pluralIntervalDef, pluralIntervalRes, {
+					subject: pluralIntervalSubject,
+				}).passed,
+			).toBe(true)
+			expect(
+				pluralIntervalNarrator.line('condition.equal', {
+					label: 'Line items',
+					do: 'do',
+					expected: '3',
+				}),
+			).toBe('Line items are 3')
+			expect(
+				pluralIntervalNarrator.line('fact.unread', {
+					label: 'Line items',
+					be: 'are',
+					missing: 'unread',
+				}),
+			).toBe('Line items are unread')
+
+			const tripleDef = createLogicalDefinition('triple-def', 'Score check', [
+				createRule(
+					'r',
+					[
+						createAtom('score', 'from', 600),
+						createAtom('score', 'not', 650),
+						createAtom('score', 'below', 800),
+					],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const tripleSubject = { score: 700 }
+			const tripleRes = reasoner.reason(tripleSubject, tripleDef)
+			const tripleNarrator = new Narrator({
+				glossary: { labels: { score: 'Credit score' } },
+			})
+			const tripleProse = renderProse(
+				tripleNarrator.narrate(tripleDef, tripleRes),
+				tripleNarrator,
+				{
+					aggregated: true,
+				},
+			)
+			expect(tripleProse).toContain('is at least 600, is not 650, and is less than 800')
+			expect(
+				tripleNarrator.verify(tripleProse, tripleDef, tripleRes, { subject: tripleSubject }).passed,
+			).toBe(true)
+			expect(
+				tripleNarrator.verify(
+					'Score check holds, because Credit score is 700, which is at least 600, is not 650, and is not less than 800.',
+					tripleDef,
+					tripleRes,
+					{ subject: tripleSubject },
+				).passed,
+			).toBe(false)
+		})
+
+		it('enforces explicit count fallbacks, negation pushdown, and logical count scope guards', () => {
+			const logicalReasoner = createLogicalReasoner()
+			const listedDef = createLogicalDefinition('listed-def', 'Tier check', [
+				createRule('r', [createAtom('items', 'any', [1, 2])], createAtom('ok', 'equals', true)),
+			])
+			const listedSubject = { items: 1 }
+			const listedRes = logicalReasoner.reason(listedSubject, listedDef)
+			const listedNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { items: 'Line items' },
+					agreements: { items: 'plural' },
+				},
+				lexicon: { limits: { list: 0 } },
+				variants: {
+					'fact.listed': ['{{label}} stands at {{actual}}, which {{comparison}} {{count}} listed'],
+				},
+			})
+			const listedText = renderAccount(listedNarrator.narrate(listedDef, listedRes), {
+				detail: 'full',
+			})
+			expect(listedText).toContain('Line items are 1, which is one of the 2 listed values')
+			expect(listedText).not.toContain('stands at')
+
+			const dedTwoDef = createDeductiveDefinition(
+				'd-two',
+				'Two derivations',
+				[createFact('f-inc', 'verified', ['income'], 1)],
+				[
+					createDeduction(
+						'd-score',
+						[createFact('p-inc', 'verified', ['income'])],
+						createFact('c-score', 'qualified', ['score']),
+						{ name: 'Score derived' },
+					),
+					createDeduction(
+						'd-tier',
+						[createFact('p-inc-2', 'verified', ['income'])],
+						createFact('c-tier', 'tier', ['prime']),
+						{ name: 'Tier derived' },
+					),
+				],
+				{ strategy: 'forward' },
+			)
+			const dedRes = createDeductiveReasoner().reason({ income: 1 }, dedTwoDef)
+			const fallbackNarrator = new Narrator({
+				lexicon: {
+					counts: { 'result.derived': { zero: 'none' } },
+					frames: { 'result.derived': 'Derived count: {{count}}' },
+				},
+			})
+			expect(
+				renderAccount(fallbackNarrator.narrate(dedTwoDef, dedRes), { detail: 'full' }),
+			).toContain('Derived count: 2')
+			expect(
+				listedNarrator.line('condition.equal', {
+					label: 'Line items',
+					expected: '3',
+					be: 'are',
+				}),
+			).toBe('Line items are 3')
+			expect(
+				fallbackNarrator.line('fact.equal', {
+					label: 'Line items',
+					actual: '3',
+					be: 'are',
+				}),
+			).toBe('Line items is 3')
+			const pluralLineNarrator = new Narrator({
+				register: 'plain',
+				variants: {
+					'fact.equal': ['{{label}} stands at {{actual}}', '{{label}} {{be}} {{actual}}'],
+				},
+			})
+			expect(
+				pluralLineNarrator.line('fact.equal', {
+					label: 'Line items',
+					actual: '3',
+					be: 'are',
+				}),
+			).toBe('Line items are 3')
+
+			const twoGateDef = createLogicalDefinition('two-gates', 'Policy', [
+				createRule('g1', [createAtom('a', 'from', 10)], createAtom('p1', 'equals', true)),
+				createRule('g2', [createAtom('b', 'from', 10)], createAtom('p2', 'equals', true)),
+			])
+			const zeroMetSubject = { a: 5, b: 5 }
+			const zeroMetRes = logicalReasoner.reason(zeroMetSubject, twoGateDef)
+			const customCountNarrator = new Narrator({
+				glossary: { labels: { a: 'Alpha', b: 'Beta' } },
+				lexicon: {
+					counts: {
+						'result.count': {
+							one: '{{met}} of {{total}} matched when reviewed.',
+							other: 'Out of {{total}} gates, {{met}} passed (checked) when reviewed.',
+						},
+					},
+				},
+			})
+			const zeroText = renderAccount(customCountNarrator.narrate(twoGateDef, zeroMetRes), {
+				detail: 'line',
+			})
+			expect(zeroText).toBe('Out of 2 gates, 0 passed (checked) when reviewed.')
+			expect(
+				customCountNarrator.verify(zeroText, twoGateDef, zeroMetRes, {
+					subject: zeroMetSubject,
+				}).passed,
+			).toBe(true)
+			expect(
+				customCountNarrator.verify(
+					'Out of 2 gates, 2 passed (checked) when reviewed.',
+					twoGateDef,
+					zeroMetRes,
+					{
+						subject: zeroMetSubject,
+					},
+				).passed,
+			).toBe(false)
+			const oneMetSubject = { a: 15, b: 5 }
+			const oneMetRes = logicalReasoner.reason(oneMetSubject, twoGateDef)
+			const oneText = renderAccount(customCountNarrator.narrate(twoGateDef, oneMetRes), {
+				detail: 'full',
+			})
+			expect(oneText).toContain('1 of 2 matched when reviewed.')
+			expect(
+				customCountNarrator.verify(oneText, twoGateDef, oneMetRes, {
+					subject: oneMetSubject,
+				}).passed,
+			).toBe(true)
+
+			const implDef = createLogicalDefinition('impl-def', 'Implication check', [
+				createRule(
+					'r',
+					[
+						createCompound('not', [
+							createCompound('not', [
+								createCompound('implies', [
+									createAtom('flag', 'equals', true),
+									createAtom('ready', 'equals', true),
+								]),
+							]),
+						]),
+						createCompound('not', [
+							createCompound('or', [
+								createCompound('not', [
+									createCompound('implies', [
+										createAtom('flag', 'equals', true),
+										createAtom('ready', 'equals', true),
+									]),
+								]),
+								createAtom('ok', 'equals', true),
+							]),
+						]),
+					],
+					createAtom('out', 'equals', true),
+				),
+			])
+			const plainImplNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { flag: 'Flag', ready: 'Ready', ok: 'Done' } },
+			})
+			const implDesc = renderAccount(plainImplNarrator.describe(implDef))
+			expect(implDesc).toContain(
+				'(Flag is not true or Ready is true) and ((Flag is not true or Ready is true) and Done is not true)',
+			)
+
+			const scopeBandDef = createLogicalDefinition('scope-band', 'Score check', [
+				createRule(
+					'r',
+					[
+						createAtom('score', 'from', 600),
+						createAtom('age', 'from', 18),
+						createAtom('age', 'to', 65),
+					],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const scopeBandSubject = { score: 700, age: 30 }
+			const scopeBandRes = logicalReasoner.reason(scopeBandSubject, scopeBandDef)
+			const conciseNarrator = new Narrator({
+				register: 'concise',
+				glossary: { labels: { score: 'Credit score', age: 'Applicant age' } },
+			})
+			expect(
+				conciseNarrator.verify(
+					'Score check: met, because Credit score is 700 and Applicant age is between 65 and 18.',
+					scopeBandDef,
+					scopeBandRes,
+					{ subject: scopeBandSubject },
+				).passed,
+			).toBe(false)
+			expect(
+				conciseNarrator.verify(
+					'Score check: met, because Credit score is 700 and Applicant age is less than 18.',
+					scopeBandDef,
+					scopeBandRes,
+					{ subject: scopeBandSubject },
+				).passed,
+			).toBe(false)
+		})
+
+		it('protects short-value coordination, head-cue verification, non-decisive ranges, and negative currencies', () => {
+			const reasoner = createLogicalReasoner()
+			const coordDef = createLogicalDefinition('coord-short', 'Tier check', [
+				createRule(
+					'r',
+					[createAtom('tier', 'not', 'x'), createAtom('tier', 'not', 'y')],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const plainCoord = new Narrator({
+				register: 'plain',
+				glossary: { labels: { tier: 'Tier' } },
+			})
+			const plainResA = reasoner.reason({ tier: 'a' }, coordDef)
+			const plainCoordProse = renderProse(plainCoord.narrate(coordDef, plainResA), plainCoord, {
+				aggregated: true,
+			})
+			expect(plainCoordProse).toContain('Tier is a, which is not x')
+			expect(plainCoordProse).not.toContain('ls a')
+			expect(
+				plainCoord.verify(plainCoordProse, coordDef, plainResA, { subject: { tier: 'a' } }).passed,
+			).toBe(true)
+
+			const clauseCoord = new Narrator({
+				register: 'clause',
+				glossary: { labels: { tier: 'Tier' } },
+			})
+			const clauseResAs = reasoner.reason({ tier: 'as' }, coordDef)
+			const clauseCoordProse = renderProse(
+				clauseCoord.narrate(coordDef, clauseResAs),
+				clauseCoord,
+				{ aggregated: true },
+			)
+			expect(clauseCoordProse).toContain('Tier is recorded as as')
+			expect(
+				clauseCoord.verify(clauseCoordProse, coordDef, clauseResAs, { subject: { tier: 'as' } })
+					.passed,
+			).toBe(true)
+
+			const headCueDef = createLogicalDefinition('head-cue', 'Review', [
+				createRule(
+					'goal',
+					[
+						createAtom('status', 'equals', 'denied'),
+						createAtom('a', 'from', 1),
+						createAtom('b', 'from', 1),
+						createAtom('c', 'from', 1),
+					],
+					createAtom('ok', 'equals', true),
+					{ name: 'Review' },
+				),
+			])
+			const headCueSubject = { status: 'denied', a: 2, b: 2, c: 2 }
+			const headCueRes = reasoner.reason(headCueSubject, headCueDef)
+			const headCueNarrator = new Narrator({
+				glossary: {
+					labels: { status: 'applicant status', a: 'Alpha', b: 'Beta', c: 'Gamma' },
+					heads: { status: 'Status' },
+				},
+			})
+			const headCueProse = renderProse(
+				headCueNarrator.narrate(headCueDef, headCueRes),
+				headCueNarrator,
+			)
+			expect(headCueProse).toContain('Status is denied.')
+			expect(
+				headCueNarrator.verify(headCueProse, headCueDef, headCueRes, { subject: headCueSubject })
+					.passed,
+			).toBe(true)
+
+			const headSwapDef = createLogicalDefinition('head-swap', 'Score review', [
+				createRule(
+					'goal',
+					[
+						createAtom('score', 'from', 600),
+						createAtom('floor', 'to', 500),
+						createAtom('a', 'from', 1),
+						createAtom('b', 'from', 1),
+					],
+					createAtom('ok', 'equals', true),
+					{ name: 'Score review' },
+				),
+			])
+			const headSwapSubject = { score: 700, floor: 400, a: 2, b: 2 }
+			const headSwapRes = reasoner.reason(headSwapSubject, headSwapDef)
+			const headSwapNarrator = new Narrator({
+				glossary: {
+					labels: { score: 'applicant score', floor: 'floor cap', a: 'Alpha', b: 'Beta' },
+					heads: { score: 'Score' },
+				},
+			})
+			expect(
+				headSwapNarrator.verify(
+					'Score review holds. Score is 400, which is at least 600. floor cap is 400, which is at most 500. Alpha is 2, which is at least 1. Beta is 2, which is at least 1.',
+					headSwapDef,
+					headSwapRes,
+					{ subject: headSwapSubject },
+				).passed,
+			).toBe(false)
+
+			const gateDef = createLogicalDefinition('gate-policy', 'Policy', [
+				createRule('g1', [createAtom('a', 'from', 10)], createAtom('p1', 'equals', true)),
+				createRule('g2', [createAtom('b', 'from', 10)], createAtom('p2', 'equals', true)),
+			])
+			const zeroGateSubject = { a: 5, b: 5 }
+			const zeroGateRes = reasoner.reason(zeroGateSubject, gateDef)
+			const mixedZeroGateSubject = { a: 15, b: 0 }
+			const mixedZeroGateRes = reasoner.reason(mixedZeroGateSubject, gateDef)
+			const namelessCountNarrator = new Narrator({
+				glossary: { labels: { a: 'Alpha', b: 'Beta' } },
+				lexicon: {
+					counts: {
+						'result.count': {
+							one: '{{met}} of {{total}} matched when reviewed.',
+							other: '{{met}} of {{total}} matched (checked).',
+						},
+					},
+				},
+			})
+			expect(
+				namelessCountNarrator.verify(
+					renderAccount(namelessCountNarrator.narrate(gateDef, zeroGateRes), { detail: 'full' }),
+					gateDef,
+					zeroGateRes,
+					{ subject: zeroGateSubject },
+				).passed,
+			).toBe(true)
+			expect(
+				namelessCountNarrator.verify(
+					renderAccount(namelessCountNarrator.narrate(gateDef, mixedZeroGateRes), {
+						detail: 'full',
+					}),
+					gateDef,
+					mixedZeroGateRes,
+					{ subject: mixedZeroGateSubject },
+				).passed,
+			).toBe(true)
+
+			const namedCountNarrator = new Narrator({
+				glossary: { labels: { a: 'Alpha', b: 'Beta' } },
+				lexicon: {
+					counts: {
+						'result.count': {
+							one: '{{name}} checked {{total}} gates ({{met}} passed).',
+							other: '{{name}} checked {{total}} gates ({{met}} passed).',
+						},
+					},
+				},
+			})
+			expect(
+				namedCountNarrator.verify(
+					renderAccount(namedCountNarrator.narrate(gateDef, zeroGateRes), { detail: 'line' }),
+					gateDef,
+					zeroGateRes,
+					{ subject: zeroGateSubject },
+				).passed,
+			).toBe(true)
+			expect(
+				namedCountNarrator.verify(
+					renderAccount(namedCountNarrator.narrate(gateDef, zeroGateRes), { detail: 'full' }),
+					gateDef,
+					zeroGateRes,
+					{ subject: zeroGateSubject },
+				).passed,
+			).toBe(true)
+			expect(
+				namedCountNarrator.verify('Policy checked 2 gates (2 passed).', gateDef, zeroGateRes, {
+					subject: zeroGateSubject,
+				}).passed,
+			).toBe(false)
+
+			const nonDecisiveRangeDef = createLogicalDefinition('nd-or', 'Decision', [
+				createRule(
+					'aux',
+					[createAtom('score', 'from', 0), createAtom('score', 'to', 100)],
+					createAtom('auxOk', 'equals', true),
+				),
+				createRule(
+					'goal',
+					[
+						createCompound('or', [
+							createAtom('score', 'between', [10, 50]),
+							createAtom('auxOk', 'equals', true),
+						]),
+					],
+					createAtom('final', 'equals', true),
+				),
+			])
+			const ndRes = reasoner.reason({ score: 25 }, nonDecisiveRangeDef)
+			const ndNarrator = new Narrator({ glossary: { labels: { score: 'Score' } } })
+			const ndAcc = ndNarrator.narrate(nonDecisiveRangeDef, ndRes)
+			expect(
+				ndNarrator.verify(renderProse(ndAcc, ndNarrator), nonDecisiveRangeDef, ndRes, {
+					subject: { score: 25 },
+				}).passed,
+			).toBe(true)
+			expect(
+				ndNarrator.verify(renderAccount(ndAcc, { detail: 'full' }), nonDecisiveRangeDef, ndRes, {
+					subject: { score: 25 },
+				}).passed,
+			).toBe(true)
+			expect(
+				ndNarrator.verify(
+					'Decision holds because Score is 25, which is in the range 0 to 100.',
+					nonDecisiveRangeDef,
+					ndRes,
+					{ subject: { score: 25 } },
+				).passed,
+			).toBe(false)
+
+			const multiToDef = createLogicalDefinition('tt-band', 'Band', [
+				createRule(
+					'r',
+					[
+						createAtom('score', 'from', 10),
+						createAtom('score', 'to', 100),
+						createAtom('score', 'to', 50),
+					],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const multiToRes = reasoner.reason({ score: 25 }, multiToDef)
+			const multiToNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { score: 'Score' } },
+			})
+			expect(
+				multiToNarrator.verify(
+					'Band passes because Score is 25, which is between 10 and 50.',
+					multiToDef,
+					multiToRes,
+					{ subject: { score: 25 } },
+				).passed,
+			).toBe(true)
+
+			const decPercentDef = createLogicalDefinition('dec-pct', 'Check', [
+				createRule('r', [createAtom('x', 'from', 10)], createAtom('ok', 'equals', true)),
+			])
+			const decPercentRes = reasoner.reason({ x: 15 }, decPercentDef)
+			const decPercentNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { x: 'Rate' },
+					units: { x: 'percent' },
+					formats: { percent: { style: 'decimal' } },
+				},
+			})
+			expect(renderAccount(decPercentNarrator.narrate(decPercentDef, decPercentRes))).toContain(
+				'a difference of 5',
+			)
+
+			expect(
+				new Narrator({ register: 'plain' }).line('fact.listed', {
+					label: 'Line items',
+					actual: '1',
+					comparison: 'is one of',
+					count: '2',
+					be: 'are',
+				}),
+			).toBe('Line items are 1, which is one of the 2 listed')
+			expect(
+				new Narrator({ register: 'clause' }).line('fact.listed', {
+					label: 'Line items',
+					actual: '1',
+					comparison: 'is one of',
+					count: '2',
+					be: 'are',
+				}),
+			).toBe('Line items are recorded as 1, which is one of the 2 listed')
+
+			const singularPoolPlain = new Narrator({
+				register: 'plain',
+				glossary: { labels: { items: 'Line items' }, agreements: { items: 'plural' } },
+				variants: {
+					'fact.equal': ['{{label}} stands at {{actual}}'],
+					'fact.compared': ['{{label}} equals {{actual}}, {{comparison}} {{expected}}'],
+					'result.solution': ['{{label}} stands at {{value}}'],
+				},
+			})
+			const pluralEqDef = createLogicalDefinition('pl-eq', 'Items check', [
+				createRule('r', [createAtom('items', 'equals', 5)], createAtom('ok', 'equals', true)),
+			])
+			const pluralEqRes = reasoner.reason({ items: 5 }, pluralEqDef)
+			expect(
+				renderAccount(singularPoolPlain.narrate(pluralEqDef, pluralEqRes), { detail: 'full' }),
+			).toContain('Line items are 5')
+			expect(
+				singularPoolPlain.line('result.solution', {
+					label: 'Line items',
+					value: '5',
+					be: 'are',
+				}),
+			).toBe('Line items are 5')
+
+			const singularPoolClause = new Narrator({
+				register: 'clause',
+				glossary: { labels: { items: 'Line items' }, agreements: { items: 'plural' } },
+				variants: {
+					'fact.equal': ['{{label}} stands at {{actual}}'],
+					'fact.compared': ['{{label}} equals {{actual}}, {{comparison}} {{expected}}'],
+					'result.solution': ['{{label}} stands at {{value}}'],
+				},
+			})
+			expect(
+				renderAccount(singularPoolClause.narrate(pluralEqDef, pluralEqRes), { detail: 'full' }),
+			).toContain('Line items are recorded as 5')
+			expect(
+				singularPoolClause.line('result.solution', {
+					label: 'Line items',
+					value: '5',
+					be: 'are',
+				}),
+			).toBe('Line items are 5')
+
+			const chfDef = createLogicalDefinition('chf-def', 'CHF check', [
+				createRule('r', [createAtom('cost', 'equals', -5)], createAtom('ok', 'equals', true)),
+			])
+			const chfRes = reasoner.reason({ cost: -5 }, chfDef)
+			const chfNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { cost: 'Balance' },
+					units: { cost: 'chf' },
+					formats: { chf: COMMON_FORMATS.chf },
+				},
+			})
+			expect(
+				chfNarrator.verify('CHF check holds, because Balance is -CHF 5.00.', chfDef, chfRes, {
+					subject: { cost: -5 },
+				}).passed,
+			).toBe(true)
+			expect(
+				chfNarrator.verify('CHF check holds, because Balance is CHF 5.00.', chfDef, chfRes, {
+					subject: { cost: -5 },
+				}).passed,
+			).toBe(false)
+
+			const chfBandDef = createLogicalDefinition('chf-band', 'CHF band', [
+				createRule(
+					'r',
+					[createAtom('cost', 'between', [-10, 20])],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const chfBandRes = reasoner.reason({ cost: 5 }, chfBandDef)
+			expect(
+				chfNarrator.verify(
+					'CHF band holds, because Balance is CHF 5.00, which is between -CHF 10.00 and CHF 20.00.',
+					chfBandDef,
+					chfBandRes,
+					{ subject: { cost: 5 } },
+				).passed,
+			).toBe(true)
+			expect(
+				chfNarrator.verify(
+					'CHF band holds, because Balance is CHF 5.00, which is between CHF 20.00 and -CHF 10.00.',
+					chfBandDef,
+					chfBandRes,
+					{ subject: { cost: 5 } },
+				).passed,
+			).toBe(false)
+
+			const pctCoordDef = createLogicalDefinition('pct-coord', 'AB check', [
+				createRule(
+					'r',
+					[createAtom('rate', 'above', 0.05), createAtom('rate', 'below', 0.2)],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const pctCoordRes = reasoner.reason({ rate: 0.1 }, pctCoordDef)
+			const pctCoordOutputs = NARRATOR_REGISTERS.map((register) => {
+				const narrator = new Narrator({
+					register,
+					glossary: { labels: { rate: 'Metric' }, units: { rate: 'percent' } },
+				})
+				const prose = renderProse(narrator.narrate(pctCoordDef, pctCoordRes), narrator, {
+					aggregated: true,
+				})
+				return {
+					prose,
+					passed: narrator.verify(prose, pctCoordDef, pctCoordRes, { subject: { rate: 0.1 } })
+						.passed,
+				}
+			})
+			expect(pctCoordOutputs.every((entry) => entry.passed)).toBe(true)
+			expect(pctCoordOutputs.every((entry) => !entry.prose.includes('and %'))).toBe(true)
+
+			const eurCoordDef = createLogicalDefinition('eur-coord', 'Review', [
+				createRule(
+					'r',
+					[createAtom('price', 'above', 10), createAtom('price', 'not', 25)],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const eurCoordRes = reasoner.reason({ price: 20 }, eurCoordDef)
+			const eurNarrator = new Narrator({
+				locale: 'de-DE',
+				glossary: {
+					labels: { price: 'Price' },
+					units: { price: 'eur' },
+					formats: { eur: COMMON_FORMATS.eur },
+				},
+			})
+			const eurProse = renderProse(eurNarrator.narrate(eurCoordDef, eurCoordRes), eurNarrator, {
+				aggregated: true,
+			})
+			expect(eurProse).not.toContain('and €')
+			expect(
+				eurNarrator.verify(eurProse, eurCoordDef, eurCoordRes, { subject: { price: 20 } }).passed,
+			).toBe(true)
+
+			const gradeDef = createLogicalDefinition('grade-coord', 'Grade check', [
+				createRule(
+					'r',
+					[createAtom('grade', 'not', 'C'), createAtom('grade', 'not', 'D')],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const gradeRes = reasoner.reason({ grade: 'A+' }, gradeDef)
+			const gradeNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { grade: 'Grade' } },
+			})
+			const gradeProse = renderProse(gradeNarrator.narrate(gradeDef, gradeRes), gradeNarrator, {
+				aggregated: true,
+			})
+			expect(gradeProse).not.toContain('and +')
+			expect(
+				gradeNarrator.verify(gradeProse, gradeDef, gradeRes, { subject: { grade: 'A+' } }).passed,
+			).toBe(true)
+
+			const boolReqDef = createLogicalDefinition('bool-req', 'Bool check', [
+				createRule(
+					'r',
+					[
+						createCompound('or', [
+							createAtom('flag', 'equals', true),
+							createAtom('flag', 'not', false),
+						]),
+					],
+					createAtom('ok', 'equals', true),
+				),
+			])
+			const boolReqRes = reasoner.reason({ flag: false }, boolReqDef)
+			const boolReqOutputs = NARRATOR_REGISTERS.map((register) => {
+				const narrator = new Narrator({
+					register,
+					glossary: { labels: { flag: 'Flag' } },
+				})
+				return renderProse(narrator.narrate(boolReqDef, boolReqRes), narrator, {
+					aggregated: true,
+				})
+			})
+			expect(boolReqOutputs[0]).not.toContain('and and must be')
+			expect(boolReqOutputs[1]).not.toContain('but must be true and but must be true')
+			expect(boolReqOutputs[2]).not.toContain('(expected true) and (expected true)')
+			expect(boolReqOutputs[3]).not.toContain('where true is required and where true is required')
+
+			const punctDef = createLogicalDefinition('punct-head', 'Rate check', [
+				createRule(
+					'goal',
+					[
+						createAtom('rate', 'from', 5),
+						createAtom('a', 'from', 1),
+						createAtom('b', 'from', 1),
+						createAtom('c', 'from', 1),
+					],
+					createAtom('ok', 'equals', true),
+					{ name: 'Rate check' },
+				),
+			])
+			const punctRes = reasoner.reason({ rate: 10, a: 2, b: 2, c: 2 }, punctDef)
+			const punctNarrator = new Narrator({
+				glossary: {
+					labels: { rate: 'annual APR (%)', a: 'Alpha', b: 'Beta', c: 'Gamma' },
+					heads: { rate: 'APR' },
+					shorts: { rate: 'APR' },
+				},
+			})
+			const punctProse = renderProse(punctNarrator.narrate(punctDef, punctRes), punctNarrator)
+			expect(punctProse).toContain('APR is 10')
+			expect(punctProse).not.toContain('APR (%)')
+
+			const qNegDef = createQuantitativeDefinition('q-chf', 'Balance', [
+				createFactorGroup('base', 'sum', [createFieldFactor('amt', 'amt')], { name: 'Base' }),
+			])
+			const qNegRes = createQuantitativeReasoner().reason({ amt: -5 }, qNegDef)
+			const qNegNarrator = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { amt: 'Amount' },
+					values: { 'q-chf': 'chf' },
+					formats: { chf: COMMON_FORMATS.chf },
+				},
+			})
+			const qNegVerify = qNegNarrator.verify(
+				'The result for Balance is CHF 5.00.',
+				qNegDef,
+				qNegRes,
+				{
+					subject: { amt: -5 },
+				},
+			)
+			expect(qNegVerify.passed).toBe(false)
+			expect(qNegVerify.polarity).toBe('inverted')
+			expect(qNegVerify.values.missing).toContain('q-chf')
+
+			const customPctFmtDef = createLogicalDefinition('custom-pct-fmt', 'Check', [
+				createRule('r', [createAtom('x', 'from', 10)], createAtom('ok', 'equals', true)),
+			])
+			const customPctFmtRes = reasoner.reason({ x: 15 }, customPctFmtDef)
+			const customPctFmtNarrator = new Narrator({
+				register: 'plain',
+				glossary: { labels: { x: 'Rate' }, units: { x: 'percent' } },
+				formatters: { percent: (val) => `${String(val)} pts` },
+			})
+			expect(
+				renderAccount(customPctFmtNarrator.narrate(customPctFmtDef, customPctFmtRes)),
+			).toContain('a difference of 5 pts')
+
+			const door = createSubjectDoor()
+			const plainPluralFault = new Narrator({
+				register: 'plain',
+				glossary: {
+					labels: { items: 'Line items', tags: 'Item tags' },
+					agreements: { items: 'plural', tags: 'plural' },
+				},
+			})
+			const pTypeFault = door.admit(
+				{ items: 'bad' },
+				objectShape({ items: numberShape({ min: 2 }) }),
+			).faults[0]
+			const pConstraintFault = door.admit(
+				{ items: 1 },
+				objectShape({ items: numberShape({ min: 2 }) }),
+			).faults[0]
+			const pLengthFault = door.admit(
+				{ tags: [] },
+				objectShape({ tags: arrayShape(stringShape(), { min: 1 }) }),
+			).faults[0]
+			expect(plainPluralFault.explain(requireValue(pTypeFault, 'Expected fault'))).toContain(
+				'Line items are ',
+			)
+			expect(plainPluralFault.explain(requireValue(pConstraintFault, 'Expected fault'))).toContain(
+				'Line items are ',
+			)
+			expect(plainPluralFault.explain(requireValue(pLengthFault, 'Expected fault'))).toContain(
+				'Item tags must have ',
+			)
+
+			const dedOneDef = createDeductiveDefinition(
+				'd-plain-fb',
+				'One derivation',
+				[createFact('f-inc', 'verified', ['income'], 1)],
+				[
+					createDeduction(
+						'd-score',
+						[createFact('p-inc', 'verified', ['income'])],
+						createFact('c-score', 'qualified', ['score']),
+						{ name: 'Score derived' },
+					),
+				],
+				{ strategy: 'forward' },
+			)
+			const dedOneRes = createDeductiveReasoner().reason({ income: 1 }, dedOneDef)
+			const emptyCountsPlain = new Narrator({
+				register: 'plain',
+				lexicon: {
+					counts: { 'result.derived': {} },
+					frames: { 'result.derived': 'Plain derived: {{count}}' },
+				},
+			})
+			expect(renderAccount(emptyCountsPlain.narrate(dedOneDef, dedOneRes))).toContain(
+				'Plain derived: 1',
+			)
+			const partialCountsPlain = new Narrator({
+				register: 'plain',
+				lexicon: {
+					counts: { 'result.derived': { zero: 'none derived' } },
+					frames: { 'result.derived': 'Plain derived: {{count}}' },
+				},
+			})
+			expect(renderAccount(partialCountsPlain.narrate(dedOneDef, dedOneRes))).toContain(
+				'Plain derived: 1',
+			)
 		})
 	})
 })

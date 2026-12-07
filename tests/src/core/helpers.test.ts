@@ -12,6 +12,7 @@ import {
 	FAULT_CONSTRAINTS,
 	FAULT_KINDS,
 	GUARD_DEPTH_LIMIT,
+	integerShape,
 	isFunction,
 	isObject,
 	isRecord,
@@ -21,6 +22,7 @@ import {
 	objectShape,
 	optionalShape,
 	preview,
+	stringShape,
 } from '@orkestrel/contract'
 import { DISPOSITIONS, PROGRAM_EFFECTS, STATUSES } from '@orkestrel/program'
 import { ELIGIBILITIES, QUALIFICATION_EFFECTS } from '@orkestrel/qualifier'
@@ -41,11 +43,13 @@ import {
 	createFieldFactor,
 	createDeduction,
 	createDeductiveDefinition,
+	createDeductiveReasoner,
 	createLogicalDefinition,
 	createLogicalReasoner,
 	createLookupFactor,
 	createOperation,
 	createQuantitativeDefinition,
+	createQuantitativeReasoner,
 	createRangeFactor,
 	createRule,
 	createStaticFactor,
@@ -59,14 +63,54 @@ import {
 } from '@orkestrel/reason'
 import { fillTemplate } from '@orkestrel/template'
 import {
+	AGREEMENT_FRAMES,
+	AGREEMENT_KEYS,
+	AGREEMENT_NUMBERS,
 	amendEntities,
 	applyReplacements,
 	assertInterpretation,
 	assertRecipe,
 	assignEntities,
+	BOUND_RELATIONS,
 	collectActiveCues,
 	collectActiveLinks,
+	collectAccountClaims,
+	collectCarriedEntities,
 	collectClaims,
+	collectFieldStandings,
+	collectFrameSlots,
+	collectMinimalReasons,
+	collectReadbackPhrases,
+	computeAmbiguityOrder,
+	computeCheckMargin,
+	computeQuantitySum,
+	computeQuantityValue,
+	computeRationalDecimal,
+	computeScaledDecimal,
+	computeTextSpan,
+	COUNT_KEYS,
+	COUNT_SLOTS,
+	FIELD_STATUSES,
+	findMinimalOperands,
+	inferProseRelation,
+	isAgreementKey,
+	isAgreementNumber,
+	isCountKey,
+	isProseOptions,
+	isProseRelation,
+	matchesIntervalPair,
+	normalizeNegation,
+	PLURAL_RULES,
+	PROSE_RELATIONS,
+	QUANTITY_DIMENSIONS,
+	QUANTITY_UNITS,
+	quantityBoundShape,
+	resolveAgreementNumber,
+	resolveCountFrame,
+	resolveFormatterOptions,
+	scanReadbackMentions,
+	settleMinimalExpression,
+	supportsProseShorts,
 	findNamedField,
 	filterComputedFaults,
 	isAccount,
@@ -118,6 +162,7 @@ import {
 	scanRecipeShape,
 	digestValue,
 	extractNumbers,
+	extractReadbackScopes,
 	filterUniqueGaps,
 	findConditionRules,
 	findDecidingOperands,
@@ -136,13 +181,13 @@ import {
 	matchesFieldNumber,
 	matchesGroundedNumber,
 	matchesTolerance,
-	splitReadbackClauses,
 	findSoleExpression,
 	findSubjectKey,
 	findUnclaimedNumbers,
 	findWord,
 	FRAME_SLOTS,
 	isFrameName,
+	LINK_KEYS,
 	matchesArrayField,
 	matchesChangedFactor,
 	matchesChecks,
@@ -156,6 +201,7 @@ import {
 	mergeLexicon,
 	inheritIntent,
 	isInterpretError,
+	isLexiconInput,
 	joinProseReasons,
 	matchRecipe,
 	normalizeLine,
@@ -618,6 +664,7 @@ describe('assignEntities', () => {
 				value: 85,
 				provenance: { category: 'extracted', detail: 'keyword' },
 				confidence: 1,
+				span: { start: 13, end: 15 },
 			},
 		])
 	})
@@ -1258,7 +1305,7 @@ describe('the words', () => {
 		[{ missing: 'a\nb' }, 'missing holds a line break'],
 		[
 			{ labels: { cost: 'Cost' } },
-			'labels is not one of comparisons, checks, rules, breaches, verdicts, aggregations, faults, expected, received, constraints, lengths, operations, transforms, refusals, neighbors, unreadables, causes, eligibilities, effects, statuses, dispositions, values, joins, prose, cues, frames, limits, missing',
+			'labels is not one of comparisons, checks, rules, breaches, verdicts, aggregations, faults, expected, received, constraints, lengths, operations, transforms, refusals, neighbors, unreadables, causes, eligibilities, effects, statuses, dispositions, values, joins, prose, agreements, counts, links, cues, frames, limits, missing',
 		],
 		[{ expected: { text: 'x' } }, `expected.text is not one of ${FAULT_KINDS.join(', ')}`],
 		[{ received: { text: 'x' } }, 'received.text is not one of array, object, instance, function'],
@@ -1363,7 +1410,7 @@ describe('the words', () => {
 		],
 		[
 			{ labels: {}, words: {} },
-			'words is not one of labels, shorts, leads, questions, guides, senses, cues, units, values, formats, predicates, scopes, phrases, templates',
+			'words is not one of labels, shorts, leads, agreements, heads, questions, guides, senses, cues, units, values, formats, predicates, scopes, phrases, templates',
 		],
 		[{ labels: {}, predicates: 5 }, 'predicates is not a table of words'],
 		[{ labels: {}, predicates: { parent: ' ' } }, 'predicates.parent is empty'],
@@ -1594,7 +1641,10 @@ describe('the words', () => {
 			['causes', DEFAULT_LEXICON.causes, REASON_REFUSAL_CAUSES],
 			['unreadables', DEFAULT_LEXICON.unreadables, NUMBER_UNREADABLE_REASONS],
 			['prose', DEFAULT_LEXICON.prose, PROSE_KEYS],
-			['cues', DEFAULT_LEXICON.cues, CHECK_STATES],
+			['agreements', DEFAULT_LEXICON.agreements, AGREEMENT_KEYS],
+			['counts', DEFAULT_LEXICON.counts, COUNT_KEYS],
+			['links', DEFAULT_LEXICON.links, LINK_KEYS],
+			['cues', DEFAULT_LEXICON.cues, [...CHECK_STATES, ...DISPOSITIONS]],
 			['frames', DEFAULT_LEXICON.frames, Object.keys(FRAME_SLOTS)],
 			['eligibilities', DEFAULT_LEXICON.eligibilities, ELIGIBILITIES],
 			['effects', DEFAULT_LEXICON.effects, [...QUALIFICATION_EFFECTS, ...PROGRAM_EFFECTS]],
@@ -1609,11 +1659,17 @@ describe('the words', () => {
 				? Object.values(DEFAULT_LEXICON.comparisons).flatMap(({ holds, fails }) => [holds, fails])
 				: table === 'cues'
 					? Object.values(DEFAULT_LEXICON.cues).flat()
-					: table === 'limits'
-						? []
-						: isString(held)
-							? [held]
-							: Object.values(held),
+					: table === 'links'
+						? Object.values(DEFAULT_LEXICON.links).flat()
+						: table === 'agreements'
+							? Object.values(DEFAULT_LEXICON.agreements).flatMap((entry) => Object.values(entry))
+							: table === 'counts'
+								? Object.values(DEFAULT_LEXICON.counts).flatMap((entry) => Object.values(entry))
+								: table === 'limits'
+									? []
+									: isString(held)
+										? [held]
+										: Object.values(held),
 		)
 		expect(words.length).toBeGreaterThan(150)
 		expect(words.flatMap((word) => scanWord('word', word))).toEqual([])
@@ -3351,13 +3407,17 @@ describe('read-back helpers', () => {
 		expect(matchesFieldNumber(percentEntry, { values: [0.2], numbers: [20] })).toBe(false)
 	})
 
-	it('splits clauses and locates whole-phrase Unicode spans on word boundaries', () => {
-		const clauses = splitReadbackClauses('Age is 30 and Cost is $900.00; Status: open')
-		expect(clauses.map((clause) => clause.text.trim())).toEqual([
-			'Age is 30',
+	it('extracts pushdown read-back scopes and locates whole-phrase Unicode spans on word boundaries', () => {
+		const text = 'Age is 30 (minimum 18). Cost is $900.00; Status: open'
+		const scopes = extractReadbackScopes(text)
+		expect(scopes.map((scope) => text.slice(scope.start, scope.end))).toEqual([
+			'Age is 30 (minimum 18)',
 			'Cost is $900.00',
 			'Status: open',
 		])
+		expect(scopes[0]?.scopes[0]?.scopes.map((aside) => text.slice(aside.start, aside.end))).toEqual(
+			['(minimum 18)'],
+		)
 		expect(findPhraseSpans('Detail method details methodology', 'detail')).toEqual([
 			{ start: 0, end: 6 },
 		])
@@ -3744,7 +3804,12 @@ describe('natural-language U2b helpers', () => {
 
 	it('enforces resolveOptions bounds and conflict rules across option doors', () => {
 		expect(resolveAccountOptions()).toEqual({ detail: 'reasons' })
-		expect(resolveProseOptions()).toEqual({ detail: 'reasons', layout: 'paragraph' })
+		expect(resolveProseOptions()).toEqual({
+			detail: 'reasons',
+			layout: 'paragraph',
+			aggregated: false,
+			shortened: false,
+		})
 		const nanHistory = captureError(() => resolveInterpretContextOptions({ history: Number.NaN }))
 		expect(isInterpretError(nanHistory) && nanHistory.code).toBe('OPTIONS')
 		const realContext = createInterpretContext()
@@ -3841,5 +3906,1370 @@ describe('natural-language U2b helpers', () => {
 		expect(joinProseReasons('Harbor review holds!', 'because', 'Age is 25', 'Here,')).toBe(
 			'Harbor review holds! Age is 25',
 		)
+	})
+
+	it('covers Wave 3A scope, phrase, claim, span, decimal scaling, and contraction helpers', () => {
+		const scopes = extractReadbackScopes(
+			'Review: Loan holds, because Age is 25 (minimum 18). Reserve holds when Score is 720.',
+		)
+		expect(scopes).toHaveLength(2)
+		expect(scopes[0]?.scopes.map((child) => child.bracket)).toEqual(['heading', 'clause', 'clause'])
+		expect(scopes[0]?.scopes[2]?.scopes.map((aside) => aside.bracket)).toEqual(['aside'])
+
+		const phrases = collectReadbackPhrases(
+			'Loan review',
+			['Age rule'],
+			[
+				{
+					field: 'age',
+					key: 'age',
+					label: 'Applicant age',
+					values: [25],
+					texts: ['25'],
+					numbers: [25],
+					required: { value: true, label: true },
+				},
+			],
+			{ age: 'Age' },
+		)
+		const mentions = scanReadbackMentions(
+			'Loan review holds: Applicant age is 25 and Age rule applies',
+			phrases,
+		)
+		expect(mentions.map((mention) => mention.phrase.text)).toEqual([
+			'Loan review',
+			'Applicant age',
+			'Age rule',
+		])
+
+		const account: Account = {
+			id: 'loan',
+			name: 'Loan',
+			lines: [
+				buildAccountLine({
+					role: 'reason',
+					state: 'met',
+					decisive: true,
+					text: 'Age is 25',
+					source: {
+						rule: 'adult',
+						check: { field: 'age', operator: 'from', value: 18 },
+						result: {
+							check: { field: 'age', operator: 'from', value: 18 },
+							state: 'met',
+							actual: 25,
+						},
+					},
+				}),
+			],
+		}
+		expect(collectAccountClaims(account)).toEqual([
+			{
+				field: 'age',
+				rule: 'adult',
+				comparison: 'from',
+				actual: 25,
+				expected: 18,
+				state: 'met',
+				decisive: true,
+			},
+		])
+
+		expect(
+			computeTextSpan({ start: 6, end: 11 }, [
+				{ raw: { start: 0, end: 3 }, normalized: { start: 0, end: 4 } },
+			]),
+		).toEqual({ start: 5, end: 10 })
+
+		for (let whole = 0; whole <= 9; whole += 1) {
+			for (let cents = 1; cents <= 99; cents += 1) {
+				const i = whole * 100 + cents
+				const text = `${String(whole)}.${String(cents).padStart(2, '0')}`
+				expect(computeScaledDecimal(text, 1_000_000)).toEqual({ value: i * 10_000 })
+			}
+		}
+		expect(computeScaledDecimal('0.0000000001', 1000)).toEqual({ unreadable: 'precision' })
+		expect(computeScaledDecimal('999999999999', 1_000_000)).toEqual({ unreadable: 'overflow' })
+
+		const merged = mergeLexicon(DEFAULT_LEXICON, { links: { verbs: ['tracks at'] } })
+		expect(merged.links.verbs).toEqual(['tracks at'])
+		expect(merged.links.copulas).toEqual(DEFAULT_LEXICON.links.copulas)
+
+		const recipe = {
+			id: 'shift',
+			name: 'Shift',
+			domain: 'shift',
+			intents: ['check'],
+			mappings: [
+				{ entity: 'hours', aliases: [], field: 'hours' },
+				{ entity: 'rate', aliases: [], field: 'rate' },
+			],
+			computations: [],
+			definition: createLogicalDefinition('shift', 'Shift', []),
+			shape: objectShape({ hours: numberShape(), rate: numberShape() }),
+		}
+		const carried = collectCarriedEntities(
+			[
+				buildInterpretation({
+					text: 'hours 40 rate 20',
+					normalized: 'hours 40 rate 20',
+					intent: { action: 'check', domain: 'shift', confidence: 1 },
+					entities: [
+						{ name: 'hours', value: 40, provenance: { category: 'extracted' }, confidence: 1 },
+						{ name: 'rate', value: 20, provenance: { category: 'extracted' }, confidence: 1 },
+					],
+				}),
+				buildInterpretation({
+					text: 'hours 30 and hours 50',
+					normalized: 'hours 30 and hours 50',
+					intent: { action: 'check', domain: 'shift', confidence: 1 },
+					entities: [],
+					refusals: {
+						items: [{ text: '30', start: 6, end: 8, reason: 'conflict', field: 'hours' }],
+						omitted: 0,
+					},
+				}),
+			],
+			recipe,
+		)
+		expect(carried.map((entity) => entity.name)).toEqual(['rate'])
+
+		const escaped = extractReadbackScopes('Loan review holds \\(age 25\\). Next sentence.')
+		expect(escaped.length).toBe(2)
+		const unclosed = extractReadbackScopes('Note (unclosed. Loan holds. Age is 25.')
+		expect(unclosed.length).toBe(3)
+		const mismatched = extractReadbackScopes('Loan [outer (inner] holds. Age is 25.')
+		expect(mismatched.length).toBe(2)
+		const givenScope = extractReadbackScopes('Loan passes, given Age: 25')
+		expect(givenScope[0]?.scopes.map((scope) => scope.bracket)).toEqual(['clause', 'clause'])
+		const asScope = extractReadbackScopes('Loan passes, as Age: 25')
+		expect(asScope[0]?.scopes.map((scope) => scope.bracket)).toEqual(['clause', 'clause'])
+		const recordedAsScope = extractReadbackScopes('Status is recorded as denied')
+		expect(recordedAsScope[0]?.scopes.length).toBe(1)
+
+		const longStart = performance.now()
+		const longScopes = extractReadbackScopes(`${'(a) because '.repeat(4000)}end.`)
+		expect(performance.now() - longStart).toBeLessThan(150)
+		expect(longScopes.length).toBe(1)
+
+		expect(computeScaledDecimal('1,2', 1000)).toEqual({ unreadable: 'precision' })
+		expect(computeScaledDecimal(',,,5,,,', 10)).toEqual({ unreadable: 'precision' })
+		expect(computeScaledDecimal('1,.5', 10)).toEqual({ unreadable: 'precision' })
+		expect(computeScaledDecimal('9007199254740991.5', 1)).toEqual({ unreadable: 'overflow' })
+		expect(computeScaledDecimal('9007199254740991.1', 1)).toEqual({ unreadable: 'precision' })
+		expect(computeScaledDecimal('9007199254740.999999', 1)).toEqual({ unreadable: 'precision' })
+
+		const filtered = collectCarriedEntities(
+			[
+				buildInterpretation({
+					text: 'hours 40',
+					normalized: 'hours 40',
+					intent: { action: 'check', domain: 'shift', confidence: 1 },
+					entities: [
+						{ name: 'hours', value: 40, provenance: { category: 'extracted' }, confidence: 1 },
+					],
+				}),
+				buildInterpretation({
+					text: 'hours 99',
+					normalized: 'hours 99',
+					intent: { action: 'check', confidence: 1 },
+					entities: [
+						{ name: 'hours', value: 99, provenance: { category: 'extracted' }, confidence: 1 },
+					],
+					refusals: {
+						items: [{ text: '99', start: 6, end: 8, reason: 'conflict', field: 'hours' }],
+						omitted: 0,
+					},
+				}),
+			],
+			recipe,
+		)
+		expect(filtered.map((entity) => [entity.name, entity.value])).toEqual([['hours', 40]])
+
+		const quantDef = createQuantitativeDefinition('q', 'Fee', [
+			createFactorGroup('g', 'sum', [createFieldFactor('amt', 'amount')]),
+		])
+		const symDef = createSymbolicDefinition('s', 'Double', [
+			createEquation(
+				'dbl',
+				createVariable('total'),
+				createOperation('multiply', createVariable('amount'), createConstant(2)),
+				'total',
+			),
+		])
+		const dedDef = createDeductiveDefinition(
+			'd',
+			'Eligibility',
+			[createFact('f1', 'adult', ['person'])],
+			[
+				createDeduction(
+					'ok',
+					[createFact('f2', 'adult', ['person'])],
+					createFact('f3', 'eligible', ['person']),
+				),
+			],
+		)
+		const nrr = createNarrator({ glossary: { labels: { amount: 'Amount', total: 'Total' } } })
+		expect(
+			collectAccountClaims(
+				nrr.narrate(quantDef, createQuantitativeReasoner().reason({ amount: 10 }, quantDef)),
+			).length,
+		).toBeGreaterThan(0)
+		expect(
+			collectAccountClaims(
+				nrr.narrate(symDef, createSymbolicReasoner().reason({ amount: 5 }, symDef)),
+			).length,
+		).toBeGreaterThan(0)
+		expect(
+			collectAccountClaims(nrr.narrate(dedDef, createDeductiveReasoner().reason({}, dedDef)))
+				.length,
+		).toBeGreaterThan(0)
+	})
+
+	it('separates scanGlossary and scanLexicon cues/links and omits breaches from collectActiveCues', () => {
+		expect(
+			scanGlossary({ labels: { a: 'A' }, links: { verbs: ['totals'] } }).length,
+		).toBeGreaterThan(0)
+		expect(isGlossary({ labels: { a: 'A' }, links: { verbs: ['totals'] } })).toBe(false)
+		expect(
+			scanGlossary({
+				labels: { a: 'A' },
+				cues: { approved: ['yes'], denied: ['no'], submitted: ['sent'] },
+			}).length,
+		).toBeGreaterThan(0)
+		expect(
+			isGlossary({
+				labels: { a: 'A' },
+				cues: { approved: ['yes'], denied: ['no'], submitted: ['sent'] },
+			}),
+		).toBe(false)
+		expect(
+			scanGlossary({ labels: { a: 'A' }, cues: { met: ['passes'], unmet: ['fails'] } }),
+		).toEqual([])
+		expect(isGlossary({ labels: { a: 'A' }, cues: { met: ['passes'], unmet: ['fails'] } })).toBe(
+			true,
+		)
+
+		const validLexiconInput = {
+			links: { verbs: ['totals'] },
+			cues: {
+				met: ['ok'],
+				unmet: ['no'],
+				unread: ['missing'],
+				approved: ['yes'],
+				denied: ['no'],
+				submitted: ['sent'],
+			},
+		}
+		expect(scanLexicon(validLexiconInput)).toEqual([])
+		expect(isLexiconInput(validLexiconInput)).toBe(true)
+
+		const conciseCues = collectActiveCues(
+			mergeLexicon(DEFAULT_LEXICON, REGISTER_LEXICONS.concise),
+			{ labels: { age: 'Age' } },
+		)
+		expect(conciseCues.unmet).not.toContain('clear')
+		expect(conciseCues.met).not.toContain('triggered')
+	})
+
+	describe('minimal witness, margins, NNF, and agreement helpers', () => {
+		it('validates AgreementNumber, AgreementKey, CountKey, ProseRelation, and ProseOptions', () => {
+			expect(AGREEMENT_NUMBERS).toEqual(['singular', 'plural'])
+			expect(AGREEMENT_KEYS).toEqual(['be', 'do'])
+			expect(COUNT_KEYS).toEqual([
+				'result.count',
+				'result.applied',
+				'result.derived',
+				'result.facts',
+				'fact.listed',
+			])
+			expect(PLURAL_RULES).toEqual(['zero', 'one', 'two', 'few', 'many', 'other'])
+			expect(PROSE_RELATIONS).toEqual(['support', 'contrast', 'addition'])
+			expect(COUNT_SLOTS['result.count']).toBe('met')
+			expect(AGREEMENT_FRAMES.includes('fact.equal')).toBe(true)
+
+			expect(AGREEMENT_NUMBERS.every((value) => isAgreementNumber(value))).toBe(true)
+			expect(AGREEMENT_KEYS.every((value) => isAgreementKey(value))).toBe(true)
+			expect(COUNT_KEYS.every((value) => isCountKey(value))).toBe(true)
+			expect(PROSE_RELATIONS.every((value) => isProseRelation(value))).toBe(true)
+			expect(isAgreementNumber('dual')).toBe(false)
+			expect(isAgreementKey('have')).toBe(false)
+			expect(isCountKey('fact.margin')).toBe(false)
+			expect(isProseRelation('elaboration')).toBe(false)
+
+			for (const hostile of createHostileValues()) {
+				expect(isAgreementNumber(hostile)).toBe(false)
+				expect(isAgreementKey(hostile)).toBe(false)
+				expect(isCountKey(hostile)).toBe(false)
+				expect(isProseRelation(hostile)).toBe(false)
+			}
+
+			expect(isProseOptions({ aggregated: true, shortened: true })).toBe(true)
+			expect(isProseOptions({ aggregated: 'yes' })).toBe(false)
+			expect(isProseOptions({ shortened: 1 })).toBe(false)
+			expect(collectFrameSlots('fact.margin')).toEqual(['fact', 'margin'])
+			expect(collectFrameSlots('fact.equal')).toEqual(['label', 'actual', 'be', 'do'])
+			expect(collectFrameSlots('result.partial')).toEqual(['name'])
+		})
+
+		it('scans and merges Lexicon.agreements/counts and Glossary.agreements/heads safely (T31)', () => {
+			expect(
+				scanLexicon({
+					agreements: { be: { singular: 'is', plural: 'are' } },
+					counts: { 'result.count': { one: '{{met}} of {{total}} rule for {{name}}' } },
+				}),
+			).toEqual([])
+			expect(scanLexicon({ agreements: { have: { singular: 'has' } } }).length).toBeGreaterThan(0)
+			expect(scanLexicon({ agreements: { be: { singular: '' } } }).length).toBeGreaterThan(0)
+			expect(scanLexicon({ counts: { unknown: { one: 'x' } } }).length).toBeGreaterThan(0)
+			expect(
+				scanLexicon({ counts: { 'result.count': { many: '{{met}} of {{total}} {{extra}}' } } })
+					.length,
+			).toBeGreaterThan(0)
+
+			expect(
+				scanGlossary({
+					labels: { items: 'line items', score: 'applicant credit score' },
+					agreements: { items: 'plural' },
+					heads: { items: 'Line items', score: 'Credit score' },
+				}),
+			).toEqual([])
+			expect(
+				scanGlossary({ labels: { items: 'items' }, agreements: { items: 'dual' } }).length,
+			).toBeGreaterThan(0)
+			expect(
+				scanGlossary({ labels: { items: 'line items' }, heads: { items: 'total' } }).length,
+			).toBeGreaterThan(0)
+			expect(
+				scanGlossary({ labels: { items: 'line items' }, heads: { items: 'line item' } }).length,
+			).toBeGreaterThan(0)
+
+			const base: Glossary = {
+				labels: { items: 'line items', fee: 'application fee' },
+				agreements: { items: 'plural', fee: 'singular' },
+				heads: { items: 'Line items', fee: 'Application fee' },
+			}
+			const incoming: Glossary = {
+				labels: { fee: 'review charge', tier: 'customer tier' },
+				agreements: { tier: 'singular' },
+				heads: { tier: 'Customer tier' },
+			}
+			const merged = mergeGlossary(base, incoming)
+			expect(isGlossary(merged)).toBe(true)
+			expect(merged.agreements).toEqual({ items: 'plural', fee: 'singular', tier: 'singular' })
+			expect(merged.heads).toEqual({ items: 'Line items', tier: 'Customer tier' })
+			expect(Object.isFrozen(merged.agreements)).toBe(true)
+			expect(Object.isFrozen(merged.heads)).toBe(true)
+		})
+
+		it('selects minimal sufficient operands and breaks ties left across connectives (T3)', () => {
+			const c1 = { check: createCheck('a', 'from', 10), state: 'met' as const, actual: 20 }
+			const c2 = { check: createCheck('b', 'from', 10), state: 'met' as const, actual: 20 }
+			const c3 = { check: createCheck('c', 'from', 10), state: 'met' as const, actual: 20 }
+			expect(
+				findMinimalOperands('or', [
+					{
+						state: 'met',
+						reasons: [
+							{ check: c1.check, result: c1 },
+							{ check: c2.check, result: c2 },
+						],
+						end: 2,
+					},
+					{ state: 'met', reasons: [{ check: c3.check, result: c3 }], end: 3 },
+				]),
+			).toEqual([1])
+			expect(
+				findMinimalOperands('or', [
+					{ state: 'met', reasons: [{ check: c1.check, result: c1 }], end: 1 },
+					{ state: 'met', reasons: [{ check: c2.check, result: c2 }], end: 2 },
+				]),
+			).toEqual([0])
+			expect(
+				findMinimalOperands('implies', [
+					{
+						state: 'unmet',
+						reasons: [
+							{ check: c1.check, result: c1 },
+							{ check: c2.check, result: c2 },
+						],
+						end: 2,
+					},
+					{ state: 'met', reasons: [{ check: c3.check, result: c3 }], end: 3 },
+				]),
+			).toEqual([1])
+			expect(
+				findMinimalOperands('or', [
+					{ state: 'unread', reasons: [{ check: c1.check, result: c1 }], end: 1 },
+					{ state: 'unread', reasons: [{ check: c2.check, result: c2 }], end: 2 },
+				]),
+			).toEqual([0, 1])
+
+			const expr = createCompound('or', [
+				createCompound('and', [createAtom('a', 'from', 10), createAtom('b', 'from', 10)]),
+				createAtom('c', 'from', 10),
+			])
+			const settled = settleMinimalExpression(expr, [c1, c2, c3])
+			expect(settled.state).toBe('met')
+			expect(settled.reasons.map((reason) => reason.check.field)).toEqual(['c'])
+
+			const rule = createRule('r', [expr], createAtom('ok', 'equals', true))
+			const result = {
+				id: 'r',
+				state: 'met' as const,
+				premises: ['met' as const],
+				checks: [c1, c2, c3],
+			}
+			expect(collectMinimalReasons(rule, result).map((reason) => reason.check.field)).toEqual(['c'])
+			expect(collectMinimalReasons(rule, { ...result, state: 'unmet' })).toEqual([])
+
+			expect(
+				isInterpretError(
+					captureError(() => resolveNarratorOptions(JSON.parse('{"minimal":"yes"}'))),
+				),
+			).toBe(true)
+			expect(
+				isInterpretError(captureError(() => resolveReadbackOptions(JSON.parse('{"minimal":1}')))),
+			).toBe(true)
+			expect(
+				isInterpretError(
+					captureError(() => resolveProseOptions(JSON.parse('{"aggregated":"yes"}'))),
+				),
+			).toBe(true)
+			expect(
+				isInterpretError(captureError(() => resolveProseOptions(JSON.parse('{"shortened":1}')))),
+			).toBe(true)
+		})
+
+		it('computes exact decimal check margins and suppresses non-ordered or zero bounds', () => {
+			expect(
+				computeCheckMargin(createCheck('rate', 'above', 0.1), {
+					check: createCheck('rate', 'above', 0.1),
+					state: 'met',
+					actual: 0.3,
+				}),
+			).toBe(0.2)
+			expect(
+				computeCheckMargin(createCheck('score', 'to', 99.9), {
+					check: createCheck('score', 'to', 99.9),
+					state: 'unmet',
+					actual: 100.05,
+				}),
+			).toBe(0.15)
+			expect(
+				computeCheckMargin(createCheck('age', 'from', 21), {
+					check: createCheck('age', 'from', 21),
+					state: 'met',
+					actual: 21,
+				}),
+			).toBeUndefined()
+			expect(
+				computeCheckMargin(createCheck('age', 'equals', 21), {
+					check: createCheck('age', 'equals', 21),
+					state: 'unmet',
+					actual: 25,
+				}),
+			).toBeUndefined()
+			expect(
+				computeCheckMargin(createCheck('age', 'from', 21), {
+					check: createCheck('age', 'from', 21),
+					state: 'unread',
+					actual: 25,
+				}),
+			).toBeUndefined()
+			expect(
+				computeCheckMargin(createCheck('big', 'above', 1e-8), {
+					check: createCheck('big', 'above', 1e-8),
+					state: 'met',
+					actual: 1,
+				}),
+			).toBeUndefined()
+		})
+
+		it('normalizes negations with Strong Kleene three-valued fidelity', () => {
+			const strictShape = objectShape({
+				age: integerShape(),
+				flag: optionalShape(numberShape()),
+			})
+			const nullableOrdered = objectShape({
+				age: nullableShape(numberShape()),
+			})
+			const negatedImplies = normalizeNegation(
+				createCompound('not', [
+					createCompound('implies', [
+						createAtom('flag', 'equals', true),
+						createAtom('age', 'from', 21),
+					]),
+				]),
+				strictShape,
+			)
+			expect(negatedImplies).toEqual(
+				createCompound('and', [createAtom('flag', 'equals', true), createAtom('age', 'below', 21)]),
+			)
+			expect(
+				normalizeNegation(
+					createCompound('not', [
+						createCompound('xor', [createAtom('a', 'equals', 1), createAtom('b', 'equals', 2)]),
+					]),
+				),
+			).toEqual(
+				createCompound('not', [
+					createCompound('xor', [createAtom('a', 'equals', 1), createAtom('b', 'equals', 2)]),
+				]),
+			)
+			expect(
+				normalizeNegation(createCompound('not', [createAtom('age', 'from', 21)]), nullableOrdered),
+			).toEqual(createCompound('not', [createAtom('age', 'from', 21)]))
+			expect(
+				normalizeNegation(
+					createCompound('not', [createAtom('age', 'between', [65, 18])]),
+					strictShape,
+				),
+			).toEqual(createCompound('not', [createAtom('age', 'between', [65, 18])]))
+
+			const reasoner = createLogicalReasoner()
+			const combo = createCompound('not', [
+				createCompound('or', [
+					createCompound('and', [
+						createAtom('age', 'between', [18, 65]),
+						createAtom('tier', 'any', ['gold']),
+					]),
+					createCompound('not', [createAtom('code', 'equals', 'A')]),
+				]),
+			])
+			const typedCombo = normalizeNegation(
+				combo,
+				objectShape({ age: numberShape(), tier: stringShape(), code: stringShape() }),
+			)
+			const origDef = createLogicalDefinition('o', 'O', [
+				createRule('r', [combo], createAtom('out', 'equals', true)),
+			])
+			const normDef = createLogicalDefinition('n', 'N', [
+				createRule('r', [typedCombo], createAtom('out', 'equals', true)),
+			])
+			const assignments = [10, 30, 80].flatMap((age) =>
+				['gold', 'silver', undefined].flatMap((tier) =>
+					['A', 'B', undefined].map((code) => ({ age, tier, code })),
+				),
+			)
+			const outcomes = assignments.map((subject) => ({
+				orig: reasoner.reason(subject, origDef),
+				norm: reasoner.reason(subject, normDef),
+			}))
+			expect(
+				outcomes.every(
+					({ orig, norm }) =>
+						'rules' in orig &&
+						'rules' in norm &&
+						orig.rules[0]?.state !== undefined &&
+						orig.rules[0].state === norm.rules[0]?.state,
+				),
+			).toBe(true)
+		})
+
+		it('resolves agreement, counts, prose relations, interval pairs, and short injectivity cleanly', () => {
+			expect(
+				resolveAgreementNumber('items', {
+					labels: { items: 'Items' },
+					agreements: { items: 'plural' },
+				}),
+			).toBe('plural')
+			expect(resolveAgreementNumber('age', { labels: { age: 'Age' } })).toBe('singular')
+
+			const merged = mergeLexicon(DEFAULT_LEXICON, REGISTER_LEXICONS.plain)
+			expect(resolveCountFrame('result.derived', 1, merged, 'en-US')).toBe(
+				'{{count}} fact was derived',
+			)
+			expect(resolveCountFrame('result.derived', 2, merged, 'en-US')).toBe(
+				'{{count}} facts were derived',
+			)
+			expect(resolveCountFrame('result.count', 1, DEFAULT_LEXICON, 'invalid-locale-tag')).toBe(
+				DEFAULT_LEXICON.frames['result.count'],
+			)
+
+			const metVerdict = buildAccountLine({
+				role: 'verdict',
+				state: 'met',
+				decisive: true,
+				text: 'Ok',
+			})
+			expect(
+				inferProseRelation(
+					buildAccountLine({ role: 'reason', state: 'unmet', decisive: true, text: 'r' }),
+					metVerdict,
+				),
+			).toBe('support')
+			expect(
+				inferProseRelation(
+					buildAccountLine({ role: 'reason', state: 'unmet', decisive: false, text: 'r' }),
+					metVerdict,
+				),
+			).toBe('contrast')
+			expect(
+				inferProseRelation(
+					buildAccountLine({ role: 'reason', state: 'met', decisive: false, text: 'r' }),
+					metVerdict,
+				),
+			).toBe('addition')
+
+			expect(
+				matchesIntervalPair(
+					{
+						field: 'age',
+						comparison: 'from',
+						actual: 25,
+						expected: 18,
+						state: 'met',
+						decisive: true,
+					},
+					{
+						field: 'age',
+						comparison: 'to',
+						actual: 25,
+						expected: 65,
+						state: 'met',
+						decisive: true,
+					},
+				),
+			).toBe(true)
+			expect(
+				matchesIntervalPair(
+					{
+						field: 'age',
+						comparison: 'from',
+						actual: 25,
+						expected: 65,
+						state: 'met',
+						decisive: true,
+					},
+					{
+						field: 'age',
+						comparison: 'to',
+						actual: 25,
+						expected: 18,
+						state: 'met',
+						decisive: true,
+					},
+				),
+			).toBe(false)
+			expect(
+				matchesIntervalPair(
+					{
+						field: 'age',
+						comparison: 'from',
+						actual: 25,
+						expected: 18,
+						state: 'met',
+						decisive: true,
+					},
+					{
+						field: 'age',
+						comparison: 'to',
+						actual: 26,
+						expected: 65,
+						state: 'met',
+						decisive: true,
+					},
+				),
+			).toBe(false)
+
+			const sampleAccount: Account = {
+				id: 'loan',
+				name: 'Loan',
+				success: true,
+				lines: [
+					buildAccountLine({
+						role: 'verdict',
+						state: 'met',
+						decisive: true,
+						text: 'Loan holds',
+						lines: [
+							buildAccountLine({
+								role: 'reason',
+								state: 'met',
+								decisive: true,
+								text: 'Applicant age is 25',
+								source: { check: createCheck('age', 'from', 18) },
+							}),
+							buildAccountLine({
+								role: 'reason',
+								state: 'met',
+								decisive: true,
+								text: 'Credit score is 720',
+								source: { check: createCheck('score', 'from', 640) },
+							}),
+						],
+					}),
+				],
+			}
+			expect(
+				supportsProseShorts(
+					sampleAccount,
+					createNarrator({
+						glossary: {
+							labels: { age: 'Applicant age', score: 'Credit score' },
+							shorts: { age: 'age', score: 'score' },
+						},
+					}),
+				),
+			).toBe(true)
+			expect(
+				supportsProseShorts(
+					sampleAccount,
+					createNarrator({
+						glossary: {
+							labels: { age: 'Applicant age', score: 'Credit score' },
+							shorts: { age: 'value', score: 'value' },
+						},
+					}),
+				),
+			).toBe(false)
+			expect(
+				supportsProseShorts(
+					sampleAccount,
+					createNarrator({
+						glossary: {
+							labels: { age: 'Applicant age', score: 'Credit score' },
+							shorts: { age: 'Loan' },
+						},
+					}),
+				),
+			).toBe(false)
+		})
+
+		it('keeps scope, minimal witness, decimal margin, relation, negation, and short checks sound', () => {
+			const trailingScopes = extractReadbackScopes(
+				'Review holds, because Applicant age is 25, extra detail.',
+			)
+			expect(trailingScopes[0]?.scopes.map((entry) => entry.role)).toEqual(['nucleus', 'premise'])
+			const frontedScopes = extractReadbackScopes('If Applicant age is at least 21, Review passes.')
+			expect(frontedScopes[0]?.scopes.map((entry) => entry.role)).toEqual(['condition', 'nucleus'])
+
+			const reasoner = createLogicalReasoner()
+			const ageAtom = createAtom('age', 'from', 21)
+			const tierAtom = createAtom('tier', 'equals', 'gold')
+			const codeAtom = createAtom('code', 'equals', 'A')
+			const scoreAtom = createAtom('score', 'from', 600)
+			const dedupExpr = createCompound('or', [
+				createCompound('and', [ageAtom, ageAtom, ageAtom]),
+				createCompound('and', [tierAtom, codeAtom]),
+			])
+			const dupRule = createRule('r', [dedupExpr], createAtom('ok', 'equals', true))
+			const dupDef = createLogicalDefinition('dup', 'Dup', [dupRule])
+			const dupRes = reasoner.reason({ age: 25, tier: 'gold', code: 'A' }, dupDef)
+			const dupRuleRes = 'rules' in dupRes ? dupRes.rules[0] : undefined
+			expect(dupRuleRes).toBeDefined()
+			expect(
+				dupRuleRes === undefined
+					? []
+					: settleMinimalExpression(dedupExpr, dupRuleRes.checks).reasons.map(
+							(reason) => reason.check.field,
+						),
+			).toEqual(['age'])
+			expect(
+				dupRuleRes === undefined
+					? []
+					: collectMinimalReasons(dupRule, dupRuleRes).map((reason) => reason.check.field),
+			).toEqual(['age'])
+
+			const tieExpr = createCompound('or', [createCompound('and', [ageAtom, ageAtom]), scoreAtom])
+			const tieDef = createLogicalDefinition('tie', 'Tie', [
+				createRule('r', [tieExpr], createAtom('ok', 'equals', true)),
+			])
+			const tieRes = reasoner.reason({ age: 25, score: 650 }, tieDef)
+			const tieRuleRes = 'rules' in tieRes ? tieRes.rules[0] : undefined
+			expect(
+				tieRuleRes === undefined
+					? []
+					: settleMinimalExpression(tieExpr, tieRuleRes.checks).reasons.map(
+							(reason) => reason.check.field,
+						),
+			).toEqual(['age'])
+
+			const unsafeCheckMax = createCheck('n', 'above', -2)
+			const unsafeCheckLarge = createCheck('n', 'above', -1)
+			const safeCheck = createCheck('n', 'above', 10)
+			expect(
+				computeCheckMargin(unsafeCheckMax, {
+					check: unsafeCheckMax,
+					state: 'met',
+					actual: Number.MAX_SAFE_INTEGER,
+				}),
+			).toBeUndefined()
+			expect(
+				computeCheckMargin(unsafeCheckLarge, {
+					check: unsafeCheckLarge,
+					state: 'met',
+					actual: 1e16,
+				}),
+			).toBeUndefined()
+			expect(computeCheckMargin(safeCheck, { check: safeCheck, state: 'met', actual: 15 })).toBe(5)
+			const cancelTen = createCheck('n', 'above', 0.5)
+			const cancelHundred = createCheck('n', 'from', 0.25)
+			expect(computeCheckMargin(cancelTen, { check: cancelTen, state: 'met', actual: 10.5 })).toBe(
+				10,
+			)
+			expect(
+				computeCheckMargin(cancelHundred, { check: cancelHundred, state: 'met', actual: 100.25 }),
+			).toBe(100)
+
+			const nonDecisiveClaims = collectAccountClaims({
+				id: 'd',
+				name: 'Decision',
+				lines: [
+					buildAccountLine({
+						role: 'reason',
+						state: 'met',
+						decisive: false,
+						source: { rule: 'aux' },
+						text: 'aux is met',
+						lines: [
+							buildAccountLine({
+								role: 'reason',
+								state: 'met',
+								decisive: true,
+								source: {
+									check: safeCheck,
+									result: { check: safeCheck, state: 'met', actual: 15 },
+								},
+								text: 'n is 15',
+							}),
+						],
+					}),
+				],
+			})
+			expect(nonDecisiveClaims.map((claim) => claim.decisive)).toEqual([false, false])
+
+			const metParent = buildAccountLine({
+				role: 'verdict',
+				state: 'met',
+				decisive: true,
+				text: 'Ok',
+			})
+			const unreadParent = buildAccountLine({
+				role: 'verdict',
+				state: 'unread',
+				decisive: false,
+				text: 'Pending',
+			})
+			expect(
+				inferProseRelation(
+					buildAccountLine({ role: 'reason', state: 'unread', decisive: false, text: 'r' }),
+					metParent,
+				),
+			).toBe('addition')
+			expect(
+				inferProseRelation(
+					buildAccountLine({ role: 'reason', state: 'unmet', decisive: false, text: 'r' }),
+					unreadParent,
+				),
+			).toBe('addition')
+			expect(
+				inferProseRelation(
+					buildAccountLine({ role: 'reason', state: 'unmet', decisive: false, text: 'r' }),
+					metParent,
+				),
+			).toBe('contrast')
+			expect(
+				inferProseRelation(
+					buildAccountLine({ role: 'reason', state: 'met', decisive: true, text: 'r' }),
+					metParent,
+				),
+			).toBe('support')
+
+			const nanBound = createCompound('not', [createAtom('score', 'from', Number.NaN)])
+			expect(normalizeNegation(nanBound, objectShape({ score: numberShape() }))).toEqual(nanBound)
+
+			const mergedGlossary = mergeGlossary(
+				{ labels: { score: 'applicant credit score' }, heads: { score: 'Credit score' } },
+				{ labels: { age: 'applicant age' }, heads: { age: 'Age', unknown: 'Bad' } },
+			)
+			expect(mergedGlossary.labels).toEqual({
+				score: 'applicant credit score',
+				age: 'applicant age',
+			})
+			expect(mergedGlossary.heads).toEqual({ score: 'Credit score', age: 'Age' })
+
+			const collisionDef = createLogicalDefinition('c', 'Decision', [
+				createRule(
+					'r',
+					[createAtom('age', 'from', 21), createAtom('age', 'to', 65)],
+					createAtom('ok', 'equals', true),
+					{ name: 'Score' },
+				),
+			])
+			const collisionRes = reasoner.reason({ age: 30 }, collisionDef)
+			expect(
+				NARRATOR_REGISTERS.map((register) => {
+					const narrator = createNarrator({
+						register,
+						glossary: { labels: { age: 'Applicant age' }, shorts: { age: 'Score' } },
+					})
+					return supportsProseShorts(narrator.narrate(collisionDef, collisionRes), narrator)
+				}),
+			).toEqual([false, false, false, false])
+		})
+	})
+
+	it('computes exact rational conversions and sums in computeQuantityValue and computeQuantitySum', () => {
+		expect(QUANTITY_DIMENSIONS).toHaveLength(8)
+		expect(BOUND_RELATIONS).toHaveLength(5)
+		expect(FIELD_STATUSES).toHaveLength(7)
+		expect(Object.keys(QUANTITY_UNITS)).toHaveLength(37)
+
+		expect(computeRationalDecimal(1n, 2n)).toEqual({ value: 0.5 })
+		expect(computeRationalDecimal(0n, 1n)).toEqual({ value: 0 })
+		expect(computeRationalDecimal(0n, -5n)).toEqual({ value: 0 })
+		expect(Object.is(computeRationalDecimal(-0n, 1n).value, -0)).toBe(false)
+		expect(computeRationalDecimal(-BigInt(Number.MAX_SAFE_INTEGER), 1n)).toEqual({
+			value: -Number.MAX_SAFE_INTEGER,
+		})
+		expect(computeRationalDecimal(BigInt(Number.MAX_SAFE_INTEGER) + 1n, 1n)).toEqual({
+			unreadable: 'overflow',
+		})
+		expect(computeRationalDecimal(-(BigInt(Number.MAX_SAFE_INTEGER) + 1n), 1n)).toEqual({
+			unreadable: 'overflow',
+		})
+		expect(computeRationalDecimal(1n, 3n)).toEqual({ unreadable: 'precision' })
+		expect(computeRationalDecimal(1n, 0n)).toEqual({ unreadable: 'precision' })
+		expect(computeRationalDecimal(473176473n, 125000n)).toEqual({ value: 3785.411784 })
+
+		expect(computeQuantityValue(2.5, 'kilometer', 'meter')).toEqual({ value: 2500 })
+		expect(computeQuantityValue(1000, 'gallon', 'liter')).toEqual({ value: 3785.411784 })
+		expect(computeQuantityValue(32, 'fahrenheit', 'celsius')).toEqual({ value: 0 })
+		expect(computeQuantityValue(-40, 'fahrenheit', 'celsius')).toEqual({ value: -40 })
+		expect(computeQuantityValue(68, 'fahrenheit', 'celsius')).toEqual({ value: 20 })
+		expect(computeQuantityValue(212, 'fahrenheit', 'celsius')).toEqual({ value: 100 })
+		expect(computeQuantityValue(0, 'celsius', 'kelvin')).toEqual({ value: 273.15 })
+		expect(computeQuantityValue(100, 'fahrenheit', 'celsius')).toEqual({ unreadable: 'precision' })
+		expect(computeQuantityValue(20, 'minute', 'hour')).toEqual({ unreadable: 'precision' })
+		expect(computeQuantityValue(Number.MAX_SAFE_INTEGER, 'kilogram', 'gram')).toEqual({
+			unreadable: 'overflow',
+		})
+		expect(computeQuantityValue(10, 'usd', 'eur')).toBeUndefined()
+		expect(computeQuantityValue(3, 'month', 'day')).toBeUndefined()
+		expect(computeQuantityValue(3, 'unknown', 'meter')).toBeUndefined()
+
+		expect(
+			computeQuantitySum(
+				[
+					{ value: 5, unit: 'hour' },
+					{ value: 30, unit: 'minute' },
+				],
+				'hour',
+			),
+		).toEqual({ value: 5.5 })
+		expect(
+			computeQuantitySum(
+				[
+					{ value: 5, unit: 'year' },
+					{ value: 3, unit: 'month' },
+				],
+				'year',
+			),
+		).toEqual({ value: 5.25 })
+		expect(
+			computeQuantitySum(
+				[
+					{ value: 5, unit: 'foot' },
+					{ value: 6, unit: 'inch' },
+				],
+				'foot',
+			),
+		).toEqual({ value: 5.5 })
+		expect(
+			computeQuantitySum(
+				[
+					{ value: 2, unit: 'pound' },
+					{ value: 8, unit: 'ounce' },
+				],
+				'pound',
+			),
+		).toEqual({ value: 2.5 })
+		expect(
+			computeQuantitySum(
+				[
+					{ value: 0.1, unit: 'meter' },
+					{ value: 0.2, unit: 'meter' },
+				],
+				'meter',
+			),
+		).toEqual({ value: 0.3 })
+		expect(
+			computeQuantitySum(
+				[
+					{ value: 10, unit: 'celsius' },
+					{ value: 5, unit: 'celsius' },
+				],
+				'celsius',
+			),
+		).toBeUndefined()
+		expect(
+			computeQuantitySum(
+				[
+					{ value: 1, unit: 'month' },
+					{ value: 2, unit: 'day' },
+				],
+				'hour',
+			),
+		).toBeUndefined()
+		expect(computeQuantitySum([{ value: Number.NaN, unit: 'hour' }], 'hour')).toEqual({
+			unreadable: 'precision',
+		})
+	})
+
+	it('ranks ambiguities, contracts dimension/part refusals on carry, strips entity spans, and validates limit', () => {
+		expect(resolveFormatterOptions({ limit: 2 }).limit).toBe(2)
+		for (const badLimit of [0, -1, 1.5, Number.NaN, '2']) {
+			const error = captureError(() =>
+				Reflect.apply(resolveFormatterOptions, undefined, [{ limit: badLimit }]),
+			)
+			expect(isInterpretError(error) && error.code).toBe('OPTIONS')
+		}
+
+		const recipe = buildInterpretRecipe({
+			mappings: [
+				{
+					entity: 'hours',
+					aliases: [],
+					field: 'hours',
+					measure: { dimension: 'duration', unit: 'hour' },
+				},
+				{
+					entity: 'people',
+					aliases: [],
+					field: 'people',
+					measure: { dimension: 'count', unit: 'each', parts: ['adult'] },
+				},
+				{
+					entity: 'rate',
+					aliases: [],
+					field: 'rate',
+					measure: { dimension: 'currency', unit: 'usd' },
+				},
+			],
+			computations: [],
+			definition: createLogicalDefinition('r', 'Rules', [
+				createRule(
+					'g',
+					[createAtom('hours', 'from', 1), createAtom('people', 'from', 1)],
+					createAtom('ok', 'equals', true),
+				),
+			]),
+			shape: objectShape({ hours: numberShape(), people: numberShape(), rate: numberShape() }),
+		})
+		const carried = collectCarriedEntities(
+			[
+				buildInterpretation({
+					recipe: recipe.id,
+					intent: { action: 'calculate', domain: recipe.domain, confidence: 1 },
+					entities: [
+						{
+							name: 'hours',
+							value: 4,
+							provenance: { category: 'extracted' },
+							confidence: 1,
+							span: { start: 0, end: 7 },
+						},
+						{
+							name: 'people',
+							value: 2,
+							provenance: { category: 'extracted' },
+							confidence: 1,
+							span: { start: 8, end: 16 },
+						},
+						{
+							name: 'rate',
+							value: 50,
+							provenance: { category: 'extracted' },
+							confidence: 1,
+							span: { start: 17, end: 24 },
+						},
+					],
+				}),
+				buildInterpretation({
+					recipe: recipe.id,
+					intent: { action: 'calculate', domain: recipe.domain, confidence: 1 },
+					refusals: {
+						items: [
+							{ text: 'watts', start: 0, end: 5, reason: 'dimension', field: 'hours' },
+							{ text: '2', start: 6, end: 7, reason: 'part', field: 'people' },
+						],
+						omitted: 0,
+					},
+				}),
+			],
+			recipe,
+		)
+		expect(carried).toEqual([
+			{ name: 'rate', value: 50, provenance: { category: 'carried' }, confidence: 0.7 },
+		])
+		expect(carried[0]?.span).toBeUndefined()
+
+		const standings = collectFieldStandings(recipe, {
+			entities: carried,
+			ambiguities: [
+				{
+					field: 'people',
+					question: 'People?',
+					candidates: [],
+					required: true,
+					fault: { reason: 'missing', path: ['people'], expected: 'number' },
+				},
+				{
+					field: 'hours',
+					question: 'Hours?',
+					candidates: [],
+					required: true,
+					fault: { reason: 'missing', path: ['hours'], expected: 'number' },
+				},
+			],
+			repairs: [],
+			defaulted: [],
+		})
+		expect(standings.find((item) => item.field === 'rate')?.status).toBe('settled')
+		expect(standings.find((item) => item.field === 'hours')?.status).toBe('missing')
+		const ordered = computeAmbiguityOrder(
+			[
+				{
+					field: 'hours',
+					question: 'Hours?',
+					candidates: [],
+					required: true,
+					fault: { reason: 'missing', path: ['hours'], expected: 'number' },
+				},
+			],
+			recipe,
+			carried,
+		)
+		expect(ordered).toHaveLength(1)
+	})
+
+	it('enforces order-independent sum incompatibilities, moot tier-0 partitions, child-path checks, and symbolic fixed points', () => {
+		expect(
+			computeQuantitySum(
+				[
+					{ value: Number.NaN, unit: 'hour' },
+					{ value: 1, unit: 'meter' },
+				],
+				'hour',
+			),
+		).toBeUndefined()
+		expect(
+			computeQuantitySum(
+				[
+					{ value: 1, unit: 'meter' },
+					{ value: Number.NaN, unit: 'hour' },
+				],
+				'hour',
+			),
+		).toBeUndefined()
+		expect(
+			computeQuantitySum(
+				[
+					{ value: Number.POSITIVE_INFINITY, unit: 'hour' },
+					{ value: 1, unit: 'meter' },
+				],
+				'hour',
+			),
+		).toBeUndefined()
+
+		const decidedOrRecipe = buildInterpretRecipe({
+			mappings: [
+				{ entity: 'a', aliases: [], field: 'a' },
+				{ entity: 'b', aliases: [], field: 'b' },
+				{ entity: 'c', aliases: [], field: 'c' },
+				{ entity: 'd', aliases: [], field: 'd' },
+			],
+			computations: [],
+			definition: createLogicalDefinition('multi', 'Multi', [
+				createRule(
+					'r1',
+					[createCompound('or', [createAtom('a', 'from', 10), createAtom('b', 'from', 10)])],
+					createAtom('r1ok', 'equals', true),
+				),
+				createRule(
+					'r2',
+					[createCompound('and', [createAtom('c', 'from', 10), createAtom('d', 'from', 10)])],
+					createAtom('r2ok', 'equals', true),
+				),
+			]),
+			shape: objectShape({
+				a: numberShape(),
+				b: numberShape(),
+				c: numberShape(),
+				d: numberShape(),
+			}),
+		})
+		const decidedDisjunctRecipe = buildInterpretRecipe({
+			mappings: [
+				{ entity: 'a', aliases: [], field: 'a' },
+				{ entity: 'b', aliases: [], field: 'b' },
+				{ entity: 'extra', aliases: [], field: 'extra' },
+			],
+			computations: [],
+			definition: createLogicalDefinition('or-moot', 'OrMoot', [
+				createRule(
+					'r1',
+					[createCompound('or', [createAtom('a', 'from', 10), createAtom('b', 'from', 10)])],
+					createAtom('ok', 'equals', true),
+				),
+			]),
+			shape: objectShape({ a: numberShape(), b: numberShape(), extra: numberShape() }),
+		})
+		expect(decidedOrRecipe.mappings).toHaveLength(4)
+		const mootStandings = collectFieldStandings(decidedDisjunctRecipe, {
+			entities: [{ name: 'a', value: 20, provenance: { category: 'extracted' }, confidence: 1 }],
+			ambiguities: [
+				{ field: 'b', question: 'B?', candidates: [], required: true },
+				{
+					field: 'extra',
+					question: 'Extra?',
+					candidates: [],
+					required: true,
+					fault: {
+						reason: 'constraint',
+						path: ['extra'],
+						expected: 'number',
+						constraint: 'min',
+						received: '1',
+					},
+				},
+			],
+			repairs: [],
+			defaulted: [],
+		})
+		expect(mootStandings.find((entry) => entry.field === 'b')).toMatchObject({
+			partitions: 0,
+			gain: 0,
+		})
+		expect(
+			computeAmbiguityOrder(
+				[
+					{ field: 'b', question: 'B?', candidates: [], required: true },
+					{
+						field: 'extra',
+						question: 'Extra?',
+						candidates: [],
+						required: true,
+						fault: {
+							reason: 'constraint',
+							path: ['extra'],
+							expected: 'number',
+							constraint: 'min',
+							received: '1',
+						},
+					},
+				],
+				decidedDisjunctRecipe,
+				[{ name: 'a', value: 20, provenance: { category: 'extracted' }, confidence: 1 }],
+			).map((entry) => entry.field),
+		).toEqual(['extra', 'b'])
+
+		expect(
+			collectFieldStandings(decidedOrRecipe, {
+				entities: [{ name: 'a', value: 20, provenance: { category: 'extracted' }, confidence: 1 }],
+				ambiguities: [
+					{ field: 'b', question: 'B?', candidates: [], required: true },
+					{ field: 'c', question: 'C?', candidates: [], required: true },
+					{ field: 'd', question: 'D?', candidates: [], required: true },
+				],
+				repairs: [],
+				defaulted: [],
+			}).find((entry) => entry.field === 'b'),
+		).toMatchObject({ partitions: 0, gain: 0 })
+
+		const refusedQuantRecipe = buildInterpretRecipe({
+			mappings: [
+				{ entity: 'a', aliases: [], field: 'a' },
+				{ entity: 'b', aliases: [], field: 'b' },
+			],
+			computations: [],
+			definition: createQuantitativeDefinition('q-moot', 'QMoot', [
+				createFactorGroup('g', 'sum', [
+					createFieldFactor('f1', 'a', {
+						required: true,
+						checks: [{ field: 'a', operator: 'from', value: 10 }],
+					}),
+					createFieldFactor('f2', 'b', {
+						checks: [{ field: 'b', operator: 'from', value: 10 }],
+					}),
+				]),
+			]),
+			shape: objectShape({ a: numberShape(), b: numberShape() }),
+		})
+		const refusedQuantStandings = collectFieldStandings(refusedQuantRecipe, {
+			entities: [{ name: 'a', value: 5, provenance: { category: 'extracted' }, confidence: 1 }],
+			ambiguities: [{ field: 'b', question: 'B?', candidates: [], required: true }],
+			repairs: [],
+			defaulted: [],
+		})
+		expect(refusedQuantStandings.find((entry) => entry.field === 'b')).toMatchObject({
+			partitions: 0,
+			gain: 0,
+		})
+
+		const boundPathRecipe = buildInterpretRecipe({
+			mappings: [
+				{ entity: 'extra', aliases: [], field: 'extra' },
+				{ entity: 'cap', aliases: [], field: 'cap' },
+			],
+			computations: [],
+			definition: createLogicalDefinition('cap', 'Cap', [
+				createRule(
+					'ok',
+					[createAtom('cap.maximum', 'to', 100000)],
+					createAtom('ok', 'equals', true),
+				),
+			]),
+			shape: objectShape({ extra: numberShape(), cap: quantityBoundShape }),
+		})
+		const capStandings = collectFieldStandings(boundPathRecipe, {
+			entities: [],
+			ambiguities: [
+				{ field: 'extra', question: 'Extra?', candidates: [], required: true },
+				{ field: 'cap', question: 'Cap?', candidates: [], required: true },
+			],
+			repairs: [],
+			defaulted: [],
+		})
+		expect(capStandings.find((entry) => entry.field === 'cap')?.gain).toBeGreaterThan(0)
+
+		const symbolicFixedPointRecipe = buildInterpretRecipe({
+			mappings: [
+				{ entity: 'x', aliases: [], field: 'x' },
+				{ entity: 'a', aliases: [], field: 'a' },
+				{ entity: 'idle', aliases: [], field: 'idle' },
+			],
+			computations: [],
+			definition: createSymbolicDefinition('sym', 'Sym', [
+				createEquation(
+					'ew',
+					createVariable('w'),
+					createOperation('add', createVariable('y'), createVariable('a')),
+					'w',
+				),
+				createEquation(
+					'ey',
+					createVariable('y'),
+					createOperation('multiply', createVariable('x'), createConstant(2)),
+					'y',
+				),
+			]),
+			shape: objectShape({ x: numberShape(), a: numberShape(), idle: numberShape() }),
+		})
+		const symStandings = collectFieldStandings(symbolicFixedPointRecipe, {
+			entities: [{ name: 'x', value: 5, provenance: { category: 'extracted' }, confidence: 1 }],
+			ambiguities: [
+				{ field: 'idle', question: 'Idle?', candidates: [], required: true },
+				{ field: 'a', question: 'A?', candidates: [], required: true },
+			],
+			repairs: [],
+			defaulted: [],
+		})
+		expect(symStandings.find((entry) => entry.field === 'a')).toMatchObject({
+			partitions: 1,
+			gain: 1,
+		})
 	})
 })

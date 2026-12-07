@@ -9,7 +9,7 @@ import { scanNumbers } from '../compilers.js'
  * @remarks
  * Deliberately never named `Parser` — the `contracts` module already owns
  * `Parser<T>`, so a class of that name would collide in type space.
- * `extract` never sees a `Recipe`: numbers → entity assignment is a
+ * `extract` never reads a `Recipe`: numbers → entity assignment is a
  * separate orchestrator-owned step that runs only after a recipe has
  * matched (`assignEntities` in `compilers.ts`), never inside this stage, so
  * extraction stays recipe-agnostic.
@@ -49,10 +49,11 @@ export class Extractor implements ExtractorInterface {
 	}
 
 	extract(text: string): ExtractResult {
-		const numbers = scanNumbers(text).flatMap((number) =>
+		const occurrences = scanNumbers(text)
+		const numbers = occurrences.flatMap((number) =>
 			number.value === undefined ? [] : [number.value],
 		)
 		const intent = classifyIntent(text, this.#actions, this.#domains)
-		return { intent, numbers }
+		return { intent, numbers, occurrences }
 	}
 }

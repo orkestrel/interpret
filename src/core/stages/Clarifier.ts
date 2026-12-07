@@ -10,15 +10,17 @@ import type {
 	Intent,
 	InterpretContextInterface,
 	NarratorInterface,
+	NumberRefusal,
 	Recipe,
 } from '../types.js'
 import { isArray, isFiniteNumber } from '@orkestrel/contract'
 import { createSubjectDoor, formatField } from '@orkestrel/reason'
-import { CONFIDENCE_CARRIED, CONFIDENCE_COMPUTED, CONFIDENCE_DEFAULT } from '../constants.js'
 import { InterpretError } from '../errors.js'
 import {
 	buildSubject,
+	collectCarriedEntities,
 	collectShapeDefaults,
+	computeAmbiguityOrder,
 	filterComputedFaults,
 	findEntityField,
 	findFieldDescription,
@@ -27,6 +29,7 @@ import {
 	settleEntities,
 	variablesOf,
 } from '../helpers.js'
+import { CONFIDENCE_COMPUTED, CONFIDENCE_DEFAULT } from '../constants.js'
 import { Narrator } from '../Narrator.js'
 
 /**
@@ -103,26 +106,31 @@ export class Clarifier implements ClarifierInterface {
 		context: InterpretContextInterface | undefined,
 		intent: Intent,
 		unclaimed: ReadonlyArray<number | string> = [],
+		refusals?: readonly NumberRefusal[],
 	): ClarifyResult {
-		const resolved: Entity[] = [...entities]
+		const resolved: Entity[] = entities.map((entity) => {
+			if (entity.provenance.category === 'extracted' || entity.span === undefined) return entity
+			const { span: _span, ...stripped } = entity
+			return stripped
+		})
 		const filledEntityNames = new Set(resolved.map((entity) => entity.name))
 		const filledFields = new Set(
 			resolved.map((entity) => formatField(findEntityField(entity, recipe.mappings))),
 		)
 
-		this.#carryOver(recipe, context, intent, filledEntityNames, filledFields, resolved)
+		this.#carryOver(recipe, context, intent, filledEntityNames, filledFields, resolved, refusals)
 		this.#resolveComputations(recipe, filledFields, resolved)
 
 		const subject = buildSubject(resolved, recipe.mappings)
 		const admission = this.#door.admit(subject, recipe.shape)
 		// A refusal with no fault names nothing to ask, so it is the recipe's error, not a question.
 		if (admission.subject === undefined && admission.faults.length === 0) {
-			const { refusals } = admission
-			const causes = refusals.map(({ cause, message }) => message ?? cause).join(', ')
+			const { refusals: shapeRefusals } = admission
+			const causes = shapeRefusals.map(({ cause, message }) => message ?? cause).join(', ')
 			throw new InterpretError(
 				'DEFINITION',
 				`The shape of recipe "${recipe.id}" admits no subject: ${causes}`,
-				{ refusals },
+				{ refusals: shapeRefusals },
 			)
 		}
 		const settled = settleEntities(resolved, recipe.mappings, admission)
@@ -136,17 +144,15 @@ export class Clarifier implements ClarifierInterface {
 
 		return {
 			entities: settled,
-			ambiguities: this.#collectAmbiguities(recipe, settled, faults, unclaimed, defaults),
+			ambiguities: this.#collectAmbiguities(recipe, settled, faults, unclaimed, defaults, refusals),
 			repairs: admission.repairs,
 			defaulted: admission.defaulted,
 		}
 	}
 
-	// Same-domain-only carry-over of what earlier turns stated, the most recent turn first: each mapping
-	// takes a value extracted, supplied, or carried there, and then each name an amendment supplied
-	// that no mapping holds lands on its own field. A supplied value keeps that detail for the turns
-	// after. A chaining pass mutating the shared `resolved` accumulator — an algorithm step, not a
-	// leaf.
+	// Same-domain-only carry-over of what earlier turns stated, delegating belief-revision
+	// contraction to `collectCarriedEntities` while contracting any field refused cleanly in the
+	// current turn before settling `resolved`.
 	#carryOver(
 		recipe: Recipe,
 		context: InterpretContextInterface | undefined,
@@ -154,32 +160,36 @@ export class Clarifier implements ClarifierInterface {
 		filledEntityNames: Set<string>,
 		filledFields: Set<string>,
 		resolved: Entity[],
+		refusals?: readonly NumberRefusal[],
 	): void {
 		if (context === undefined) return
 		const fresh = [...filledFields]
-		const held = context
+		const domainLower = intent.domain?.toLowerCase()
+		const sameDomainTurns = context
 			.previous()
 			.filter(
 				(prior) =>
-					prior.intent.domain === intent.domain &&
+					domainLower !== undefined &&
+					prior.intent.domain?.toLowerCase() === domainLower &&
 					(prior.recipe === undefined || prior.recipe === recipe.id),
 			)
-			.toReversed()
-			.flatMap((prior) => prior.entities)
-			.flatMap<Entity>(({ name, field, value, provenance: { category, detail } }) => {
-				if (category !== 'extracted' && category !== 'proposed' && category !== 'carried') return []
-				const supplied =
-					category === 'proposed' || (category === 'carried' && detail === 'proposed')
-				return [
-					{
-						name,
-						...(field === undefined ? {} : { field }),
-						value,
-						provenance: { category: 'carried', ...(supplied ? { detail: 'proposed' } : {}) },
-						confidence: CONFIDENCE_CARRIED,
-					},
-				]
-			})
+		const currentContested = new Set(
+			(refusals ?? [])
+				.filter(
+					(refusal) =>
+						refusal.field !== undefined &&
+						(refusal.reason === 'conflict' ||
+							refusal.reason === 'correction' ||
+							refusal.reason === 'negation' ||
+							refusal.reason === 'tie' ||
+							refusal.reason === 'dimension' ||
+							refusal.reason === 'part'),
+				)
+				.map((refusal) => formatField(refusal.field ?? '')),
+		)
+		const held = collectCarriedEntities(sameDomainTurns, recipe).filter(
+			(entity) => !currentContested.has(formatField(findEntityField(entity, recipe.mappings))),
+		)
 		for (const mapping of recipe.mappings) {
 			if (filledEntityNames.has(mapping.entity)) continue
 			const found = held.find((entity) => entity.name === mapping.entity)
@@ -313,6 +323,7 @@ export class Clarifier implements ClarifierInterface {
 		faults: readonly AuditFault[],
 		unclaimed: ReadonlyArray<number | string>,
 		defaults: ReadonlyMap<string, unknown>,
+		refusals?: readonly NumberRefusal[],
 	): readonly Ambiguity[] {
 		const candidates = unclaimed.map(String)
 		const refused = new Set(faults.map((fault) => formatField(fault.path)))
@@ -321,7 +332,7 @@ export class Clarifier implements ClarifierInterface {
 			if (refused.has(key)) return []
 			const entity = resolved.find((candidate) => candidate.name === mapping.entity)
 			if (entity !== undefined && entity.confidence < this.#floor) {
-				return [this.#ask(recipe, mapping.field, [])]
+				return [this.#ask(recipe, mapping.field, [], undefined, refusals)]
 			}
 			const stated =
 				entity?.provenance.category === 'extracted' ||
@@ -333,36 +344,58 @@ export class Clarifier implements ClarifierInterface {
 				(entity === undefined && defaults.has(key))
 			) {
 				const defaultValue = entity === undefined ? defaults.get(key) : entity.value
+				const baseQuestion = this.#narrator.line('ambiguity.default', {
+					label: this.#narrator.label(mapping.field),
+					default: this.#narrator.value(mapping.field, defaultValue),
+					candidates: this.#narrator.choice(mapping.field, unclaimed),
+				})
+				const attributed = refusals?.find(
+					(entry) => entry.field !== undefined && formatField(entry.field) === key,
+				)
+				const question =
+					attributed === undefined
+						? baseQuestion
+						: this.#narrator.line('ambiguity.fault', {
+								fault: this.#narrator.explain(attributed),
+								question: baseQuestion,
+							})
 				return [
 					{
 						field: mapping.field,
-						question: this.#narrator.line('ambiguity.default', {
-							label: this.#narrator.label(mapping.field),
-							default: this.#narrator.value(mapping.field, defaultValue),
-							candidates: candidates.join(' or '),
-						}),
+						question,
 						candidates,
 						required: true,
 					},
 				]
 			}
-			return [this.#ask(recipe, mapping.field, candidates)]
+			return [this.#ask(recipe, mapping.field, candidates, undefined, refusals)]
 		})
-		return [
-			...faults.map((fault) =>
-				this.#ask(recipe, fault.path, fault.reason === 'missing' ? candidates : [], fault),
-			),
-			...doubted,
-		]
+		return computeAmbiguityOrder(
+			[
+				...faults.map((fault) =>
+					this.#ask(
+						recipe,
+						fault.path,
+						fault.reason === 'missing' ? candidates : [],
+						fault,
+						refusals,
+					),
+				),
+				...doubted,
+			],
+			recipe,
+			resolved,
+		)
 	}
 
 	// Words a question from glossary.questions, the shape's description, or the narrator's line,
-	// prefixing non-missing faults through ambiguity.fault.
+	// prefixing non-missing faults and attributed missing-field number refusals through ambiguity.fault.
 	#ask(
 		recipe: Recipe,
 		field: FieldPath,
 		candidates: readonly string[],
 		fault?: AuditFault,
+		refusals?: readonly NumberRefusal[],
 	): Ambiguity {
 		const key = formatField(field)
 		const mapping = recipe.mappings.find((candidate) => formatField(candidate.field) === key)
@@ -377,13 +410,23 @@ export class Clarifier implements ClarifierInterface {
 						entity: name,
 						label: this.#narrator.label(target),
 					}))
-		const question =
+		const attributed =
+			fault === undefined || fault.reason === 'missing'
+				? refusals?.find((entry) => entry.field !== undefined && formatField(entry.field) === key)
+				: undefined
+		const explanation =
 			fault !== undefined && fault.reason !== 'missing'
-				? this.#narrator.line('ambiguity.fault', {
-						fault: this.#narrator.explain(fault),
+				? this.#narrator.explain(fault)
+				: attributed === undefined
+					? undefined
+					: this.#narrator.explain(attributed)
+		const question =
+			explanation === undefined
+				? baseQuestion
+				: this.#narrator.line('ambiguity.fault', {
+						fault: explanation,
 						question: baseQuestion,
 					})
-				: baseQuestion
 		return {
 			field: target,
 			question,
