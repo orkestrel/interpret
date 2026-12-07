@@ -32,6 +32,7 @@ import {
 	isFieldStanding,
 	isQuantityBound,
 	isReadbackResult,
+	isReadNumber,
 	isTextSpan,
 	projectAccount,
 	projectAccountLine,
@@ -110,8 +111,10 @@ describe('standing guard contract table', () => {
 				expect(interpretationContract.is(projectInterpretation(result))).toBe(true)
 				const numbers = scanNumbers(row.text)
 				expect(readNumbersContract.is(projectValue(numbers))).toBe(true)
-				for (const number of numbers)
+				for (const number of numbers) {
+					expect(isReadNumber(number)).toBe(true)
 					expect(createContract(readNumberShape).is(projectValue(number))).toBe(true)
+				}
 			}
 		} finally {
 			interpret.destroy()
@@ -328,6 +331,72 @@ describe('Wave 3C contracts, shapes, and scanRecipeShape validation', () => {
 		} as const
 		expect(standingContract.is(validStanding) && isFieldStanding(validStanding)).toBe(true)
 		expect(isFieldStanding({ ...validStanding, gain: 5 })).toBe(false)
+
+		const readNumberContract = createContract(readNumberShape)
+		const relationalReadNumbers = [
+			...scanNumbers('$75k at 6%'),
+			...scanNumbers('about 40 hours'),
+			...scanNumbers('twelve fifty'),
+			...scanNumbers('in 2019'),
+			{
+				raw: 'between 10 and 20',
+				start: 0,
+				end: 17,
+				value: 10,
+				bound: { relation: 'between', minimum: 10, maximum: 20 } as const,
+				sentence: 0,
+				segment: 0,
+			},
+			{
+				raw: '42',
+				start: 0,
+				end: 2,
+				value: 42,
+				money: true,
+				percent: false,
+				scaled: false,
+				word: false,
+				hedged: false,
+				suspect: false,
+				changed: false,
+				composite: false,
+				loose: false,
+				magnitude: false,
+				weak: false,
+				tail: false,
+				yearish: false,
+				phone: false,
+				reference: 'acct',
+				unit: 'usd',
+				dimension: 'currency' as const,
+				bound: { relation: 'from', minimum: 10 } as const,
+				sentence: 0,
+				segment: 0,
+			},
+		]
+		for (const candidate of relationalReadNumbers) {
+			const projected = projectValue(candidate)
+			expect(isReadNumber(candidate)).toBe(true)
+			expect(readNumberContract.is(projected)).toBe(true)
+			expect(!isReadNumber(projected) || readNumberContract.is(projected)).toBe(true)
+		}
+		expect(isReadNumber({ raw: '25', start: 5, end: 2, sentence: 0, segment: 0 })).toBe(false)
+		expect(
+			isReadNumber({
+				raw: '10',
+				start: 0,
+				end: 2,
+				bound: { relation: 'between', minimum: 20, maximum: 5 },
+				sentence: 0,
+				segment: 0,
+			}),
+		).toBe(false)
+		expect(readNumberContract.is({ raw: '25', start: -1, end: 2, sentence: 0, segment: 0 })).toBe(
+			false,
+		)
+		expect(readNumberContract.is({ raw: '25', start: 0, end: 2, sentence: 1.5, segment: 0 })).toBe(
+			false,
+		)
 	})
 
 	it('rejects blank or duplicate measure.parts, values, and off-shape entry values in scanRecipeShape', () => {

@@ -37,6 +37,7 @@ import type {
 	AccountClaim,
 	AccountContext,
 	AccountDefinition,
+	AccountDetail,
 	AccountLine,
 	AccountRole,
 	AccountSource,
@@ -128,6 +129,7 @@ import {
 	READBACK_FORWARD_CUE_PATTERN,
 	READBACK_FORWARD_LINK_PATTERN,
 	READBACK_GROUPED_COMMA_PATTERN,
+	READBACK_MEMBERSHIP_GAP_PATTERN,
 	READBACK_NEGATIVE_PREFIX_PATTERN,
 	READBACK_SCALAR_LINK_PATTERN,
 	READBACK_SUBJECT_DEPTH,
@@ -558,7 +560,8 @@ export class Narrator implements NarratorInterface {
 		const subject = resolved.subject
 		const checkLabels = resolved.labels
 		const strict = resolved.strict === true
-		const full = resolved.detail === 'full'
+		const detail: AccountDetail = resolved.detail ?? 'reasons'
+		const full = detail === 'full'
 		const normalized = this.#normalizeReadback(text)
 		const account = this.narrate(definition, result)
 		const singleLine = !normalized.includes('\n')
@@ -568,7 +571,7 @@ export class Narrator implements NarratorInterface {
 			account,
 			subject,
 			singleLine,
-			full,
+			detail,
 		)
 		const numbers = this.#scanReadbackNumbers(normalized)
 		const grounded = this.#collectGroundedNumbers(definition, result, account, fields, subject)
@@ -626,6 +629,7 @@ export class Narrator implements NarratorInterface {
 			mentions,
 			ownerOf,
 			partOutcomes,
+			claims,
 			scoped,
 		)
 		const missing = this.#collectMissingValues(
@@ -2961,22 +2965,36 @@ export class Narrator implements NarratorInterface {
 		account: Account,
 		subject: Subject | undefined,
 		singleLine: boolean,
-		full = false,
+		detail: AccountDetail = 'reasons',
 	): readonly ReadbackField[] {
+		const full = detail === 'full'
+		const demote = detail === 'line'
 		const authoredMessages = this.#collectAuthoredFindingIds(result)
+		const lineObservations = this.#walkDecisiveLines(
+			definition,
+			result,
+			account.lines,
+			authoredMessages,
+			singleLine,
+			undefined,
+			full,
+		)
+		const familySlotObservations = this.#collectFamilySlotObservations(result)
 		const decisiveObservations = [
-			...this.#walkDecisiveLines(
-				definition,
-				result,
-				account.lines,
-				authoredMessages,
-				singleLine,
-				undefined,
-				full,
-			),
+			...(demote
+				? lineObservations.map((entry) => ({
+						...entry,
+						required: { value: false, label: false },
+					}))
+				: lineObservations),
 			...this.#collectSymbolicSolutionObservations(definition, result),
 			...this.#collectDeductiveKeyObservations(definition, result),
-			...this.#collectFamilySlotObservations(result),
+			...(demote
+				? familySlotObservations.map((entry) => ({
+						...entry,
+						required: { value: false, label: false },
+					}))
+				: familySlotObservations),
 		]
 		const supplementaryObservations = [
 			...this.#collectNonDecisiveResultObservations(definition, result),
@@ -4049,6 +4067,7 @@ export class Narrator implements NarratorInterface {
 		mentions: readonly ReadbackMention[],
 		ownerOf: Int32Array,
 		partOutcomes: ReadonlyMap<string, readonly number[]>,
+		claims: readonly AccountClaim[],
 		precomputedScoped?: ReadonlyArray<{
 			readonly unitIndex: number
 			readonly unit: ReadbackScope
@@ -4085,7 +4104,7 @@ export class Narrator implements NarratorInterface {
 						ownerOf,
 					)
 		const scopeSwaps = scoped.flatMap((scope) =>
-			this.#collectUnitSwaps(normalized, scope, scalarFields, partOutcomes),
+			this.#collectUnitSwaps(normalized, scope, scalarFields, partOutcomes, claims),
 		)
 		const all = [...scopeSwaps, ...compilerSwaps]
 		return all.filter(
@@ -4167,6 +4186,7 @@ export class Narrator implements NarratorInterface {
 		},
 		fields: readonly ReadbackField[],
 		partOutcomes: ReadonlyMap<string, readonly number[]>,
+		claims: readonly AccountClaim[],
 	): readonly ReadbackSwap[] {
 		if (scope.anchors.length === 0) return []
 		const { unit, anchors, numbers: scopeNumbers, directClaims } = scope
@@ -4193,6 +4213,55 @@ export class Narrator implements NarratorInterface {
 					},
 				]
 			}
+			const enclosedInExpectedText = fieldEntry.texts.some((formatted) =>
+				this.#findPhraseSpans(text, formatted).some(
+					(span) => span.start <= number.start && span.end >= number.end,
+				),
+			)
+			if (enclosedInExpectedText) return []
+			const expectedStrings = [
+				...new Set(
+					claims.flatMap((claim) => {
+						if (claim.field === undefined || formatField(claim.field) !== fieldEntry.key) {
+							return []
+						}
+						const raw = isString(claim.expected)
+							? [claim.expected]
+							: isArray(claim.expected)
+								? claim.expected.filter(isString)
+								: []
+						return raw.map((item) => this.value(fieldEntry.field, item))
+					}),
+				),
+			]
+			const expectedStringSpans = expectedStrings.flatMap((formatted) =>
+				this.#findPhraseSpans(text, formatted),
+			)
+			const fieldTextSpans = fieldEntry.texts.flatMap((formatted) =>
+				this.#findPhraseSpans(text, formatted),
+			)
+			const valueSpans = [...fieldTextSpans, ...expectedStringSpans]
+			const enclosedInClaimConstraint = expectedStringSpans.some((expSpan) => {
+				if (expSpan.start > number.start || expSpan.end < number.end) return false
+				const gapStart =
+					anchor.end <= expSpan.start
+						? anchor.end
+						: (anchors
+								.filter(
+									(other) =>
+										other.fieldEntry.key === fieldEntry.key &&
+										other.end <= expSpan.start &&
+										!valueSpans.some(
+											(vSpan) => vSpan.start <= other.start && vSpan.end >= other.end,
+										),
+								)
+								.at(-1)?.end ?? unit.start)
+				const gap = text.slice(gapStart, expSpan.start)
+				return (
+					READBACK_CONSTRAINT_GAP_PATTERN.test(gap) || READBACK_MEMBERSHIP_GAP_PATTERN.test(gap)
+				)
+			})
+			if (enclosedInClaimConstraint) return []
 			const peer = this.#findNumericPeer(number, fieldEntry.key, fields)
 			return [
 				{
@@ -5057,15 +5126,15 @@ export class Narrator implements NarratorInterface {
 						text: this.#maskUnitText(normalized, unit, unitIndex, ownerOf),
 					}))
 		const definitionName = account.name
-		const namedClauses = clauses.filter(
-			(clause) => this.#findPhraseSpans(clause.text, definitionName).length > 0,
+		const namedClauses = clauses.filter((clause) =>
+			this.#hasOwnDefinitionName(clause.text, definitionName, childNames),
 		)
-		const verdictClauses = namedClauses.length > 0 ? namedClauses : clauses
 		const topLevelClauses = clauses.filter(
 			(clause) =>
-				this.#findPhraseSpans(clause.text, definitionName).length > 0 ||
+				this.#hasOwnDefinitionName(clause.text, definitionName, childNames) ||
 				!childNames.some((child) => this.#findPhraseSpans(clause.text, child).length > 0),
 		)
+		const verdictClauses = namedClauses.length > 0 ? namedClauses : topLevelClauses
 		const refusedTemplates = this.#frameTemplates('result.refused')
 		const partialTemplates = this.#frameTemplates('result.partial')
 		const refusedStem = this.#fill(refusedTemplates[0] ?? '', { name: '' }).trim()
@@ -5223,6 +5292,25 @@ export class Narrator implements NarratorInterface {
 								]
 							: []
 		return raw.filter((entry) => entry.trim().length > 0 && entry.trim().toLowerCase() !== own)
+	}
+
+	#hasOwnDefinitionName(
+		clauseText: string,
+		definitionName: string,
+		childNames: readonly string[],
+	): boolean {
+		const nameSpans = this.#findPhraseSpans(clauseText, definitionName)
+		if (nameSpans.length === 0) return false
+		const childSpans = childNames.flatMap((child) => this.#findPhraseSpans(clauseText, child))
+		return nameSpans.some(
+			(span) =>
+				!childSpans.some(
+					(childSpan) =>
+						childSpan.start <= span.start &&
+						childSpan.end >= span.end &&
+						(childSpan.start < span.start || childSpan.end > span.end),
+				),
+		)
 	}
 
 	#hasRefusalCue(clauses: ReadonlyArray<{ readonly text: string }>, refusedStem: string): boolean {
@@ -5561,7 +5649,32 @@ export class Narrator implements NarratorInterface {
 	): readonly FieldPath[] {
 		const allSubrules = this.#collectAccountSubrules(account.lines, definition, true)
 		const uniqueSubrules = allSubrules.filter(
-			(entry, index) => allSubrules.findIndex((other) => other.id === entry.id) === index,
+			(entry, index) =>
+				allSubrules.findIndex(
+					(other) =>
+						`${other.finding ?? ''}\0${other.id}` === `${entry.finding ?? ''}\0${entry.id}`,
+				) === index,
+		)
+		const authoredPairs = collectFamilyFindings(result).flatMap((finding) => {
+			if (
+				finding.state !== 'met' ||
+				finding.message === undefined ||
+				finding.message.length === 0
+			) {
+				return []
+			}
+			const text = this.#normalizeReadback(
+				finding.message
+					.map((part) => (isString(part) ? part : this.value(part.field, part.actual)))
+					.join(''),
+			)
+			return text.length === 0 ? [] : [{ id: finding.id, text }]
+		})
+		const authoredFindingTexts: ReadonlyMap<string, readonly string[]> = new Map(
+			[...new Set(authoredPairs.map((pair) => pair.id))].map((id) => [
+				id,
+				authoredPairs.filter((pair) => pair.id === id).map((pair) => pair.text),
+			]),
 		)
 		const nonAside = unitScopes.flatMap((unit, unitIndex) =>
 			unit.bracket === 'aside'
@@ -5577,6 +5690,21 @@ export class Narrator implements NarratorInterface {
 					}))
 		const settledTemplates = this.#frameTemplates('rule.settled')
 		const missingSubrules = uniqueSubrules.flatMap((entry) => {
+			if (
+				entry.state === 'met' &&
+				entry.finding !== undefined &&
+				authoredFindingTexts.has(entry.finding)
+			) {
+				const candidates = [
+					this.#normalizeReadback(entry.text),
+					...(authoredFindingTexts.get(entry.finding) ?? []),
+				].filter((candidate) => candidate.length > 0)
+				if (
+					candidates.some((candidate) => this.#findPhraseSpans(normalized, candidate).length > 0)
+				) {
+					return []
+				}
+			}
 			const expectedVerdict = this.#ruleVerdict(entry.id, entry.state)
 			const hasSettledLine = settledTemplates.some((template) => {
 				const expectedLine = this.#fill(template, { name: entry.name, verdict: expectedVerdict })
@@ -5650,7 +5778,13 @@ export class Narrator implements NarratorInterface {
 		line: AccountLine,
 		definition: AccountDefinition,
 		includeUnread: boolean,
-	): ReadonlyArray<{ readonly id: string; readonly name: string; readonly state: CheckState }> {
+	): ReadonlyArray<{
+		readonly id: string
+		readonly name: string
+		readonly state: CheckState
+		readonly finding?: string
+		readonly text: string
+	}> {
 		if (line.role === 'verdict' || line.source.rule === undefined) return []
 		if (
 			line.state !== 'met' &&
@@ -5660,14 +5794,30 @@ export class Narrator implements NarratorInterface {
 			return []
 		}
 		const name = this.#findDefinitionRuleName(definition, line.source)
-		return name === undefined ? [] : [{ id: line.source.rule, name, state: line.state }]
+		return name === undefined
+			? []
+			: [
+					{
+						id: line.source.rule,
+						name,
+						state: line.state,
+						...(line.source.finding === undefined ? {} : { finding: line.source.finding }),
+						text: line.text,
+					},
+				]
 	}
 
 	#collectAccountSubrules(
 		lines: readonly AccountLine[],
 		definition: AccountDefinition,
 		includeUnread: boolean,
-	): ReadonlyArray<{ readonly id: string; readonly name: string; readonly state: CheckState }> {
+	): ReadonlyArray<{
+		readonly id: string
+		readonly name: string
+		readonly state: CheckState
+		readonly finding?: string
+		readonly text: string
+	}> {
 		return lines.flatMap((line) => [
 			...this.#readAccountSubrule(line, definition, includeUnread),
 			...this.#collectAccountSubrules(line.lines, definition, includeUnread),

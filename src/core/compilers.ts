@@ -9,12 +9,23 @@ import type {
 	ReadNumber,
 	ReadbackOptions,
 	ReadbackResult,
+	Recipe,
 } from './types.js'
-import { pickDefined } from '@orkestrel/contract'
-import { resolveReadbackOptions } from './helpers.js'
+import { holds, isString, pickDefined } from '@orkestrel/contract'
+import { formatField } from '@orkestrel/reason'
+import { INTERPRET_TEXT_LIMIT } from './constants.js'
+import {
+	collapseWhitespace,
+	findEntityField,
+	findUnclaimedNumbers,
+	resolveReadbackOptions,
+} from './helpers.js'
+import { isRecipe } from './validators.js'
 import { EntityCompiler } from './EntityCompiler.js'
 import { Narrator } from './Narrator.js'
 import { NumberReader } from './NumberReader.js'
+import { Clarifier } from './stages/Clarifier.js'
+import { Normalizer } from './stages/Normalizer.js'
 
 /**
  * Assigns exact reader occurrences to a matched recipe's entity mappings.
@@ -203,4 +214,108 @@ export function scanAccountNarration(
 	})
 	const narrator = new Narrator(narratorOptions)
 	return narrator.verify(text, definition, result, verifyOptions)
+}
+
+/**
+ * Determines whether a structured key-value text supplies a clean, unambiguous subject for a recipe.
+ *
+ * @param text - The structured key-value text to inspect
+ * @param recipe - The target recipe
+ * @returns True if every clause binds a distinct mapped field cleanly with no refusals, ambiguities, or repairs; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { numberShape, objectShape } from '@orkestrel/contract'
+ * import { createLogicalDefinition } from '@orkestrel/reason'
+ * import { matchesCleanSubject } from '@orkestrel/interpret'
+ *
+ * const recipe = {
+ * 	id: 'loan',
+ * 	name: 'Loan',
+ * 	domain: 'loans',
+ * 	intents: ['check'],
+ * 	mappings: [{ entity: 'age', aliases: [], field: 'age' }],
+ * 	computations: [],
+ * 	definition: createLogicalDefinition('loan', 'Loan', []),
+ * 	shape: objectShape({ age: numberShape() }),
+ * }
+ * matchesCleanSubject('age: 25', recipe) // true
+ * matchesCleanSubject('age is maybe 25?', recipe) // false
+ * ```
+ */
+export function matchesCleanSubject(text: string, recipe: Recipe): boolean {
+	return holds(() => {
+		if (!isString(text) || !isRecipe(recipe)) return false
+		if (text.trim() === '' || text.length > INTERPRET_TEXT_LIMIT) return false
+		const clauses = text
+			.split(/\r?\n|;|,(?!\d{3}(?:\D|$))/u)
+			.map((part) => part.trim())
+			.filter((part) => part.length > 0)
+		if (clauses.length === 0) return false
+
+		const anchorMap = new Map<string, string>()
+		const ambiguousKeys = new Set<string>()
+		for (const mapping of recipe.mappings) {
+			const fieldKey = formatField(mapping.field)
+			for (const candidate of [mapping.entity, fieldKey, ...mapping.aliases]) {
+				const key = collapseWhitespace(candidate).toLowerCase()
+				if (key === '') continue
+				const existing = anchorMap.get(key)
+				if (existing !== undefined && existing !== fieldKey) ambiguousKeys.add(key)
+				else anchorMap.set(key, fieldKey)
+			}
+		}
+
+		const seenFields = new Set<string>()
+		for (const clause of clauses) {
+			const match = /^([^:=]+?)\s*[:=]\s*(.+)$/u.exec(clause)
+			const rawKey = match?.[1]
+			const rawTail = match?.[2]
+			if (rawKey === undefined || rawTail === undefined) return false
+			const key = collapseWhitespace(rawKey).toLowerCase()
+			if (ambiguousKeys.has(key)) return false
+			const fieldKey = anchorMap.get(key)
+			if (fieldKey === undefined || seenFields.has(fieldKey)) return false
+			seenFields.add(fieldKey)
+			const rawValue = rawTail.trim()
+			if (rawValue.length === 0 || /[?!]|\.\s/u.test(rawValue)) return false
+		}
+
+		const normalized = new Normalizer().normalize(text).text
+		const numbers = scanNumbers(normalized)
+		if (
+			!numbers.every(
+				(entry) =>
+					entry.value !== undefined &&
+					entry.unreadable === undefined &&
+					entry.foreign === undefined &&
+					entry.hedged !== true &&
+					entry.suspect !== true &&
+					entry.changed !== true &&
+					entry.composite !== true,
+			)
+		) {
+			return false
+		}
+
+		const compiled = compileEntities(numbers, recipe.mappings, normalized, recipe.shape)
+		if (compiled.refusals !== undefined || compiled.entities.length === 0) return false
+
+		const compiledFields = new Set(
+			compiled.entities.map((entity) => formatField(findEntityField(entity, recipe.mappings))),
+		)
+		for (const fieldKey of seenFields) {
+			if (!compiledFields.has(fieldKey)) return false
+		}
+
+		const clarified = new Clarifier().clarify(
+			compiled.entities,
+			recipe,
+			undefined,
+			{ confidence: 1 },
+			findUnclaimedNumbers(numbers, compiled.entities),
+			compiled.refusals,
+		)
+		return clarified.ambiguities.length === 0 && clarified.repairs.length === 0
+	})
 }

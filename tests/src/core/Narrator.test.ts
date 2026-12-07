@@ -13,6 +13,8 @@ import type {
 	FamilyProgramResult,
 	FamilyQualification,
 	FamilyQualificationResult,
+	FamilyRating,
+	FamilyRatingResult,
 	Glossary,
 	GlossaryGap,
 	NarratorFormatter,
@@ -9216,6 +9218,575 @@ describe('Narrator', () => {
 			const wrongCheck = narrator.verify(wrongBounds, def, result, { subject, detail: 'full' })
 			expect(wrongCheck.passed).toBe(false)
 			expect(wrongCheck.values.missing).toContain('temperature')
+		})
+
+		it('exempts embedded and constraint-enumerated numerals in string values while catching bare swaps', () => {
+			const reasoner = createLogicalReasoner()
+			const quantReasoner = createQuantitativeReasoner()
+			const glossary: Glossary = {
+				labels: {
+					zone: 'Wind zone',
+					protection: 'Protection class',
+					county: 'County',
+					windBlocked: 'Wind coverage blocked',
+				},
+				shorts: { zone: 'Zone' },
+				units: { rate: 'money' },
+				formats: { money: { style: 'currency', currency: 'USD', minimumFractionDigits: 3 } },
+			}
+			const narrator = new Narrator({ glossary })
+			const def = createLogicalDefinition('deductible', 'Deductible review', [
+				createRule(
+					'z1-z3',
+					[
+						createAtom('windBlocked', 'equals', false),
+						createAtom('county', 'not', 'Monroe'),
+						createAtom('zone', 'any', ['Zone 1', 'Zone 2', 'Zone 3']),
+					],
+					createAtom('deductible5', 'equals', true),
+					{ name: 'Minimum 5% Wind/Hail deductible' },
+				),
+				createRule(
+					'z4',
+					[createAtom('zone', 'equals', 'Zone 4'), createAtom('protection', 'equals', 4)],
+					createAtom('deductible3', 'equals', true),
+					{ name: 'Minimum 3% Wind/Hail deductible' },
+				),
+				createRule(
+					'goal',
+					[createAtom('deductible5', 'equals', true)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Deductible review' },
+				),
+			])
+			const subject = {
+				windBlocked: false,
+				county: 'Miami-Dade',
+				zone: 'Zone 1',
+				protection: 4,
+			}
+			const result = reasoner.reason(subject, def)
+			const prose = renderProse(narrator.narrate(def, result), narrator, {
+				detail: 'reasons',
+				layout: 'paragraph',
+				aggregated: true,
+				shortened: true,
+			})
+			const verified = narrator.verify(prose, def, result, { subject })
+			expect(verified.passed).toBe(true)
+			expect(verified.values.swaps).toEqual([])
+
+			const withUnmetZ4 = renderProse(narrator.narrate(def, result), narrator, {
+				detail: 'full',
+				layout: 'paragraph',
+			})
+			const verifiedFull = narrator.verify(withUnmetZ4, def, result, { subject, detail: 'full' })
+			expect(verifiedFull.passed).toBe(true)
+			expect(verifiedFull.values.swaps).toEqual([])
+
+			const rateDef = createQuantitativeDefinition('rate', 'Wind rating', [
+				createFactorGroup('wind-base', 'sum', [
+					createLookupFactor('zone-rate', 'zone', { 'Zone 1': 1.22 }, { name: 'Wind zone rate' }),
+				]),
+			])
+			const rateRes = quantReasoner.reason(subject, rateDef)
+			const rateProse = renderProse(narrator.narrate(rateDef, rateRes), narrator, {
+				detail: 'reasons',
+				layout: 'paragraph',
+			})
+			const rateVerified = narrator.verify(rateProse, rateDef, rateRes, { subject })
+			expect(rateVerified.passed).toBe(true)
+			expect(rateVerified.values.swaps).toEqual([])
+
+			// Planted negative controls: bare wrong number or wrong zone assertion must fail
+			const bareNumSwap = narrator.verify(
+				'Deductible review holds because Wind zone is 4.',
+				def,
+				result,
+				{ subject },
+			)
+			expect(bareNumSwap.passed).toBe(false)
+			expect(bareNumSwap.values.swaps).toContainEqual({
+				field: 'zone',
+				expected: 'Zone 1',
+				actual: 4,
+				peer: 'protection',
+			})
+
+			const bareZoneSwap = narrator.verify(
+				'Deductible review holds because Wind zone is Zone 2, which is one of Zone 1, Zone 2, or Zone 3.',
+				def,
+				result,
+				{ subject },
+			)
+			expect(bareZoneSwap.passed).toBe(false)
+			expect(bareZoneSwap.values.swaps).toContainEqual({
+				field: 'zone',
+				expected: 'Zone 1',
+				actual: 2,
+			})
+		})
+
+		it('distinguishes parent program name from child eligibility/rating prefix names in polarity', () => {
+			const qualRule = createRule(
+				'deductible',
+				[createAtom('zone', 'equals', 'Zone 1')],
+				createAtom('deductible', 'equals', true),
+				{ name: 'Deductible' },
+			)
+			const qualification: FamilyQualification = {
+				id: 'as207-qual',
+				name: 'AS207 eligibility',
+				passes: [createLogicalDefinition('p', 'Pass', [qualRule])],
+			}
+			const rating: FamilyRating = {
+				id: 'as207-rate',
+				name: 'AS207 rating',
+				lines: [
+					{
+						id: 'wind',
+						name: 'Wind',
+						rate: createQuantitativeDefinition('wind-ws', 'Wind', [
+							createFactorGroup('base', 'sum', [
+								createStaticFactor('flat', 1.46, { name: 'Base rate' }),
+							]),
+						]),
+					},
+				],
+			}
+			const program: FamilyProgram = {
+				id: 'as207',
+				name: 'AS207',
+				qualification,
+				rating,
+			}
+			const qualResult: FamilyQualificationResult = {
+				id: 'as207-qual',
+				name: 'AS207 eligibility',
+				eligibility: 'eligible',
+				scopes: {},
+				findings: [
+					{
+						id: 'f1',
+						rule: 'deductible',
+						pass: 'p',
+						effect: 'condition',
+						state: 'met',
+						message: ['Minimum 5% Wind/Hail deductible'],
+						checks: [
+							{
+								check: { field: 'zone', operator: 'equals', value: 'Zone 1' },
+								state: 'met',
+								actual: 'Zone 1',
+							},
+						],
+					},
+				],
+				derivations: [],
+				success: true,
+				refusals: [],
+				faults: [],
+			}
+			const ratingResult: FamilyRatingResult = {
+				lines: [
+					{
+						id: 'wind',
+						name: 'Wind',
+						amount: 1.46,
+						worksheet: {
+							success: true,
+							value: 1.46,
+							groups: [
+								{
+									id: 'base',
+									applied: true,
+									value: 1.46,
+									factors: [
+										{
+											id: 'flat',
+											applied: true,
+											raw: 1.46,
+											actual: 1.46,
+											fallback: false,
+											checks: [],
+										},
+									],
+								},
+							],
+							refusals: [],
+							faults: [],
+						},
+					},
+				],
+				total: 1.46,
+				success: true,
+				refusals: [],
+				faults: [],
+			}
+			const programResult: FamilyProgramResult = {
+				id: 'as207',
+				name: 'AS207',
+				eligibility: 'eligible',
+				status: 'conditional',
+				qualification: qualResult,
+				rating: ratingResult,
+				determinations: [],
+				success: true,
+				refusals: [],
+				faults: [],
+			}
+			const glossary: Glossary = {
+				labels: { zone: 'Wind zone' },
+				units: { as207: 'money', 'as207-rate': 'money', wind: 'money' },
+				formats: { money: { style: 'currency', currency: 'USD', minimumFractionDigits: 3 } },
+			}
+			const narrator = new Narrator({ glossary })
+			const subject = { zone: 'Zone 1' }
+			const prose = renderProse(narrator.narrate(program, programResult), narrator, {
+				detail: 'reasons',
+				layout: 'paragraph',
+			})
+			const verified = narrator.verify(prose, program, programResult, { subject })
+			expect(verified.passed).toBe(true)
+			expect(verified.polarity).toBe('matched')
+
+			// Planted negative controls
+			const contradiction = narrator.verify(
+				'AS207 is eligible. AS207 eligibility is eligible.',
+				program,
+				programResult,
+				{ subject },
+			)
+			expect(contradiction.passed).toBe(false)
+			expect(contradiction.polarity).not.toBe('matched')
+
+			const missingParent = narrator.verify(
+				'AS207 eligibility is eligible.',
+				program,
+				programResult,
+				{ subject },
+			)
+			expect(missingParent.passed).toBe(false)
+			expect(missingParent.polarity).toBe('missing')
+
+			const cleanEligibleResult: FamilyProgramResult = {
+				...programResult,
+				status: 'eligible',
+			}
+			const missingCleanParent = narrator.verify(
+				'AS207 eligibility is eligible.',
+				program,
+				cleanEligibleResult,
+				{ subject },
+			)
+			expect(missingCleanParent.passed).toBe(false)
+			expect(missingCleanParent.polarity).toBe('missing')
+		})
+
+		it('accepts authored finding ruling text under detail full while keeping non-authored rules strict', () => {
+			const qualification: FamilyQualification = {
+				id: 'or-qual',
+				name: 'Old Republic eligibility',
+				passes: [
+					createLogicalDefinition('p', 'Exclusions', [
+						createRule(
+							'tobacco',
+							[createAtom('occupancy', 'equals', 'Tobacco Product')],
+							createAtom('excluded', 'equals', true),
+							{ name: 'Tobacco exclusion' },
+						),
+						createRule(
+							'cargo-rule',
+							[createAtom('cargoClass', 'equals', 'standard')],
+							createAtom('cargoOk', 'equals', true),
+							{ name: 'Cargo class' },
+						),
+					]),
+				],
+			}
+			const qualResult: FamilyQualificationResult = {
+				id: 'or-qual',
+				name: 'Old Republic eligibility',
+				eligibility: 'ineligible',
+				scopes: {},
+				findings: [
+					{
+						id: 'f-tobacco',
+						rule: 'tobacco',
+						pass: 'p',
+						effect: 'restriction',
+						state: 'met',
+						message: [
+							'Tobacco Products including E-Cigarette and Vape Manufacturers/Distributors or Specialty Retail Shops are excluded',
+						],
+						checks: [
+							{
+								check: { field: 'occupancy', operator: 'equals', value: 'Tobacco Product' },
+								state: 'met',
+								actual: 'Tobacco Product',
+							},
+						],
+					},
+					{
+						id: 'f-cargo',
+						rule: 'cargo-rule',
+						pass: 'p',
+						effect: 'restriction',
+						state: 'unmet',
+						checks: [
+							{
+								check: { field: 'cargoClass', operator: 'equals', value: 'standard' },
+								state: 'unmet',
+								actual: 'hazardous',
+							},
+						],
+					},
+				],
+				derivations: [],
+				success: true,
+				refusals: [],
+				faults: [],
+			}
+			const glossary: Glossary = {
+				labels: { occupancy: 'Occupancy type', cargoClass: 'Cargo class' },
+			}
+			const narrator = new Narrator({ glossary })
+			const subject = { occupancy: 'Tobacco Product', cargoClass: 'hazardous' }
+			const fullAccount = renderAccount(narrator.narrate(qualification, qualResult), {
+				detail: 'full',
+			})
+			const fullProse = renderProse(narrator.narrate(qualification, qualResult), narrator, {
+				detail: 'full',
+				layout: 'paragraph',
+			})
+
+			const accountVerify = narrator.verify(fullAccount, qualification, qualResult, {
+				subject,
+				detail: 'full',
+				strict: true,
+			})
+			expect(accountVerify.passed).toBe(true)
+			expect(accountVerify.values.missing).toEqual([])
+
+			const proseVerify = narrator.verify(fullProse, qualification, qualResult, {
+				subject,
+				detail: 'full',
+				strict: true,
+			})
+			expect(proseVerify.passed).toBe(true)
+			expect(proseVerify.values.missing).toEqual([])
+
+			// Planted negative controls: dropped authored ruling text fails detail: 'full'
+			const droppedAuthored = fullAccount
+				.split('\n')
+				.filter((line) => !line.includes('Tobacco Products'))
+				.join('\n')
+			const droppedAuthoredVerify = narrator.verify(droppedAuthored, qualification, qualResult, {
+				subject,
+				detail: 'full',
+			})
+			expect(droppedAuthoredVerify.passed).toBe(false)
+			expect(droppedAuthoredVerify.values.missing).toContain('tobacco')
+
+			// Non-authored rule reduced to field mention only still fails detail: 'full'
+			const fieldOnlyCargo = fullAccount
+				.split('\n')
+				.map((line) =>
+					line.includes('Cargo class does not apply') ? '  Note: Cargo class is hazardous' : line,
+				)
+				.join('\n')
+			const fieldOnlyVerify = narrator.verify(fieldOnlyCargo, qualification, qualResult, {
+				subject,
+				detail: 'full',
+			})
+			expect(fieldOnlyVerify.passed).toBe(false)
+			expect(fieldOnlyVerify.values.missing).toContain('cargo-rule')
+		})
+
+		it('demotes line and slot requirements under detail line while keeping totals, swaps, and comparisons strict', () => {
+			const qualification: FamilyQualification = {
+				id: 'as040-qual',
+				name: 'AS040 eligibility',
+				passes: [
+					createLogicalDefinition('p', 'Exclusions', [
+						createRule(
+							'worth',
+							[createAtom('valuation', 'equals', 'RCV'), createAtom('worth', 'below', 125)],
+							createAtom('excluded', 'equals', true),
+							{ name: 'RCV valuation' },
+						),
+					]),
+				],
+			}
+			const qualResult: FamilyQualificationResult = {
+				id: 'as040-qual',
+				name: 'AS040 eligibility',
+				eligibility: 'ineligible',
+				scopes: {},
+				findings: [
+					{
+						id: 'f-worth',
+						rule: 'worth',
+						pass: 'p',
+						effect: 'restriction',
+						state: 'met',
+						message: ['Minimum building valuation is $125/sq ft for RCV'],
+						checks: [
+							{
+								check: { field: 'valuation', operator: 'equals', value: 'RCV' },
+								state: 'met',
+								actual: 'RCV',
+							},
+							{
+								check: { field: 'worth', operator: 'below', value: 125 },
+								state: 'met',
+								actual: 90,
+							},
+						],
+					},
+				],
+				derivations: [],
+				success: true,
+				refusals: [],
+				faults: [],
+			}
+			const glossary: Glossary = {
+				labels: { valuation: 'Valuation method', worth: 'Building valuation per sq ft' },
+				units: { worth: 'money', rate: 'money' },
+				formats: { money: { style: 'currency', currency: 'USD' } },
+			}
+			const narrator = new Narrator({ glossary })
+			const subject = { valuation: 'RCV', worth: 90 }
+			const lineProse = renderProse(narrator.narrate(qualification, qualResult), narrator, {
+				detail: 'line',
+				layout: 'sentence',
+			})
+			const lineVerified = narrator.verify(lineProse, qualification, qualResult, {
+				subject,
+				detail: 'line',
+			})
+			expect(lineVerified.passed).toBe(true)
+			expect(lineVerified.values.missing).toEqual([])
+			expect(lineVerified.labels).toEqual([])
+
+			// Refused rating under detail: 'line' passes without demanding blocked field check lines
+			const ratingDef: FamilyRating = {
+				id: 'as550-rate',
+				name: 'AS550 rating',
+				lines: [
+					{
+						id: 'wind',
+						name: 'Wind',
+						rate: createQuantitativeDefinition('wind-ws', 'Wind', [
+							createFactorGroup('base', 'sum', [
+								createFieldFactor('zone-rate', 'basis', { name: 'Wind zone rate' }),
+							]),
+						]),
+					},
+				],
+			}
+			const refusedRatingResult: FamilyRatingResult = {
+				lines: [
+					{
+						id: 'wind',
+						name: 'Wind',
+						worksheet: {
+							value: null,
+							success: false,
+							groups: [],
+							refusals: [
+								{
+									cause: 'required',
+									path: ['basis'],
+									group: 'base',
+									factor: 'zone-rate',
+									field: 'basis',
+								},
+							],
+							faults: [],
+						},
+					},
+				],
+				success: false,
+				refusals: [
+					{
+						cause: 'required',
+						path: ['wind'],
+						group: 'base',
+						factor: 'zone-rate',
+						field: 'basis',
+					},
+				],
+				faults: [],
+			}
+			const refusedLineProse = renderProse(
+				narrator.narrate(ratingDef, refusedRatingResult),
+				narrator,
+				{ detail: 'line', layout: 'sentence' },
+			)
+			const refusedVerified = narrator.verify(refusedLineProse, ratingDef, refusedRatingResult, {
+				subject: { windBlocked: true },
+				detail: 'line',
+			})
+			expect(refusedVerified.passed).toBe(true)
+			expect(refusedVerified.values.missing).toEqual([])
+			expect(refusedVerified.labels).toEqual([])
+
+			// Planted negative controls under detail: 'line'
+			const quantReasoner = createQuantitativeReasoner()
+			const quantDef = createQuantitativeDefinition('rate', 'AS207 rating', [
+				createFactorGroup('g', 'sum', [createStaticFactor('f', 1.46, { name: 'Base' })]),
+			])
+			const quantRes = quantReasoner.reason({}, quantDef)
+			const missingTotalLine = narrator.verify('AS207 rating comes to.', quantDef, quantRes, {
+				detail: 'line',
+			})
+			expect(missingTotalLine.passed).toBe(false)
+			expect(missingTotalLine.polarity).toBe('missing')
+			expect(missingTotalLine.values.missing).toContain('rate')
+
+			const wrongNumberLine = narrator.verify(
+				'AS040 eligibility is not eligible, because Minimum building valuation is $999 per sq ft for RCV.',
+				qualification,
+				qualResult,
+				{ subject, detail: 'line' },
+			)
+			expect(wrongNumberLine.passed).toBe(false)
+			expect(wrongNumberLine.values.unexpected).toContain(999)
+
+			const ageDef = createLogicalDefinition('grant', 'Loan review', [
+				createRule(
+					'age-rule',
+					[createAtom('age', 'from', 21)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Age policy' },
+				),
+			])
+			const ageReasoner = createLogicalReasoner()
+			const ageSubject = { age: 25 }
+			const ageRes = ageReasoner.reason(ageSubject, ageDef)
+			const ageNarrator = new Narrator({ glossary: { labels: { age: 'Applicant age' } } })
+			const wrongAgeLine = ageNarrator.verify(
+				'Loan review applies because Applicant age is 15.',
+				ageDef,
+				ageRes,
+				{ subject: ageSubject, detail: 'line' },
+			)
+			expect(wrongAgeLine.passed).toBe(false)
+			expect(wrongAgeLine.values.swaps).toContainEqual({
+				field: 'age',
+				expected: 25,
+				actual: 15,
+			})
+
+			const wrongComparisonLine = ageNarrator.verify(
+				'Loan review applies because Applicant age is less than 21.',
+				ageDef,
+				ageRes,
+				{ subject: ageSubject, detail: 'line' },
+			)
+			expect(wrongComparisonLine.passed).toBe(false)
+			expect(wrongComparisonLine.comparisons).toContain('age')
 		})
 	})
 })

@@ -1427,6 +1427,10 @@ export const READBACK_VERDICT_MASK_LINK_PATTERN =
 /** Holds the pattern matching a fault constraint lead-in (`must be` or `must have`) excluded from swap binding. */
 export const READBACK_CONSTRAINT_GAP_PATTERN = /^\s*\bmust\s+(?:be|have)\b/i
 
+/** Holds the pattern matching membership or comparison cues separating a field anchor from an expected string value. */
+export const READBACK_MEMBERSHIP_GAP_PATTERN =
+	/\b(?:one\s+of|among|listed|not\s+in|in|outside|between|from|to|either|neither|not)\b/i
+
 /**
  * Holds the pattern matching subordinating conjunctions that delimit local subrule verdict scopes
  * inside one read-back clause.

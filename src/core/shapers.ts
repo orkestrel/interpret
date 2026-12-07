@@ -94,11 +94,11 @@ export const fieldStandingShape: ContractShape = objectShape({
 	gain: numberShape({ min: 0, integer: true }),
 })
 
-/** Describes a number `scanNumbers` read. */
+/** Describes a number `scanNumbers` read with non-negative integer positions and indices. */
 export const readNumberShape: ContractShape = objectShape({
 	raw: stringShape(),
-	start: numberShape(),
-	end: numberShape(),
+	start: numberShape({ min: 0, integer: true }),
+	end: numberShape({ min: 0, integer: true }),
 	value: optionalShape(numberShape()),
 	unreadable: optionalShape(literalShape(NUMBER_UNREADABLE_REASONS)),
 	foreign: optionalShape(literalShape(NUMBER_FOREIGN_KINDS)),
@@ -120,8 +120,8 @@ export const readNumberShape: ContractShape = objectShape({
 	unit: optionalShape(stringShape()),
 	dimension: optionalShape(literalShape(QUANTITY_DIMENSIONS)),
 	bound: optionalShape(quantityBoundShape),
-	sentence: numberShape(),
-	segment: numberShape(),
+	sentence: numberShape({ min: 0, integer: true }),
+	segment: numberShape({ min: 0, integer: true }),
 })
 
 /** Describes one refusal record with structurally valid, unordered nonnegative integer positions. */
@@ -180,9 +180,9 @@ export const entityRuleShape: ContractShape = unionShape(
  */
 export function createRecipeShape(): ContractShape {
 	return objectShape({
-		id: stringShape(),
-		name: stringShape(),
-		domain: stringShape(),
+		id: stringShape({ min: 1 }),
+		name: stringShape({ min: 1 }),
+		domain: stringShape({ min: 1 }),
 		intents: arrayShape(stringShape()),
 		keywords: optionalShape(arrayShape(stringShape())),
 		mappings: arrayShape(entityRuleShape),

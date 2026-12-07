@@ -13,7 +13,7 @@ import {
 	createLogicalReasoner,
 	createRule,
 } from '@orkestrel/reason'
-import { captureError } from '@orkestrel/test'
+import { captureError, invokeUnchecked } from '@orkestrel/test'
 import {
 	assignEntities,
 	compileEntities,
@@ -21,6 +21,7 @@ import {
 	INTERPRET_TEXT_LIMIT,
 	isInterpretError,
 	isReadbackResult,
+	matchesCleanSubject,
 	NARRATOR_REGISTERS,
 	NUMBER_REFUSAL_LIMIT,
 	quantityBoundShape,
@@ -2054,5 +2055,114 @@ describe('compileEntities — Wave 3C units, Law G, bounds, repairs, and discret
 			[],
 		)
 		expect(compileEntities([], twoBools, 'yes', twoBoolShape).entities).toEqual([])
+	})
+})
+
+describe('matchesCleanSubject', () => {
+	const definition = createLogicalDefinition('loan', 'Loan', [
+		createRule(
+			'ok',
+			[createAtom('age', 'from', 18), createAtom('amount', 'to', 100000)],
+			createAtom('ok', 'equals', true),
+		),
+	])
+	const loanRecipe = {
+		id: 'loan',
+		name: 'Loan',
+		domain: 'loans',
+		intents: ['check'],
+		mappings: [
+			{ entity: 'age', aliases: ['applicant age'], field: 'age' },
+			{ entity: 'amount', aliases: ['loan amount'], field: 'amount' },
+			{
+				entity: 'tier',
+				aliases: ['plan tier'],
+				field: 'tier',
+				values: [
+					{ value: 'gold', aliases: ['gold'] },
+					{ value: 'silver', aliases: ['silver'] },
+				],
+			},
+			{
+				entity: 'clearance',
+				aliases: [],
+				field: 'clearance',
+				values: [
+					{ value: true, aliases: ['yes', 'granted'] },
+					{ value: false, aliases: ['no', 'denied'] },
+				],
+			},
+		],
+		computations: [],
+		definition,
+		shape: objectShape({
+			age: numberShape(),
+			amount: numberShape(),
+			tier: optionalShape(stringShape(), { default: 'silver' }),
+			clearance: optionalShape(booleanShape(), { default: false }),
+		}),
+	}
+
+	it('accepts clean key:value, key=value, comma-thousands, multiline, semicolon, discrete values, and optional defaults', () => {
+		expect(matchesCleanSubject('age: 25, amount: $50,000', loanRecipe)).toBe(true)
+		expect(matchesCleanSubject('age = 25; amount = $50,000', loanRecipe)).toBe(true)
+		expect(
+			matchesCleanSubject(
+				'applicant age: 25\nloan amount: $50,000\ntier: gold\nclearance: granted',
+				loanRecipe,
+			),
+		).toBe(true)
+		expect(
+			matchesCleanSubject(
+				'age: 25; amount: $50,000; plan tier = silver; clearance = yes',
+				loanRecipe,
+			),
+		).toBe(true)
+	})
+
+	it('rejects prose, hedged/negated/range/unreadable numbers, punctuation, missing required fields, unknown keys, duplicate bindings, repairs, over-limit text, and malformed recipes', () => {
+		expect(matchesCleanSubject('', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('   ', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('My age is 25 and amount is 50000', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: about 25, amount: $50,000', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: not 25, amount: $50,000', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: 20 to 30, amount: $50,000', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: twelve fifty, amount: $50,000', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: 25, amount: €50000', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: 25?, amount: $50,000', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: 25!, amount: $50,000', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: 25. Next, amount: $50,000', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: 25', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: 25, amount: $50,000, unknown: 10', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: 25, age: 30, amount: $50,000', loanRecipe)).toBe(false)
+		expect(matchesCleanSubject('age: 25, applicant age: 30, amount: $50,000', loanRecipe)).toBe(
+			false,
+		)
+		expect(
+			matchesCleanSubject('shared: 25, amount: 50000', {
+				...loanRecipe,
+				mappings: [
+					{ entity: 'age', aliases: ['shared'], field: 'age' },
+					{ entity: 'amount', aliases: ['shared'], field: 'amount' },
+				],
+			}),
+		).toBe(false)
+		expect(
+			matchesCleanSubject('age: 25', {
+				...loanRecipe,
+				mappings: [{ entity: 'age', aliases: [], field: 'age' }],
+				shape: objectShape({ age: stringShape() }),
+			}),
+		).toBe(false)
+		expect(matchesCleanSubject(`age: ${'1'.repeat(INTERPRET_TEXT_LIMIT)}`, loanRecipe)).toBe(false)
+		expect(invokeUnchecked(null, matchesCleanSubject, ['age: 25', { id: 'bad' }])).toBe(false)
+		expect(invokeUnchecked(null, matchesCleanSubject, [42, loanRecipe])).toBe(false)
+		expect(
+			matchesCleanSubject('age: 25', {
+				...loanRecipe,
+				mappings: [{ entity: 'age', aliases: [], field: 'age' }],
+				shape: objectShape({ age: numberShape(), bad: numberShape() }),
+			}),
+		).toBe(false)
 	})
 })

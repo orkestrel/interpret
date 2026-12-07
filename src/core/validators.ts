@@ -57,6 +57,7 @@ import type {
 	ReadbackResult,
 	ReadbackRole,
 	ReadbackScope,
+	ReadNumber,
 	RuleSense,
 	StageFailure,
 	StageRecord,
@@ -74,6 +75,7 @@ import {
 	isFiniteNumber,
 	isFunction,
 	isJSONValue,
+	isNonEmptyString,
 	isNumber,
 	isNonNegativeInteger,
 	isObject,
@@ -109,6 +111,7 @@ import {
 	INTERPRET_ERROR_CODES,
 	INTERPRET_STAGES,
 	NARRATOR_REGISTERS,
+	NUMBER_FOREIGN_KINDS,
 	PROSE_KEYS,
 	PROSE_LAYOUTS,
 	PROSE_RELATIONS,
@@ -449,9 +452,9 @@ export function isComputedField(value: unknown): value is ComputedField {
 export function isRecipe(value: unknown): value is Recipe {
 	return recordOf(
 		{
-			id: isString,
-			name: isString,
-			domain: isString,
+			id: isNonEmptyString,
+			name: isNonEmptyString,
+			domain: isNonEmptyString,
 			intents: arrayOf(isString),
 			keywords: arrayOf(isString),
 			mappings: arrayOf(isEntityRule),
@@ -460,6 +463,79 @@ export function isRecipe(value: unknown): value is Recipe {
 			shape: isContractShape,
 		},
 		['keywords'],
+	)(value)
+}
+
+/**
+ * Determines whether a value is an exact {@link ReadNumber} record with ordered non-negative integer offsets.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a well-formed read-number record with `start <= end`; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isReadNumber } from '@orkestrel/interpret'
+ *
+ * isReadNumber({ raw: '25', start: 0, end: 2, value: 25, sentence: 0, segment: 0 }) // true
+ * isReadNumber({ raw: '25', start: 2, end: 0, sentence: 0, segment: 0 }) // false
+ * ```
+ */
+export function isReadNumber(value: unknown): value is ReadNumber {
+	return whereOf(
+		recordOf(
+			{
+				raw: isString,
+				start: isNonNegativeInteger,
+				end: isNonNegativeInteger,
+				value: isFiniteNumber,
+				unreadable: literalOf(NUMBER_UNREADABLE_REASONS),
+				foreign: literalOf(NUMBER_FOREIGN_KINDS),
+				money: isBoolean,
+				percent: isBoolean,
+				scaled: isBoolean,
+				word: isBoolean,
+				hedged: isBoolean,
+				suspect: isBoolean,
+				changed: isBoolean,
+				composite: isBoolean,
+				loose: isBoolean,
+				magnitude: isBoolean,
+				weak: isBoolean,
+				tail: isBoolean,
+				yearish: isBoolean,
+				phone: isBoolean,
+				reference: isString,
+				unit: isString,
+				dimension: isQuantityDimension,
+				bound: isQuantityBound,
+				sentence: isNonNegativeInteger,
+				segment: isNonNegativeInteger,
+			},
+			[
+				'value',
+				'unreadable',
+				'foreign',
+				'money',
+				'percent',
+				'scaled',
+				'word',
+				'hedged',
+				'suspect',
+				'changed',
+				'composite',
+				'loose',
+				'magnitude',
+				'weak',
+				'tail',
+				'yearish',
+				'phone',
+				'reference',
+				'unit',
+				'dimension',
+				'bound',
+			],
+		),
+		(entry): entry is ReadNumber => entry.start <= entry.end,
 	)(value)
 }
 

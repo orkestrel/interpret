@@ -65,6 +65,7 @@ import {
 	isQuantityDimension,
 	isReadbackResult,
 	isReadbackScalar,
+	isReadNumber,
 	isIntent,
 	isInterpretation,
 	isLexiconInput,
@@ -644,6 +645,12 @@ describe('isEntityRule', () => {
 		expect(isEntityRule(clean)).toBe(true)
 	})
 
+	it('rejects a recipe with an empty id, name, or domain', () => {
+		expect(isRecipe(buildInterpretRecipe({ id: '' }))).toBe(false)
+		expect(isRecipe(buildInterpretRecipe({ name: '' }))).toBe(false)
+		expect(isRecipe(buildInterpretRecipe({ domain: '' }))).toBe(false)
+	})
+
 	it('rejects a hostile-prototype record carrying a stray OWN __proto__ key', () => {
 		const hostile: Record<string, unknown> = Object.create(null)
 		hostile.entity = 'age'
@@ -730,6 +737,12 @@ describe('isRecipe', () => {
 		])
 		const recipe = buildInterpretRecipe({ id: 't2', name: 'Two', definition })
 		expect(isRecipe(recipe)).toBe(true)
+	})
+
+	it('rejects a recipe with an empty id, name, or domain', () => {
+		expect(isRecipe(buildInterpretRecipe({ id: '' }))).toBe(false)
+		expect(isRecipe(buildInterpretRecipe({ name: '' }))).toBe(false)
+		expect(isRecipe(buildInterpretRecipe({ domain: '' }))).toBe(false)
 	})
 
 	it('rejects a hostile-prototype record carrying a stray OWN __proto__ key', () => {
@@ -1586,6 +1599,61 @@ describe('Wave 3A structural and interface guards', () => {
 			expect(isEntityValue(hostile)).toBe(false)
 			expect(isFieldStatus(hostile)).toBe(false)
 			expect(isFieldStanding(hostile)).toBe(false)
+		}
+	})
+})
+
+describe('isReadNumber', () => {
+	it('accepts valid read numbers with optional bound, unreadable, foreign, and boolean flags', () => {
+		const base = { raw: '25', start: 0, end: 2, sentence: 0, segment: 0 }
+		expect(isReadNumber(base)).toBe(true)
+		expect(
+			isReadNumber({
+				...base,
+				value: 25,
+				money: true,
+				percent: false,
+				scaled: false,
+				word: false,
+				hedged: false,
+				suspect: false,
+				changed: false,
+				composite: false,
+				loose: false,
+				magnitude: false,
+				weak: false,
+				tail: false,
+				yearish: false,
+				phone: false,
+				reference: 'acct',
+				unit: 'usd',
+				dimension: 'currency',
+				bound: { relation: 'between', minimum: 10, maximum: 50 },
+			}),
+		).toBe(true)
+		expect(isReadNumber({ ...base, unreadable: 'range' })).toBe(true)
+		expect(isReadNumber({ ...base, foreign: 'year' })).toBe(true)
+	})
+
+	it('rejects reversed spans, negative or fractional offsets, extra keys, invalid bounds, and hostile inputs', () => {
+		const base = { raw: '25', start: 0, end: 2, sentence: 0, segment: 0 }
+		expect(isReadNumber({ ...base, start: 3, end: 2 })).toBe(false)
+		expect(isReadNumber({ ...base, start: -1 })).toBe(false)
+		expect(isReadNumber({ ...base, end: 2.5 })).toBe(false)
+		expect(isReadNumber({ ...base, sentence: -1 })).toBe(false)
+		expect(isReadNumber({ ...base, segment: 1.5 })).toBe(false)
+		expect(isReadNumber({ ...base, value: Number.NaN })).toBe(false)
+		expect(isReadNumber({ ...base, unreadable: 'invented' })).toBe(false)
+		expect(isReadNumber({ ...base, foreign: 'invented' })).toBe(false)
+		expect(isReadNumber({ ...base, bound: { relation: 'between', minimum: 20, maximum: 5 } })).toBe(
+			false,
+		)
+		expect(isReadNumber({ ...base, extra: true })).toBe(false)
+		const withNonEnum = { ...base }
+		Object.defineProperty(withNonEnum, 'hidden', { value: 1, enumerable: false })
+		expect(isReadNumber(withNonEnum)).toBe(false)
+		for (const hostile of [...ADVERSARIAL, ...createHostileValues()]) {
+			expect(isReadNumber(hostile)).toBe(false)
 		}
 	})
 })
