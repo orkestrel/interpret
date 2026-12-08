@@ -1,4 +1,11 @@
-import { scanNumbers, readNumbersContract, INTERPRET_TEXT_LIMIT, InterpretError } from '@src/core'
+import {
+	scanNumbers,
+	readNumbersContract,
+	INTERPRET_TEXT_LIMIT,
+	InterpretError,
+	isInterpretError,
+} from '@src/core'
+import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import { ADMITTED_NUMBERS, UNDECLARED_TOKENS, WHOLE_NUMBER_FORMS } from '../../setup.js'
 
@@ -444,5 +451,204 @@ describe('scanNumbers — the contract', () => {
 		})
 		expect(scanNumbers('$500')[0]?.dimension).toBe('currency')
 		expect(scanNumbers('6%')[0]?.dimension).toBe('ratio')
+	})
+})
+
+describe('scanNumbers — declared attached units and signed literals', () => {
+	it('keeps strict defaults unchanged when no options are passed', () => {
+		for (const sample of [
+			'8.4m',
+			'8-hour',
+			'21442kg',
+			'6.5°C',
+			'4.3celsius',
+			'72dB',
+			'450sqm',
+			'-0.8',
+			'+5',
+		]) {
+			expect(scanNumbers(sample)[0]?.unreadable).toBe('undeclared')
+			expect(scanNumbers(sample)[0]?.value).toBeUndefined()
+		}
+		expect(scanNumbers('8.4 m')[0]?.unreadable).toBe('shorthand')
+	})
+
+	it('admits declared attached units and space-separated shorthand when declared', () => {
+		expect(scanNumbers('8.4m', { units: ['m'] })[0]).toMatchObject({
+			raw: '8.4m',
+			value: 8.4,
+			unit: 'm',
+		})
+		expect(scanNumbers('140m', { units: ['m'] })[0]).toMatchObject({
+			raw: '140m',
+			value: 140,
+			unit: 'm',
+		})
+		expect(scanNumbers('10M', { units: ['m'] })[0]).toMatchObject({
+			raw: '10M',
+			value: 10,
+			unit: 'm',
+		})
+		expect(scanNumbers('8.4 m', { units: ['m'] })[0]).toMatchObject({
+			raw: '8.4 m',
+			value: 8.4,
+			unit: 'm',
+		})
+		expect(scanNumbers('21442kg', { units: ['kg'] })[0]).toMatchObject({
+			raw: '21442kg',
+			value: 21442,
+			unit: 'kg',
+			dimension: 'mass',
+		})
+		expect(scanNumbers('21442kg', { units: ['kilogram'] })[0]).toMatchObject({
+			raw: '21442kg',
+			value: 21442,
+			unit: 'kilogram',
+			dimension: 'mass',
+		})
+		expect(scanNumbers('6.5°C', { units: ['°c'] })[0]).toMatchObject({
+			raw: '6.5°C',
+			value: 6.5,
+			unit: '°c',
+			dimension: 'temperature',
+		})
+		expect(scanNumbers('6.5°C', { units: ['celsius'] })[0]).toMatchObject({
+			raw: '6.5°C',
+			value: 6.5,
+			unit: 'celsius',
+			dimension: 'temperature',
+		})
+		expect(scanNumbers('4.3celsius', { units: ['celsius'] })[0]).toMatchObject({
+			raw: '4.3celsius',
+			value: 4.3,
+			unit: 'celsius',
+			dimension: 'temperature',
+		})
+		expect(scanNumbers('72dB', { units: ['dB'] })[0]).toMatchObject({
+			raw: '72dB',
+			value: 72,
+			unit: 'db',
+		})
+		expect(scanNumbers('450sqm', { units: ['sqm'] })[0]).toMatchObject({
+			raw: '450sqm',
+			value: 450,
+			unit: 'sqm',
+		})
+	})
+
+	it('admits hyphenated declared units and keeps currency scaling intact', () => {
+		const options = { units: ['hour', 'month', 'year', 'meter', 'point', 'm'] }
+		expect(scanNumbers('8-hour', options)[0]).toMatchObject({
+			raw: '8-hour',
+			value: 8,
+			unit: 'hour',
+			dimension: 'duration',
+		})
+		expect(scanNumbers('8-hours', options)[0]).toMatchObject({
+			raw: '8-hours',
+			value: 8,
+			unit: 'hour',
+			dimension: 'duration',
+		})
+		expect(scanNumbers('24-month', options)[0]).toMatchObject({
+			raw: '24-month',
+			value: 24,
+			unit: 'month',
+			dimension: 'duration',
+		})
+		expect(scanNumbers('7-year', options)[0]).toMatchObject({
+			raw: '7-year',
+			value: 7,
+			unit: 'year',
+			dimension: 'duration',
+		})
+		expect(scanNumbers('44-meter', options)[0]).toMatchObject({
+			raw: '44-meter',
+			value: 44,
+			unit: 'meter',
+			dimension: 'length',
+		})
+		expect(scanNumbers('588-point', options)[0]).toMatchObject({
+			raw: '588-point',
+			value: 588,
+			unit: 'point',
+		})
+		expect(scanNumbers('$10M', options)[0]).toMatchObject({
+			raw: '$10M',
+			value: 10_000_000,
+			money: true,
+			scaled: true,
+		})
+		expect(scanNumbers('$10M', options)[0]?.unit).toBeUndefined()
+	})
+
+	it('admits signed literals when signed is true and combines with declared units', () => {
+		expect(scanNumbers('-0.8', { signed: true })[0]).toMatchObject({
+			raw: '-0.8',
+			value: -0.8,
+		})
+		expect(scanNumbers('+5', { signed: true })[0]).toMatchObject({
+			raw: '+5',
+			value: 5,
+		})
+		expect(scanNumbers('-0', { signed: true })[0]?.value).toBe(0)
+		const temp = scanNumbers('-4.5°C', { signed: true, units: ['°c'] })
+		expect(temp[0]).toMatchObject({
+			raw: '-4.5°C',
+			value: -4.5,
+			unit: '°c',
+			dimension: 'temperature',
+		})
+		expect(readNumbersContract.is(temp)).toBe(true)
+	})
+
+	it('leaves singular "figure" readable while marking "six figures" as shorthand', () => {
+		expect(scanNumbers('610 figure')[0]).toMatchObject({
+			raw: '610',
+			value: 610,
+		})
+		expect(scanNumbers('610 figure')[0]?.unreadable).toBeUndefined()
+		expect(scanNumbers('six figures')[0]?.unreadable).toBe('shorthand')
+	})
+
+	it('keeps undeclared forms undeclared even when units and signed are enabled', () => {
+		const options = { units: ['m', 'kg', 'hour'], signed: true }
+		for (const sample of [
+			'6-battery',
+			'555-0142',
+			'12-18',
+			'A12',
+			'3xyz',
+			'3EUR',
+			'5-',
+			'--5',
+			'+-5',
+			'-$5',
+			'$-5',
+		]) {
+			expect(scanNumbers(sample, options)[0]?.unreadable).toBe('undeclared')
+		}
+	})
+
+	it('throws InterpretError(OPTIONS) on malformed NumberScanOptions', () => {
+		const invalidInputs: readonly unknown[] = [
+			null,
+			42,
+			{ extra: true },
+			{ units: 'm' },
+			{ units: [''] },
+			{ units: ['   '] },
+			{ units: ['...'] },
+			{ units: ['a b'] },
+			{ units: ['m2'] },
+			{ units: [42] },
+			{ signed: 'yes' },
+		]
+		for (const input of invalidInputs) {
+			const thrown = captureError(() => {
+				Reflect.apply(scanNumbers, undefined, ['5', input])
+			})
+			expect(isInterpretError(thrown) && thrown.code === 'OPTIONS').toBe(true)
+		}
 	})
 })

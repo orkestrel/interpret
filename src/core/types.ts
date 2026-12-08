@@ -665,9 +665,31 @@ export interface ReadNumber extends TextSpan {
 export type ReaderTokenForm = 'number' | 'word' | 'mark'
 
 /** Represents what the number reader's passes have marked on one token so far. */
-export interface ReaderMarks extends Omit<ReadNumber, 'raw' | 'start' | 'unit'> {
+export interface ReaderMarks extends Omit<ReadNumber, 'raw' | 'start'> {
 	readonly index: number
 	readonly glued?: boolean
+}
+
+/**
+ * Configures optional attached-unit and signed-literal scanning in `scanNumbers`.
+ *
+ * @remarks
+ * `units` declares non-whitespace, digit-free unit strings or symbols that `scanNumbers` admits
+ * when attached directly to a numeric literal (such as `8.4m`, `21442kg`, `6.5°C`, or `8-hour`)
+ * or separated by whitespace for shorthand tokens (`8.4 m`). Default: none.
+ * `signed` admits leading `+` or `-` signs on numeric literals without a currency prefix (such as
+ * `-0.8` or `+5`). Default: `false`.
+ *
+ * @example
+ * ```ts
+ * import type { NumberScanOptions } from '@orkestrel/interpret'
+ *
+ * const options: NumberScanOptions = { units: ['m', 'kg'], signed: true }
+ * ```
+ */
+export interface NumberScanOptions {
+	readonly units?: readonly string[]
+	readonly signed?: boolean
 }
 
 /** Represents a written-out cardinal as far as it has been read. */

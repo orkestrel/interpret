@@ -1,5 +1,6 @@
 import type {
 	CardinalResult,
+	NumberScanOptions,
 	QuantityBound,
 	QuantityDimension,
 	ReaderMarks,
@@ -15,7 +16,7 @@ import {
 	READER_WORDS,
 } from './constants.js'
 import { InterpretError } from './errors.js'
-import { computeScaledDecimal } from './helpers.js'
+import { computeScaledDecimal, resolveNumberScanOptions } from './helpers.js'
 import { parseQuantityUnit } from './parsers.js'
 import { ReaderToken } from './ReaderToken.js'
 
@@ -45,8 +46,13 @@ export class NumberReader {
 	#cardinal: CardinalResult = { value: 0, part: 0, next: 0, last: '', money: false }
 	#matchedOpen: ReadonlySet<number> = new Set()
 	#matchedClose: ReadonlySet<number> = new Set()
+	#units: ReadonlySet<string> = new Set()
+	#signed = false
 
-	read(text: string): readonly ReadNumber[] {
+	read(text: string, options?: NumberScanOptions): readonly ReadNumber[] {
+		const resolved = resolveNumberScanOptions(options)
+		this.#units = resolved.units
+		this.#signed = resolved.signed
 		if (text.length > INTERPRET_TEXT_LIMIT)
 			throw new InterpretError('TEXT_LIMIT', `Text exceeds ${INTERPRET_TEXT_LIMIT} UTF-16 units`)
 		const tokens = this.#annotate(this.#markPairs(this.#mergeNumbers(this.#scan(text))))
@@ -169,7 +175,7 @@ export class NumberReader {
 			const cleanedEndOffset = this.#cleanedEndOffset(run, start, afterPunctEnd, stripClosers)
 			const cleanedRun = run.slice(0, cleanedEndOffset)
 			const whole = source.slice(index, start + cleanedRun.length)
-			if (/\d/.test(whole) && !READER_SHAPES.admitted.test(whole)) {
+			if (/\d/.test(whole) && !this.#matchesAdmittedToken(whole)) {
 				const token = this.#numberToken(whole, index, index + whole.length)
 				token.mark({ unreadable: 'undeclared' })
 				tokens.push(token)
@@ -229,11 +235,16 @@ export class NumberReader {
 	// One digit literal with its currency prefix, percent sign, and attached letters.
 	#readLiteral(source: string, index: number): ReaderTokenInterface | undefined {
 		const currency = this.#shapeAt(READER_SHAPES.currency, source, index)
-		const start = index + (currency?.length ?? 0)
+		const signChar =
+			currency === undefined && this.#signed && (source[index] === '-' || source[index] === '+')
+				? source[index]
+				: undefined
+		const start = index + (currency?.length ?? (signChar === undefined ? 0 : 1))
 		const digits = this.#shapeAt(READER_SHAPES.digit, source, start)
 		if (digits === undefined) return undefined
 		const token = this.#numberToken(digits, index, start + digits.length)
-		token.mark({ value: Number(digits.replace(/,/g, '')) })
+		const rawValue = (signChar === '-' ? -1 : 1) * Number(digits.replace(/,/g, ''))
+		token.mark({ value: rawValue === 0 ? 0 : rawValue })
 		const grouped = /^(?:[ \u202f]+\d{3})+(?=\s|[.,!?;]*(?:\s|$))/.exec(
 			source.slice(token.marks.end),
 		)
@@ -267,20 +278,85 @@ export class NumberReader {
 		return token
 	}
 
+	#matchesDeclaredUnit(suffix: string): string | undefined {
+		if (this.#units.size === 0) return undefined
+		const cleaned = suffix.trim().toLowerCase().replace(/\.+$/u, '')
+		if (cleaned === '') return undefined
+		if (this.#units.has(cleaned)) {
+			return /^[a-z]+$/iu.test(cleaned) ? this.#canon(cleaned) : cleaned
+		}
+		if (/^[a-z]+$/iu.test(cleaned)) {
+			const canon = this.#canon(cleaned)
+			if (this.#units.has(canon)) return canon
+		}
+		const qty = parseQuantityUnit(cleaned)
+		if (qty !== undefined && this.#units.has(qty.unit)) return qty.unit
+		return undefined
+	}
+
+	#matchesAdmittedToken(whole: string): boolean {
+		if (READER_SHAPES.admitted.test(whole)) return true
+		const match =
+			/^(?<sign>[+-])?(?<num>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?<hyphen>-)?(?<suffix>[^\d\s.,!?;()[\]:=/]+)?$/u.exec(
+				whole,
+			)
+		if (match?.groups === undefined) return false
+		const { sign, hyphen, suffix } = match.groups
+		if (sign !== undefined && !this.#signed) return false
+		if (suffix === undefined) return hyphen === undefined
+		if (hyphen === '-' && !/^[\p{L}]+$/u.test(suffix)) return false
+		return this.#matchesDeclaredUnit(suffix) !== undefined
+	}
+
 	// Declared suffixes on a literal that has passed whole-token admission.
 	#readSuffix(source: string, token: ReaderTokenInterface): void {
-		const letters = /^[a-z]+/i.exec(source.slice(token.marks.end))?.[0]
-		if (letters === undefined) return
-		const suffix = letters.toLowerCase()
 		const start = token.marks.end
-		token.mark({ end: start + letters.length })
-		if (suffix === 'ish') token.mark({ hedged: true })
-		else if (READER_WORDS.gluedScales.has(suffix)) {
-			this.#scale(token, this.#own(READER_SCALES.digit, suffix) ?? 1)
-		} else if (suffix === 'm' || suffix === 'mm' || suffix === 'b' || suffix === 'bn') {
-			if (token.marks.money === true) {
+		const tail = this.#close > start ? source.slice(start, this.#close) : source.slice(start)
+		const letters = /^[a-z]+/i.exec(tail)?.[0]
+		if (letters !== undefined) {
+			const suffix = letters.toLowerCase()
+			if (suffix === 'ish') {
+				token.mark({ end: start + letters.length, hedged: true })
+				return
+			}
+			if (READER_WORDS.gluedScales.has(suffix)) {
+				token.mark({ end: start + letters.length })
+				this.#scale(token, this.#own(READER_SCALES.digit, suffix) ?? 1)
+				return
+			}
+			if (
+				token.marks.money === true &&
+				(suffix === 'm' || suffix === 'mm' || suffix === 'b' || suffix === 'bn')
+			) {
+				token.mark({ end: start + letters.length })
 				this.#scale(token, suffix === 'b' || suffix === 'bn' ? 1e9 : 1e6)
-			} else token.mark({ unreadable: 'shorthand' })
+				return
+			}
+		}
+		if (token.marks.money !== true && this.#units.size > 0) {
+			const hyphenated = /^-([\p{L}]+)/u.exec(tail)
+			if (hyphenated?.[1] !== undefined) {
+				const unit = this.#matchesDeclaredUnit(hyphenated[1])
+				if (unit !== undefined) {
+					token.mark({ end: start + hyphenated[0].length, unit })
+					return
+				}
+			}
+			const attached = /^([^\d\s.,!?;()[\]:=/]+)/u.exec(tail)
+			if (attached?.[1] !== undefined) {
+				const unit = this.#matchesDeclaredUnit(attached[1])
+				if (unit !== undefined) {
+					token.mark({ end: start + attached[0].length, unit })
+					return
+				}
+			}
+		}
+		if (letters !== undefined) {
+			const suffix = letters.toLowerCase()
+			token.mark({ end: start + letters.length })
+			if (suffix === 'm' || suffix === 'mm' || suffix === 'b' || suffix === 'bn') {
+				token.mark({ unreadable: 'shorthand' })
+			}
 		}
 	}
 
@@ -300,9 +376,12 @@ export class NumberReader {
 					? ''
 					: String(token.marks.value)
 				: token.raw
+		const negative =
+			token.marks.word !== true && token.marks.value !== undefined && token.marks.value < 0
 		const scaled = computeScaledDecimal(digits, scale)
+		const value = scaled.value === undefined ? undefined : negative ? -scaled.value : scaled.value
 		token.mark({
-			...(scaled.value === undefined ? {} : { value: scaled.value }),
+			...(value === undefined ? {} : { value: value === 0 ? 0 : value }),
 			...(scaled.unreadable === undefined ? {} : { unreadable: scaled.unreadable }),
 			scaled: true,
 		})
@@ -575,7 +654,11 @@ export class NumberReader {
 			if (word === 'grand') token.mark({ money: true })
 		} else if (word === 'm' || word === 'mm' || word === 'b') {
 			if (token.marks.money === true) this.#scale(token, word === 'b' ? 1e9 : 1e6)
-			else if (token.marks.unreadable === undefined) token.mark({ unreadable: 'shorthand' })
+			else {
+				const unit = this.#matchesDeclaredUnit(word)
+				if (unit !== undefined) token.mark({ unit })
+				else if (token.marks.unreadable === undefined) token.mark({ unreadable: 'shorthand' })
+			}
 		} else if (READER_WORDS.dollars.has(word)) token.mark({ money: true })
 		else if (word === 'percent' || word === 'pct' || word === 'percentage') {
 			token.mark({
@@ -590,7 +673,7 @@ export class NumberReader {
 			this.#cursor += 1
 		} else if (READER_WORDS.foreignCurrency.has(next.canon)) {
 			token.mark({ unreadable: 'foreign currency' })
-		} else if (next.canon === 'figure') token.mark({ unreadable: 'shorthand' })
+		} else if (next.lower === 'figures') token.mark({ unreadable: 'shorthand' })
 		else if (
 			word === 'and' &&
 			raw[this.#cursor + 1]?.lower === 'a' &&
@@ -1024,20 +1107,25 @@ export class NumberReader {
 		const unit = tokens[marks.index + 1]
 		const pairUpper = marks.bound?.relation === 'between' ? tokens[marks.index + 2] : undefined
 		const pairUnit = marks.bound?.relation === 'between' ? tokens[marks.index + 3] : undefined
+		const resolvedUnit =
+			marks.unit ??
+			(unit !== undefined && READER_WORDS.generalUnits.has(unit.canon) ? unit.canon : undefined)
 		const unitDimension: QuantityDimension | undefined =
 			marks.money === true
 				? 'currency'
 				: marks.percent === true
 					? 'ratio'
-					: unit?.form === 'word'
-						? parseQuantityUnit(unit.raw)?.dimension
-						: pairUpper?.marks.money === true
-							? 'currency'
-							: pairUpper?.marks.percent === true
-								? 'ratio'
-								: pairUnit?.form === 'word'
-									? parseQuantityUnit(pairUnit.raw)?.dimension
-									: undefined
+					: marks.unit !== undefined
+						? parseQuantityUnit(marks.unit)?.dimension
+						: unit?.form === 'word'
+							? parseQuantityUnit(unit.raw)?.dimension
+							: pairUpper?.marks.money === true
+								? 'currency'
+								: pairUpper?.marks.percent === true
+									? 'ratio'
+									: pairUnit?.form === 'word'
+										? parseQuantityUnit(pairUnit.raw)?.dimension
+										: undefined
 		// A value past what a number holds exactly is not read, whatever its digits say.
 		const exact = marks.value !== undefined && Number.isSafeInteger(Math.trunc(marks.value))
 		return {
@@ -1068,9 +1156,7 @@ export class NumberReader {
 			...(marks.yearish === true ? { yearish: true } : {}),
 			...(marks.phone === true ? { phone: true } : {}),
 			...(marks.reference === undefined ? {} : { reference: marks.reference }),
-			...(unit !== undefined && READER_WORDS.generalUnits.has(unit.canon)
-				? { unit: unit.canon }
-				: {}),
+			...(resolvedUnit === undefined ? {} : { unit: resolvedUnit }),
 			...(unitDimension === undefined ? {} : { dimension: unitDimension }),
 			...(marks.bound === undefined ? {} : { bound: marks.bound }),
 			sentence: marks.sentence,

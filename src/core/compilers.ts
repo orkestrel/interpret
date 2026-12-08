@@ -6,6 +6,7 @@ import type {
 	EntityCompilation,
 	EntityRule,
 	FamilyResult,
+	NumberScanOptions,
 	ReadNumber,
 	ReadbackOptions,
 	ReadbackResult,
@@ -143,8 +144,9 @@ export function compileEntities(
  * Fractions join plain numbers only; a fraction after a scaled number is unreadable.
  *
  * @param text - The text to read
+ * @param options - Optional attached-unit and signed-literal scanning settings
  * @returns Every number, in the order written
- * @throws {@link InterpretError} with `TEXT_LIMIT` above {@link INTERPRET_TEXT_LIMIT} UTF-16 units.
+ * @throws {@link InterpretError} with `OPTIONS` on malformed options or `TEXT_LIMIT` above {@link INTERPRET_TEXT_LIMIT} UTF-16 units.
  *
  * @example
  * ```ts
@@ -153,10 +155,11 @@ export function compileEntities(
  * scanNumbers('$75k at 6%').map((number) => number.value) // [75000, 6]
  * scanNumbers('twelve fifty')[0]?.unreadable               // 'spoken'
  * scanNumbers('call 555-0142')[0]?.unreadable              // 'undeclared'
+ * scanNumbers('8.4m and -0.8', { units: ['m'], signed: true }).map((number) => number.value) // [8.4, -0.8]
  * ```
  */
-export function scanNumbers(text: string): readonly ReadNumber[] {
-	return new NumberReader().read(text)
+export function scanNumbers(text: string, options?: NumberScanOptions): readonly ReadNumber[] {
+	return new NumberReader().read(text, options)
 }
 
 /**

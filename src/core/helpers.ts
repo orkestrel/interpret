@@ -74,6 +74,7 @@ import type {
 	NarratorVerifyOptions,
 	NormalizerInterface,
 	NormalizerOptions,
+	NumberScanOptions,
 	ProseOptions,
 	ProseRelation,
 	QuantityPart,
@@ -2369,6 +2370,33 @@ export function resolveProseOptions(options?: ProseOptions) {
 		},
 		{ door: 'renderProse', refuse: (fault) => buildOptionError(fault) },
 	)
+}
+
+/** Resolves and validates `NumberScanOptions` for `scanNumbers`. */
+export function resolveNumberScanOptions(options?: NumberScanOptions): {
+	readonly units: ReadonlySet<string>
+	readonly signed: boolean
+} {
+	const raw = resolveOptionFields(
+		options,
+		{
+			units: optionalOption(
+				arrayOf((value): value is string => {
+					if (!isString(value)) return false
+					const trimmed = value.trim()
+					if (!/^\S+$/u.test(trimmed) || /\d/u.test(trimmed)) return false
+					return trimmed.toLowerCase().replace(/\.+$/u, '').length > 0
+				}),
+			),
+			signed: defaultOption(isBoolean, false),
+		},
+		{ door: 'scanNumbers', refuse: (fault) => buildOptionError(fault, true) },
+	)
+	const normalized = (raw.units ?? []).map((item) => item.trim().toLowerCase().replace(/\.+$/u, ''))
+	return Object.freeze({
+		units: Object.freeze(new Set(normalized)),
+		signed: raw.signed,
+	})
 }
 
 /** Resolves and validates `ReadbackOptions` for `scanAccountNarration`. */
