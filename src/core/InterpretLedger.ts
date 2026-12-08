@@ -1,19 +1,39 @@
-import type { Entity, InterpretContextInterface, Interpretation, Recipe } from './types.js'
+import type {
+	Entity,
+	InterpretLedgerEntry,
+	InterpretLedgerInterface,
+	InterpretLedgerOptions,
+	InterpretLedgerSnapshot,
+	Interpretation,
+	Recipe,
+} from './types.js'
+import {
+	isArray,
+	isString,
+	optionalOption,
+	parseJSON,
+	pickDefined,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { formatField } from '@orkestrel/reason'
-import { CONFIDENCE_CARRIED } from './constants.js'
-import { findEntityField } from './helpers.js'
+import { CONFIDENCE_CARRIED, CONTESTED_REFUSAL_REASONS } from './constants.js'
+import { buildOptionError, findEntityField } from './helpers.js'
+import { isInterpretLedgerSnapshot } from './validators.js'
 
 /**
  * Maintains per-`(domain, recipe)` carry-over entities and AGM conflict contractions across turns
  * for an {@link InterpretContext}, preventing unrelated domains or recipes from evicting settled
  * facts past the `history` ring-buffer cap while keeping `previous()` and `entities()` unchanged.
  *
- * @remarks
- * Package-internal state attached using a `WeakMap` keyed by context instance; custom external
- * `InterpretContextInterface` implementations fall back cleanly through `collectCarriedEntities`.
+ * @example
+ * ```ts
+ * import { createInterpretLedger } from '@orkestrel/interpret'
+ *
+ * const ledger = createInterpretLedger()
+ * ledger.count // 0
+ * ```
  */
-export class InterpretLedger {
-	static readonly #registry = new WeakMap<InterpretContextInterface, InterpretLedger>()
+export class InterpretLedger implements InterpretLedgerInterface {
 	readonly #byRecipe = new Map<
 		string,
 		Map<
@@ -40,18 +60,51 @@ export class InterpretLedger {
 	>()
 	#turnSeq = 0
 
-	constructor(context: InterpretContextInterface) {
-		InterpretLedger.#registry.set(context, this)
+	constructor(options?: InterpretLedgerOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{ snapshot: optionalOption(isInterpretLedgerSnapshot) },
+			{ door: 'InterpretLedger', refuse: (fault) => buildOptionError(fault) },
+		)
+		const snapshot = resolved.snapshot
+		if (snapshot === undefined) return
+		this.#turnSeq = snapshot.sequence
+		for (const entry of snapshot.entries) {
+			const parsed = parseJSON(entry.key)
+			if (!isArray(parsed) || parsed.length !== 3) continue
+			const [scope, bucketKey, innerKey] = parsed
+			if (!isString(scope) || !isString(bucketKey) || !isString(innerKey)) {
+				continue
+			}
+			const record = {
+				seq: entry.sequence,
+				fieldKey: entry.field ?? '',
+				entity: entry.entity,
+				turnContested: entry.contested === undefined ? undefined : new Set(entry.contested),
+			}
+			const store = scope === 'd' ? this.#byDomain : scope === 'r' ? this.#byRecipe : undefined
+			if (store === undefined) continue
+			this.#ensureBucket(store, bucketKey).set(innerKey, record)
+			const turnFromEntry = Math.floor(entry.sequence / 2)
+			if (turnFromEntry > this.#turnSeq) this.#turnSeq = turnFromEntry
+		}
 	}
 
 	/**
-	 * Looks up the ledger attached to an {@link InterpretContext} instance, if present.
+	 * Holds how many keyed records are retained across domain and recipe buckets.
 	 *
-	 * @param context - The interpretation context
-	 * @returns The attached ledger, or `undefined` for custom context implementations
+	 * @returns The total retained entry count
 	 */
-	static read(context: InterpretContextInterface): InterpretLedger | undefined {
-		return InterpretLedger.#registry.get(context)
+	get count(): number {
+		const domainTotal = Iterator.from(this.#byDomain.values()).reduce(
+			(sum, bucket) => sum + bucket.size,
+			0,
+		)
+		const recipeTotal = Iterator.from(this.#byRecipe.values()).reduce(
+			(sum, bucket) => sum + bucket.size,
+			0,
+		)
+		return domainTotal + recipeTotal
 	}
 
 	/**
@@ -74,12 +127,7 @@ export class InterpretLedger {
 		for (const refusal of result.refusals?.items ?? []) {
 			if (
 				refusal.field !== undefined &&
-				(refusal.reason === 'conflict' ||
-					refusal.reason === 'correction' ||
-					refusal.reason === 'negation' ||
-					refusal.reason === 'tie' ||
-					refusal.reason === 'dimension' ||
-					refusal.reason === 'part')
+				CONTESTED_REFUSAL_REASONS.some((reason) => reason === refusal.reason)
 			) {
 				const fieldKey = formatField(refusal.field)
 				contested.add(fieldKey)
@@ -131,7 +179,6 @@ export class InterpretLedger {
 			readonly entity: Entity | undefined
 			readonly turnContested: ReadonlySet<string> | undefined
 		}> = []
-
 		for (const entry of domainBucket?.values() ?? []) events.push(entry)
 		for (const entry of recipeBucket?.values() ?? []) events.push(entry)
 		if (events.length === 0) return []
@@ -177,6 +224,43 @@ export class InterpretLedger {
 		return ordered
 	}
 
+	/**
+	 * Returns a serializable snapshot of the ledger state.
+	 *
+	 * @returns A fresh {@link InterpretLedgerSnapshot}
+	 */
+	snapshot(): InterpretLedgerSnapshot {
+		const entries: InterpretLedgerEntry[] = []
+		for (const [bucketKey, bucket] of this.#byDomain) {
+			for (const [innerKey, item] of bucket) {
+				entries.push({
+					sequence: item.seq,
+					key: JSON.stringify(['d', bucketKey, innerKey]),
+					...pickDefined({
+						field: item.fieldKey === '' ? undefined : item.fieldKey,
+						entity: item.entity === undefined ? undefined : structuredClone(item.entity),
+						contested: item.turnContested === undefined ? undefined : [...item.turnContested],
+					}),
+				})
+			}
+		}
+		for (const [bucketKey, bucket] of this.#byRecipe) {
+			for (const [innerKey, item] of bucket) {
+				entries.push({
+					sequence: item.seq,
+					key: JSON.stringify(['r', bucketKey, innerKey]),
+					...pickDefined({
+						field: item.fieldKey === '' ? undefined : item.fieldKey,
+						entity: item.entity === undefined ? undefined : structuredClone(item.entity),
+						contested: item.turnContested === undefined ? undefined : [...item.turnContested],
+					}),
+				})
+			}
+		}
+		entries.sort((left, right) => left.sequence - right.sequence)
+		return { sequence: this.#turnSeq, entries }
+	}
+
 	/** Clears all accumulated keyed state across every domain and recipe bucket. */
 	clear(): void {
 		this.#byRecipe.clear()
@@ -198,7 +282,15 @@ export class InterpretLedger {
 			>
 		>,
 		key: string,
-	) {
+	): Map<
+		string,
+		{
+			readonly seq: number
+			readonly fieldKey: string
+			readonly entity: Entity | undefined
+			readonly turnContested: ReadonlySet<string> | undefined
+		}
+	> {
 		const existing = store.get(key)
 		if (existing !== undefined) return existing
 		const created = new Map<

@@ -2,6 +2,7 @@ import type { EmitterInterface } from '@orkestrel/emitter'
 import type { Subject } from '@orkestrel/reason'
 import type {
 	RecordOptions,
+	RecordSnapshot,
 	SubjectManagerEventMap,
 	SubjectManagerInterface,
 	SubjectManagerOptions,
@@ -45,10 +46,18 @@ export class SubjectManager implements SubjectManagerInterface {
 		this.#records = new RecordManager<Subject, SubjectRecord>({
 			entity: 'Subject',
 			...pickDefined({
+				snapshot: resolved.snapshot,
 				on: resolved.on,
 				error: resolved.error,
 			}),
 		})
+		for (const record of this.#records.records()) {
+			const match = /^subject-(\d+)$/.exec(record.id)
+			if (match !== null) {
+				const next = Number(match[1]) + 1
+				if (next > this.#counter) this.#counter = next
+			}
+		}
 		for (const subject of resolved.subjects ?? []) this.add(subject)
 	}
 
@@ -70,6 +79,14 @@ export class SubjectManager implements SubjectManagerInterface {
 
 	subjects(): readonly SubjectRecord[] {
 		return this.#records.records()
+	}
+
+	locate(hash: string): readonly SubjectRecord[] {
+		return this.#records.locate(hash)
+	}
+
+	snapshot(): RecordSnapshot<SubjectRecord> {
+		return this.#records.snapshot()
 	}
 
 	add(subject: Subject, options?: RecordOptions): SubjectRecord {

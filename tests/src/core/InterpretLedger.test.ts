@@ -4,8 +4,14 @@ import {
 	createFactorGroup,
 	createFieldFactor,
 } from '@orkestrel/reason'
-import { InterpretContext } from '@src/core'
-import { InterpretLedger } from '../../../src/core/InterpretLedger.js'
+import {
+	createInterpretLedger,
+	InterpretContext,
+	InterpretLedger,
+	isInterpretError,
+	parseInterpretLedgerSnapshot,
+} from '@src/core'
+import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
 describe('InterpretLedger', () => {
@@ -15,7 +21,7 @@ describe('InterpretLedger', () => {
 		])
 		const shape = objectShape({ applicant: objectShape({ age: numberShape() }) })
 		const context = new InterpretContext({ history: 2 })
-		const ledger = InterpretLedger.read(context)
+		const ledger = context.ledger
 		expect(ledger).toBeDefined()
 
 		const insurance = {
@@ -81,8 +87,8 @@ describe('InterpretLedger', () => {
 		}
 
 		expect(context.previous()).toHaveLength(2)
-		expect(ledger?.select(insurance)).toMatchObject([{ name: 'age', value: 25 }])
-		expect(ledger?.select(auto)).toMatchObject([{ name: 'age', value: 40 }])
+		expect(ledger.select(insurance)).toMatchObject([{ name: 'age', value: 25 }])
+		expect(ledger.select(auto)).toMatchObject([{ name: 'age', value: 40 }])
 
 		// Unreciped same-domain refusal contracts nested path ['applicant', 'age'].
 		context.add({
@@ -106,10 +112,61 @@ describe('InterpretLedger', () => {
 			confidence: 1,
 			digest: 'd4',
 		})
-		expect(ledger?.select(insurance)).toEqual([])
+		expect(ledger.select(insurance)).toEqual([])
 
 		context.clear()
-		expect(ledger?.select(auto)).toEqual([])
+		expect(ledger.select(auto)).toEqual([])
 		context.destroy()
+	})
+
+	it('constructs standalone, restores across JSON snapshot, and rejects malformed snapshot options', () => {
+		const definition = createQuantitativeDefinition('r1', 'R1', [
+			createFactorGroup('g', 'sum', [createFieldFactor('age', 'age')]),
+		])
+		const shape = objectShape({ age: numberShape() })
+		const recipe = {
+			id: 'ins',
+			name: 'ins',
+			domain: 'insurance',
+			intents: ['calculate'],
+			mappings: [{ entity: 'age', aliases: [], field: 'age' }],
+			computations: [],
+			definition,
+			shape,
+		}
+		const ledger = createInterpretLedger()
+		expect(ledger.count).toBe(0)
+		ledger.record({
+			text: 'age 29',
+			normalized: 'age 29',
+			intent: { action: 'calculate', domain: 'insurance', confidence: 1 },
+			recipe: 'ins',
+			version: 1,
+			entities: [{ name: 'age', value: 29, provenance: { category: 'extracted' }, confidence: 1 }],
+			mappings: [],
+			ambiguities: [],
+			repairs: [],
+			defaulted: [],
+			prompt: '',
+			stages: [],
+			failures: [],
+			confidence: 1,
+			digest: 'd1',
+		})
+		expect(ledger.count).toBe(1)
+
+		const parsed = parseInterpretLedgerSnapshot(JSON.stringify(ledger.snapshot()))
+		expect(parsed).toBeDefined()
+		const restored = createInterpretLedger(parsed === undefined ? undefined : { snapshot: parsed })
+		expect(restored.count).toBe(1)
+		expect(restored.select(recipe)).toMatchObject([{ name: 'age', value: 29 }])
+
+		restored.clear()
+		expect(restored.count).toBe(0)
+
+		const bad = captureError(() => {
+			Reflect.construct(InterpretLedger, [{ snapshot: { sequence: 'bad', entries: [] } }])
+		})
+		expect(isInterpretError(bad) && bad.code === 'OPTIONS').toBe(true)
 	})
 })

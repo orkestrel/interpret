@@ -41,6 +41,8 @@ import type {
 	Glossary,
 	GlossaryGap,
 	Intent,
+	InterpretContextSnapshot,
+	InterpretLedgerSnapshot,
 	Interpretation,
 	LexiconInput,
 	NarratorInterface,
@@ -58,13 +60,15 @@ import type {
 	ReadbackResult,
 	ReadbackRole,
 	ReadbackScope,
+	Recipe,
+	RecordSnapshot,
+	RecordStamp,
 	ReadNumber,
 	RuleSense,
 	StageFailure,
 	StageRecord,
 	TextEdit,
 	TextSpan,
-	Recipe,
 } from './types.js'
 import {
 	arrayOf,
@@ -81,6 +85,7 @@ import {
 	isNumber,
 	isNonNegativeInteger,
 	isObject,
+	isRecord,
 	whereOf,
 	isString,
 	isSuccess,
@@ -1855,4 +1860,111 @@ export const isFamilyProgramResult: Guard<FamilyProgramResult> = objectOf(
 		faults: arrayOf(isAuditFault),
 	},
 	['disposition', 'rating'],
+)
+
+/**
+ * Determines whether a value is an exact {@link RecordSnapshot} record, optionally validating each element with `guard`.
+ *
+ * @param value - The value to test
+ * @param guard - Optional element guard applied to every entry in `records`
+ * @returns True if `value` is a well-formed record snapshot; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isRecordSnapshot } from '@orkestrel/interpret'
+ *
+ * isRecordSnapshot({ entity: 'Recipe', records: [] }) // true
+ * isRecordSnapshot({}) // false
+ * ```
+ */
+export function isRecordSnapshot<TRecord extends RecordStamp = RecordStamp>(
+	value: unknown,
+	guard?: Guard<TRecord>,
+): value is RecordSnapshot<TRecord> {
+	const stampGuard: Guard<RecordStamp> = objectOf({
+		id: isNonEmptyString,
+		version: (entry): entry is number => isNonNegativeInteger(entry) && entry >= 1,
+		hash: isString,
+	})
+	const entryGuard = guard === undefined ? stampGuard : whereOf(stampGuard, guard)
+	return recordOf({
+		entity: isNonEmptyString,
+		records: arrayOf(entryGuard),
+	})(value)
+}
+
+/**
+ * Determines whether a value is an exact {@link InterpretLedgerSnapshot} record.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a well-formed ledger snapshot; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createInterpretLedger, isInterpretLedgerSnapshot } from '@orkestrel/interpret'
+ *
+ * isInterpretLedgerSnapshot(createInterpretLedger().snapshot()) // true
+ * isInterpretLedgerSnapshot({}) // false
+ * ```
+ */
+export const isInterpretLedgerSnapshot: Guard<InterpretLedgerSnapshot> = recordOf({
+	sequence: isNonNegativeInteger,
+	entries: arrayOf(
+		recordOf(
+			{
+				sequence: isNonNegativeInteger,
+				key: isNonEmptyString,
+				field: isString,
+				entity: isEntity,
+				contested: arrayOf(isString),
+			},
+			['field', 'entity', 'contested'],
+		),
+	),
+})
+
+/**
+ * Determines whether a value is an exact {@link InterpretContextSnapshot} record.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a well-formed interpretation context snapshot; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createInterpretContext, isInterpretContextSnapshot } from '@orkestrel/interpret'
+ *
+ * isInterpretContextSnapshot(createInterpretContext().snapshot()) // true
+ * isInterpretContextSnapshot({}) // false
+ * ```
+ */
+export const isInterpretContextSnapshot: Guard<InterpretContextSnapshot> = recordOf(
+	{
+		session: isString,
+		history: isNonNegativeInteger,
+		previous: arrayOf(isInterpretation),
+		subjects: recordOf({
+			entity: literalOf('Subject'),
+			records: arrayOf(
+				recordOf({
+					id: isNonEmptyString,
+					subject: isRecord,
+					version: (entry): entry is number => isNonNegativeInteger(entry) && entry >= 1,
+					hash: isString,
+				}),
+			),
+		}),
+		definitions: recordOf({
+			entity: literalOf('Definition'),
+			records: arrayOf(
+				recordOf({
+					id: isNonEmptyString,
+					definition: isDefinition,
+					version: (entry): entry is number => isNonNegativeInteger(entry) && entry >= 1,
+					hash: isString,
+				}),
+			),
+		}),
+		ledger: isInterpretLedgerSnapshot,
+	},
+	['session'],
 )

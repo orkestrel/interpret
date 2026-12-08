@@ -5,11 +5,14 @@ import type {
 	InterpretContextEventMap,
 	InterpretContextInterface,
 	InterpretContextOptions,
+	InterpretContextSnapshot,
+	InterpretLedgerInterface,
 	Interpretation,
 	SubjectManagerInterface,
 } from './types.js'
 import { pickDefined } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
+import { DEFAULT_INTERPRET_HISTORY } from './constants.js'
 import { InterpretError } from './errors.js'
 import { resolveInterpretContextOptions } from './helpers.js'
 import { DefinitionManager } from './managers/DefinitionManager.js'
@@ -53,11 +56,19 @@ export class InterpretContext implements InterpretContextInterface {
 
 	constructor(options?: InterpretContextOptions) {
 		const resolved = resolveInterpretContextOptions(options)
-		this.#session = resolved.session
-		this.#history = resolved.history
-		this.#subjects = new SubjectManager()
-		this.#definitions = new DefinitionManager()
-		this.#ledger = new InterpretLedger(this)
+		this.#session = resolved.session ?? resolved.snapshot?.session
+		this.#history = resolved.history ?? resolved.snapshot?.history ?? DEFAULT_INTERPRET_HISTORY
+		this.#subjects = new SubjectManager(pickDefined({ snapshot: resolved.snapshot?.subjects }))
+		this.#definitions = new DefinitionManager(
+			pickDefined({ snapshot: resolved.snapshot?.definitions }),
+		)
+		this.#ledger = new InterpretLedger(pickDefined({ snapshot: resolved.snapshot?.ledger }))
+		if (resolved.snapshot !== undefined) {
+			for (const entry of resolved.snapshot.previous) {
+				this.#previous.push(structuredClone(entry))
+			}
+			while (this.#previous.length > this.#history) this.#previous.shift()
+		}
 		this.#emitter = new Emitter<InterpretContextEventMap>(
 			pickDefined({ on: resolved.on, error: resolved.error }),
 		)
@@ -80,6 +91,11 @@ export class InterpretContext implements InterpretContextInterface {
 	get definitions(): DefinitionManagerInterface {
 		this.#ensureAlive()
 		return this.#definitions
+	}
+
+	get ledger(): InterpretLedgerInterface {
+		this.#ensureAlive()
+		return this.#ledger
 	}
 
 	previous(): readonly Interpretation[] {
@@ -107,6 +123,18 @@ export class InterpretContext implements InterpretContextInterface {
 		this.#subjects.remove()
 		this.#definitions.remove()
 		this.#emitter.emit('clear')
+	}
+
+	snapshot(): InterpretContextSnapshot {
+		this.#ensureAlive()
+		return {
+			...pickDefined({ session: this.#session }),
+			history: this.#history,
+			previous: structuredClone(this.#previous),
+			subjects: this.#subjects.snapshot(),
+			definitions: this.#definitions.snapshot(),
+			ledger: this.#ledger.snapshot(),
+		}
 	}
 
 	destroy(): void {

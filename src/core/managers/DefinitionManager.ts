@@ -6,6 +6,7 @@ import type {
 	DefinitionManagerOptions,
 	DefinitionRecord,
 	RecordOptions,
+	RecordSnapshot,
 } from '../types.js'
 import { isString, pickDefined } from '@orkestrel/contract'
 import { resolveDefinitionManagerOptions, resolveRecordOptions } from '../helpers.js'
@@ -43,6 +44,7 @@ export class DefinitionManager implements DefinitionManagerInterface {
 		this.#records = new RecordManager<Definition, DefinitionRecord>({
 			entity: 'Definition',
 			...pickDefined({
+				snapshot: resolved.snapshot,
 				on: resolved.on,
 				error: resolved.error,
 			}),
@@ -68,6 +70,14 @@ export class DefinitionManager implements DefinitionManagerInterface {
 
 	definitions(): readonly DefinitionRecord[] {
 		return this.#records.records()
+	}
+
+	locate(hash: string): readonly DefinitionRecord[] {
+		return this.#records.locate(hash)
+	}
+
+	snapshot(): RecordSnapshot<DefinitionRecord> {
+		return this.#records.snapshot()
 	}
 
 	add(definition: Definition, options?: RecordOptions): DefinitionRecord {

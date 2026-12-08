@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/interpret",
-	"version": "0.0.37",
+	"version": "0.0.38",
 	"description": "A typed interpretation engine: managers, stages, and a narrator that render reason definitions, subjects, and results as natural language. Part of the @orkestrel line.",
 	"keywords": [
 		"interpret",
@@ -73,16 +73,16 @@
 	"dependencies": {
 		"@orkestrel/contract": "^0.0.29",
 		"@orkestrel/emitter": "^0.0.21",
-		"@orkestrel/reason": "^0.0.26",
+		"@orkestrel/reason": "^0.0.27",
 		"@orkestrel/template": "^0.0.22"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
 		"@orkestrel/guide": "^0.0.38",
 		"@orkestrel/probe": "^0.0.36",
-		"@orkestrel/program": "^0.0.29",
-		"@orkestrel/qualifier": "^0.0.30",
-		"@orkestrel/rater": "^0.0.30",
+		"@orkestrel/program": "^0.0.30",
+		"@orkestrel/qualifier": "^0.0.31",
+		"@orkestrel/rater": "^0.0.31",
 		"@orkestrel/scaffold": "^0.0.159",
 		"@orkestrel/test": "^0.0.57",
 		"@types/node": "^26.6.11",

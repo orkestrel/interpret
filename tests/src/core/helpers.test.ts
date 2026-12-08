@@ -77,7 +77,9 @@ import {
 	collectAccountClaims,
 	collectCarriedEntities,
 	collectClaims,
+	collectContestedFields,
 	collectFieldStandings,
+	extendRecipe,
 	collectFrameSlots,
 	collectMinimalReasons,
 	collectReadbackPhrases,
@@ -5326,5 +5328,62 @@ describe('natural-language U2b helpers', () => {
 
 		const micro = scanReadbackMentions('dose µm holds', [{ text: 'μm', field: 'unit' }])
 		expect(micro.map((entry) => entry.phrase.text)).toEqual(['μm'])
+	})
+
+	it('collects unique contested field paths from refusals in collectContestedFields', () => {
+		expect(
+			collectContestedFields({
+				refusals: {
+					items: [
+						{ text: '25', start: 0, end: 2, reason: 'conflict', field: 'age' },
+						{ text: '30', start: 5, end: 7, reason: 'correction', field: ['applicant', 'age'] },
+						{ text: '35', start: 8, end: 10, reason: 'tie', field: 'age' },
+						{ text: 'bad', start: 12, end: 15, reason: 'unanchored', field: 'ignored' },
+					],
+					omitted: 0,
+				},
+			}),
+		).toEqual(['age', ['applicant', 'age']])
+		expect(collectContestedFields({})).toEqual([])
+	})
+
+	it('extends a recipe copy-on-write replacing matching mappings and computations in extendRecipe', () => {
+		const base = buildInterpretRecipe({
+			keywords: ['base'],
+			mappings: [{ entity: 'age', aliases: ['age'], field: 'age' }],
+			computations: [
+				{
+					field: 'doubleAge',
+					expression: createOperation('multiply', createVariable('age'), createConstant(2)),
+				},
+			],
+		})
+		const extended = extendRecipe(base, {
+			name: 'Extended',
+			keywords: ['extra'],
+			mappings: [
+				{ entity: 'age', aliases: ['years'], field: 'age' },
+				{ entity: 'score', aliases: ['score'], field: 'score' },
+			],
+			computations: [
+				{
+					field: 'doubleAge',
+					expression: createOperation('multiply', createVariable('age'), createConstant(3)),
+				},
+				{
+					field: 'total',
+					expression: createOperation('add', createVariable('doubleAge'), createVariable('score')),
+				},
+			],
+		})
+		expect(base.name).toBe('Arithmetic')
+		expect(base.mappings).toHaveLength(1)
+		expect(extended.name).toBe('Extended')
+		expect(extended.keywords).toEqual(['extra'])
+		expect(extended.mappings).toEqual([
+			{ entity: 'age', aliases: ['years'], field: 'age' },
+			{ entity: 'score', aliases: ['score'], field: 'score' },
+		])
+		expect(extended.computations.map((entry) => entry.field)).toEqual(['doubleAge', 'total'])
 	})
 })

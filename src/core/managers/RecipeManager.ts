@@ -6,6 +6,7 @@ import type {
 	RecipeManagerInterface,
 	RecipeManagerOptions,
 	RecipeRecord,
+	RecordSnapshot,
 } from '../types.js'
 import { isString, pickDefined } from '@orkestrel/contract'
 import { resolveRecipeManagerOptions, resolveRecordOptions } from '../helpers.js'
@@ -57,6 +58,7 @@ export class RecipeManager implements RecipeManagerInterface {
 		this.#records = new RecordManager<Recipe, RecipeRecord>({
 			entity: 'Recipe',
 			...pickDefined({
+				snapshot: resolved.snapshot,
 				on: resolved.on,
 				error: resolved.error,
 			}),
@@ -82,6 +84,14 @@ export class RecipeManager implements RecipeManagerInterface {
 
 	recipes(): readonly RecipeRecord[] {
 		return this.#records.records()
+	}
+
+	locate(hash: string): readonly RecipeRecord[] {
+		return this.#records.locate(hash)
+	}
+
+	snapshot(): RecordSnapshot<RecipeRecord> {
+		return this.#records.snapshot()
 	}
 
 	add(recipe: Recipe, options?: RecordOptions): RecipeRecord {

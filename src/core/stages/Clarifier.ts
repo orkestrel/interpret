@@ -29,8 +29,7 @@ import {
 	settleEntities,
 	variablesOf,
 } from '../helpers.js'
-import { CONFIDENCE_COMPUTED, CONFIDENCE_DEFAULT } from '../constants.js'
-import { InterpretLedger } from '../InterpretLedger.js'
+import { CONFIDENCE_COMPUTED, CONFIDENCE_DEFAULT, CONTESTED_REFUSAL_REASONS } from '../constants.js'
 import { Narrator } from '../Narrator.js'
 
 /**
@@ -173,19 +172,14 @@ export class Clarifier implements ClarifierInterface {
 				.filter(
 					(refusal) =>
 						refusal.field !== undefined &&
-						(refusal.reason === 'conflict' ||
-							refusal.reason === 'correction' ||
-							refusal.reason === 'negation' ||
-							refusal.reason === 'tie' ||
-							refusal.reason === 'dimension' ||
-							refusal.reason === 'part'),
+						CONTESTED_REFUSAL_REASONS.some((reason) => reason === refusal.reason),
 				)
 				.map((refusal) => formatField(refusal.field ?? '')),
 		)
-		const ledger = InterpretLedger.read(context)
 		const rawHeld =
-			ledger === undefined
-				? collectCarriedEntities(
+			context.ledger.count > 0
+				? context.ledger.select(recipe)
+				: collectCarriedEntities(
 						context
 							.previous()
 							.filter(
@@ -195,7 +189,6 @@ export class Clarifier implements ClarifierInterface {
 							),
 						recipe,
 					)
-				: ledger.select(recipe)
 		const held = rawHeld.filter(
 			(entity) => !currentContested.has(formatField(findEntityField(entity, recipe.mappings))),
 		)

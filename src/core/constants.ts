@@ -45,6 +45,16 @@ export const DEFAULT_INTERPRET_FLOOR = 0.3
 /** Names the default `history` cap for an `InterpretContext`'s `previous()` ring buffer, 0 (carry is opt-in). */
 export const DEFAULT_INTERPRET_HISTORY = 0
 
+/** Lists the `NumberRefusalReason` values that contest a field and contract prior carried values. */
+export const CONTESTED_REFUSAL_REASONS: readonly NumberRefusalReason[] = Object.freeze([
+	'conflict',
+	'correction',
+	'negation',
+	'tie',
+	'dimension',
+	'part',
+] as const)
+
 /** Names the confidence assigned to an exact keyword-proximity entity match, 1. */
 export const CONFIDENCE_EXACT = 1
 

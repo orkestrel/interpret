@@ -150,4 +150,34 @@ describe('RecordManager', () => {
 			expect(isInterpretError(error) && error.message).toBe('Note manager has been destroyed')
 		})
 	})
+
+	it('indexes records by content hash on locate(), updates on overwrite/remove, and restores via snapshot()', () => {
+		const notes = createInterpretNotes()
+		const a = addInterpretNote(notes, 'a', 'shared')
+		const b = addInterpretNote(notes, 'b', 'shared')
+		expect(notes.locate(a.hash)).toEqual([a, b])
+
+		const bUpdated = addInterpretNote(notes, 'b', 'changed')
+		expect(notes.locate(a.hash)).toEqual([a])
+		expect(notes.locate(bUpdated.hash)).toEqual([bUpdated])
+
+		const snap = notes.snapshot()
+		expect(snap).toEqual({ entity: 'Note', records: [a, bUpdated] })
+
+		const restored = new RecordManager<
+			string,
+			{ id: string; note: string; version: number; hash: string }
+		>({
+			entity: 'Note',
+			snapshot: snap,
+		})
+		expect(restored.count).toBe(2)
+		expect(restored.locate(a.hash)).toEqual([a])
+
+		const wrongEntity = captureError(() => new RecordManager({ entity: 'Other', snapshot: snap }))
+		expect(isInterpretError(wrongEntity) && wrongEntity.code === 'OPTIONS').toBe(true)
+
+		restored.destroy()
+		notes.destroy()
+	})
 })

@@ -1,9 +1,11 @@
+import type { Guard } from '@orkestrel/contract'
 import type { EmitterInterface } from '@orkestrel/emitter'
 import type {
 	RecordEventMap,
 	RecordFunction,
 	RecordManagerInterface,
 	RecordManagerOptions,
+	RecordSnapshot,
 	RecordStamp,
 } from '../types.js'
 import { isString, pickDefined } from '@orkestrel/contract'
@@ -57,16 +59,30 @@ export class RecordManager<TValue, TRecord extends RecordStamp> implements Recor
 	TRecord
 > {
 	readonly #records = new Map<string, TRecord>()
+	readonly #hashes = new Map<string, Map<string, TRecord>>()
 	readonly #emitter: Emitter<RecordEventMap>
 	readonly #entity: string
 	#destroyed = false
 
-	constructor(options: RecordManagerOptions) {
-		const resolved = resolveRecordManagerOptions(options)
+	constructor(options: RecordManagerOptions<TRecord>, guard?: Guard<TRecord>) {
+		const resolved = resolveRecordManagerOptions(options, guard)
 		this.#entity = resolved.entity
 		this.#emitter = new Emitter<RecordEventMap>(
 			pickDefined({ on: resolved.on, error: resolved.error }),
 		)
+		if (resolved.snapshot !== undefined) {
+			if (resolved.snapshot.entity !== this.#entity) {
+				throw new InterpretError(
+					'OPTIONS',
+					`Snapshot entity '${resolved.snapshot.entity}' does not match '${this.#entity}'`,
+				)
+			}
+			for (const record of resolved.snapshot.records) {
+				const cloned = structuredClone(record)
+				this.#records.set(cloned.id, cloned)
+				this.#index(cloned)
+			}
+		}
 	}
 
 	get emitter(): EmitterInterface<RecordEventMap> {
@@ -93,14 +109,29 @@ export class RecordManager<TValue, TRecord extends RecordStamp> implements Recor
 		return [...this.#records.values()]
 	}
 
+	locate(hash: string): readonly TRecord[] {
+		this.#ensureAlive()
+		return [...(this.#hashes.get(hash)?.values() ?? [])]
+	}
+
+	snapshot(): RecordSnapshot<TRecord> {
+		this.#ensureAlive()
+		return {
+			entity: this.#entity,
+			records: structuredClone([...this.#records.values()]),
+		}
+	}
+
 	add(id: string, value: TValue, build: RecordFunction<TValue, TRecord>): TRecord {
 		this.#ensureAlive()
 		const hash = digestValue(value)
 		const existing = this.#records.get(id)
 		const version =
 			existing === undefined ? 1 : existing.hash === hash ? existing.version : existing.version + 1
+		if (existing !== undefined && existing.hash !== hash) this.#unindex(existing)
 		const record = build({ id, version, hash }, value)
 		this.#records.set(id, record)
+		this.#index(record)
 		this.#emitter.emit('add', id)
 		return record
 	}
@@ -114,16 +145,23 @@ export class RecordManager<TValue, TRecord extends RecordStamp> implements Recor
 		if (target === undefined) {
 			for (const id of this.#records.keys()) this.#emitter.emit('remove', id)
 			this.#records.clear()
+			this.#hashes.clear()
 			return
 		}
 		if (isString(target)) {
+			const existing = this.#records.get(target)
 			const removed = this.#records.delete(target)
-			if (removed) this.#emitter.emit('remove', target)
+			if (removed && existing !== undefined) {
+				this.#unindex(existing)
+				this.#emitter.emit('remove', target)
+			}
 			return removed
 		}
 		for (const id of target) if (!this.#records.has(id)) return false
 		for (const id of target) {
+			const existing = this.#records.get(id)
 			this.#records.delete(id)
+			if (existing !== undefined) this.#unindex(existing)
 			this.#emitter.emit('remove', id)
 		}
 		return true
@@ -132,9 +170,28 @@ export class RecordManager<TValue, TRecord extends RecordStamp> implements Recor
 	destroy(): void {
 		if (this.#destroyed) return
 		this.#records.clear()
+		this.#hashes.clear()
 		this.#destroyed = true
 		this.#emitter.emit('destroy')
 		this.#emitter.destroy()
+	}
+
+	#index(record: TRecord): void {
+		const bucket = this.#hashes.get(record.hash)
+		if (bucket !== undefined) {
+			bucket.set(record.id, record)
+			return
+		}
+		const created = new Map<string, TRecord>()
+		created.set(record.id, record)
+		this.#hashes.set(record.hash, created)
+	}
+
+	#unindex(record: TRecord): void {
+		const bucket = this.#hashes.get(record.hash)
+		if (bucket === undefined) return
+		bucket.delete(record.id)
+		if (bucket.size === 0) this.#hashes.delete(record.hash)
 	}
 
 	#ensureAlive(): void {

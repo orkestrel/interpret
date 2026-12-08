@@ -14,7 +14,14 @@ import {
 	createRule,
 	createVariable,
 } from '@orkestrel/reason'
-import { buildSubject, Clarifier, InterpretContext, isInterpretError, Narrator } from '@src/core'
+import {
+	buildSubject,
+	Clarifier,
+	createInterpretLedger,
+	InterpretContext,
+	isInterpretError,
+	Narrator,
+} from '@src/core'
 import { captureError, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
@@ -1226,11 +1233,21 @@ describe('Clarifier — what carries, and what a computation reads', () => {
 				readonly session = undefined
 				readonly subjects = boundedContext.subjects
 				readonly definitions = boundedContext.definitions
+				readonly ledger = createInterpretLedger()
 				previous() {
 					return [priorForFallback]
 				}
 				entities() {
 					return priorForFallback.entities
+				}
+				snapshot() {
+					return {
+						history: 1,
+						previous: [priorForFallback],
+						subjects: boundedContext.subjects.snapshot(),
+						definitions: boundedContext.definitions.snapshot(),
+						ledger: this.ledger.snapshot(),
+					}
 				}
 				add(): void {}
 				clear(): void {}

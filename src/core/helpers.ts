@@ -1,4 +1,4 @@
-import type { ContractShape, FieldPath, JSONValue, OptionFault } from '@orkestrel/contract'
+import type { ContractShape, FieldPath, Guard, JSONValue, OptionFault } from '@orkestrel/contract'
 import type { EmitterErrorHandler, EmitterHooks } from '@orkestrel/emitter'
 import type {
 	Check,
@@ -39,6 +39,7 @@ import type {
 	ComputedField,
 	CountKey,
 	DefinitionManagerOptions,
+	DefinitionRecord,
 	Entity,
 	EntityRule,
 	ExpressionResult,
@@ -89,15 +90,20 @@ import type {
 	ReadbackRole,
 	ReadbackScope,
 	Recipe,
+	RecipeExtension,
 	RecipeManagerOptions,
+	RecipeRecord,
 	RecordEventMap,
 	RecordManagerOptions,
 	RecordOptions,
+	RecordSnapshot,
+	RecordStamp,
 	RefusedPart,
 	ReadNumber,
 	RuleReason,
 	ShapeDefault,
 	SubjectManagerOptions,
+	SubjectRecord,
 	TextEdit,
 	TextSpan,
 } from './types.js'
@@ -145,6 +151,7 @@ import {
 	formatField,
 	isCheckState,
 	isComparison,
+	isDefinition,
 	isFieldPath,
 	nestRefusals,
 	projectCheck,
@@ -173,9 +180,9 @@ import {
 	CONFIDENCE_DEFAULT,
 	CONFIDENCE_EXACT,
 	CONFIDENCE_PROPOSED,
+	CONTESTED_REFUSAL_REASONS,
 	COUNT_KEYS,
 	DEFAULT_INTERPRET_FLOOR,
-	DEFAULT_INTERPRET_HISTORY,
 	DEFAULT_LEXICON,
 	FRAME_SLOTS,
 	LINK_KEYS,
@@ -206,11 +213,13 @@ import {
 	isFramePool,
 	isGlossary,
 	isGlossaryGap,
+	isInterpretContextSnapshot,
 	isInterpretation,
 	isLexiconInput,
 	isNarrator,
 	isNarratorRegister,
 	isRecipe,
+	isRecordSnapshot,
 	isRuleSense,
 } from './validators.js'
 
@@ -2110,7 +2119,8 @@ export function resolveInterpretContextOptions(options?: InterpretContextOptions
 		options,
 		{
 			session: optionalOption(isString),
-			history: defaultOption(isNonNegativeInteger, DEFAULT_INTERPRET_HISTORY),
+			history: optionalOption(isNonNegativeInteger),
+			snapshot: optionalOption(isInterpretContextSnapshot),
 			on: optionalOption((value): value is EmitterHooks<InterpretContextEventMap> =>
 				isRecord(value),
 			),
@@ -2243,11 +2253,17 @@ export function resolveFormatterOptions(options?: FormatterOptions) {
 }
 
 /** Resolves and validates `RecordManagerOptions`. */
-export function resolveRecordManagerOptions(options: RecordManagerOptions) {
+export function resolveRecordManagerOptions<TRecord extends RecordStamp = RecordStamp>(
+	options: RecordManagerOptions<TRecord>,
+	recordGuard?: Guard<TRecord>,
+) {
 	return resolveOptionFields(
 		options,
 		{
 			entity: requiredOption(isString),
+			snapshot: optionalOption((value): value is RecordSnapshot<TRecord> =>
+				isRecordSnapshot(value, recordGuard),
+			),
 			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
 			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
 		},
@@ -2261,6 +2277,13 @@ export function resolveRecipeManagerOptions(options?: RecipeManagerOptions) {
 		options,
 		{
 			recipes: optionalOption((value): value is readonly Recipe[] => isArray(value)),
+			snapshot: optionalOption((value): value is RecordSnapshot<RecipeRecord> =>
+				isRecordSnapshot(
+					value,
+					(record): record is RecipeRecord =>
+						isRecord(record) && isRecipe(Reflect.get(record, 'recipe')),
+				),
+			),
 			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
 			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
 		},
@@ -2274,6 +2297,13 @@ export function resolveSubjectManagerOptions(options?: SubjectManagerOptions) {
 		options,
 		{
 			subjects: optionalOption((value): value is readonly Subject[] => isArray(value)),
+			snapshot: optionalOption((value): value is RecordSnapshot<SubjectRecord> =>
+				isRecordSnapshot(
+					value,
+					(record): record is SubjectRecord =>
+						isRecord(record) && isRecord(Reflect.get(record, 'subject')),
+				),
+			),
 			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
 			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
 		},
@@ -2287,6 +2317,13 @@ export function resolveDefinitionManagerOptions(options?: DefinitionManagerOptio
 		options,
 		{
 			definitions: optionalOption((value): value is readonly Definition[] => isArray(value)),
+			snapshot: optionalOption((value): value is RecordSnapshot<DefinitionRecord> =>
+				isRecordSnapshot(
+					value,
+					(record): record is DefinitionRecord =>
+						isRecord(record) && isDefinition(Reflect.get(record, 'definition')),
+				),
+			),
 			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
 			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
 		},
@@ -7791,4 +7828,103 @@ export function computeAmbiguityOrder(
 			return left.index - right.index
 		})
 		.map((item) => item.ambiguity)
+}
+
+/**
+ * Collects unique contested field paths from an {@link Interpretation}'s refusals whose reasons sit in {@link CONTESTED_REFUSAL_REASONS}.
+ *
+ * @param result - The interpretation to inspect
+ * @returns Unique contested field paths in first-seen order
+ *
+ * @example
+ * ```ts
+ * import { collectContestedFields } from '@orkestrel/interpret'
+ *
+ * collectContestedFields({ refusals: { items: [{ reason: 'conflict', field: 'age', text: '30', start: 0, end: 2 }], omitted: 0 } }) // ['age']
+ * ```
+ */
+export function collectContestedFields(
+	result: Pick<Interpretation, 'refusals'>,
+): readonly FieldPath[] {
+	const seen = new Set<string>()
+	const fields: FieldPath[] = []
+	for (const refusal of result.refusals?.items ?? []) {
+		if (refusal.field === undefined) continue
+		if (!CONTESTED_REFUSAL_REASONS.some((reason) => reason === refusal.reason)) continue
+		const formatted = formatField(refusal.field)
+		if (seen.has(formatted)) continue
+		seen.add(formatted)
+		fields.push(refusal.field)
+	}
+	return fields
+}
+
+/**
+ * Extends a {@link Recipe} copy-on-write, replacing matching mappings by `entity` and computations by field path and appending new ones.
+ *
+ * @param base - The base recipe
+ * @param changes - Partial field overrides and additional or replacement mappings and computations
+ * @returns A fresh recipe with merged fields, mappings, and computations
+ *
+ * @example
+ * ```ts
+ * import { extendRecipe } from '@orkestrel/interpret'
+ *
+ * extendRecipe(recipe, { name: 'Extended' }).name // 'Extended'
+ * ```
+ */
+export function extendRecipe(base: Recipe, changes: RecipeExtension): Recipe {
+	const mappings = [...base.mappings]
+	if (changes.mappings !== undefined) {
+		const indexByEntity = new Map<string, number>()
+		for (let i = 0; i < mappings.length; i += 1) {
+			const entry = mappings[i]
+			if (entry !== undefined) indexByEntity.set(entry.entity, i)
+		}
+		for (const incoming of changes.mappings) {
+			const existing = indexByEntity.get(incoming.entity)
+			if (existing !== undefined) {
+				mappings[existing] = incoming
+			} else {
+				indexByEntity.set(incoming.entity, mappings.length)
+				mappings.push(incoming)
+			}
+		}
+	}
+	const computations = [...base.computations]
+	if (changes.computations !== undefined) {
+		const indexByField = new Map<string, number>()
+		for (let i = 0; i < computations.length; i += 1) {
+			const entry = computations[i]
+			if (entry !== undefined) indexByField.set(formatField(entry.field), i)
+		}
+		for (const incoming of changes.computations) {
+			const key = formatField(incoming.field)
+			const existing = indexByField.get(key)
+			if (existing !== undefined) {
+				computations[existing] = incoming
+			} else {
+				indexByField.set(key, computations.length)
+				computations.push(incoming)
+			}
+		}
+	}
+	const keywords =
+		changes.keywords !== undefined
+			? [...changes.keywords]
+			: base.keywords === undefined
+				? undefined
+				: [...base.keywords]
+	const optionals = pickDefined({ keywords })
+	return {
+		id: changes.id ?? base.id,
+		name: changes.name ?? base.name,
+		domain: changes.domain ?? base.domain,
+		intents: [...(changes.intents ?? base.intents)],
+		...optionals,
+		mappings,
+		computations,
+		definition: changes.definition ?? base.definition,
+		shape: changes.shape ?? base.shape,
+	}
 }

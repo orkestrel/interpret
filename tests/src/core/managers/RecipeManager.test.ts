@@ -232,4 +232,19 @@ describe('RecipeManager', () => {
 			expect(record.id).toBe('custom-slot')
 		})
 	})
+
+	it('indexes recipes by hash via locate() and round-trips through snapshot()', () => {
+		const manager = new RecipeManager()
+		const first = manager.add(buildInterpretRecipe({ id: 'r1' }))
+		const second = manager.add(buildInterpretRecipe({ id: 'r1' }), { id: 'r1-alias' })
+		expect(manager.locate(first.hash)).toEqual([first, second])
+
+		const snap = manager.snapshot()
+		const restored = new RecipeManager({ snapshot: snap })
+		expect(restored.count).toBe(2)
+		expect(restored.locate(first.hash)).toEqual([first, second])
+		expect(restored.recipe('r1')).toEqual(first)
+		restored.destroy()
+		manager.destroy()
+	})
 })

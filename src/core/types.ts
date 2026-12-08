@@ -359,6 +359,19 @@ export interface Recipe {
 	readonly shape: ContractShape
 }
 
+/** Carries optional overrides merged over a {@link Recipe}. */
+export interface RecipeExtension {
+	readonly id?: string
+	readonly name?: string
+	readonly domain?: string
+	readonly intents?: readonly string[]
+	readonly keywords?: readonly string[]
+	readonly mappings?: readonly EntityRule[]
+	readonly computations?: readonly ComputedField[]
+	readonly definition?: Definition
+	readonly shape?: ContractShape
+}
+
 /** Represents one default a {@link Recipe}'s `shape` holds, by the field it fills. */
 export interface ShapeDefault {
 	readonly field: readonly string[]
@@ -1990,23 +2003,32 @@ export interface FormatterOptions {
 	readonly limit?: number
 }
 
-/** Represents the options for `createRecipeManager` and the `RecipeManager` constructor — the initial seed collection. */
+/** Describes a serializable snapshot of a {@link RecordManagerInterface}. */
+export interface RecordSnapshot<TRecord extends RecordStamp = RecordStamp> {
+	readonly entity: string
+	readonly records: readonly TRecord[]
+}
+
+/** Represents the options for `createRecipeManager` and the `RecipeManager` constructor — the initial seed collection or snapshot. */
 export interface RecipeManagerOptions {
 	readonly recipes?: readonly Recipe[]
+	readonly snapshot?: RecordSnapshot<RecipeRecord>
 	readonly on?: EmitterHooks<RecipeManagerEventMap>
 	readonly error?: EmitterErrorHandler
 }
 
-/** Represents the options for `createSubjectManager` and the `SubjectManager` constructor — the initial seed collection. */
+/** Represents the options for `createSubjectManager` and the `SubjectManager` constructor — the initial seed collection or snapshot. */
 export interface SubjectManagerOptions {
 	readonly subjects?: readonly Subject[]
+	readonly snapshot?: RecordSnapshot<SubjectRecord>
 	readonly on?: EmitterHooks<SubjectManagerEventMap>
 	readonly error?: EmitterErrorHandler
 }
 
-/** Represents the options for `createDefinitionManager` and the `DefinitionManager` constructor — the initial seed collection. */
+/** Represents the options for `createDefinitionManager` and the `DefinitionManager` constructor — the initial seed collection or snapshot. */
 export interface DefinitionManagerOptions {
 	readonly definitions?: readonly Definition[]
+	readonly snapshot?: RecordSnapshot<DefinitionRecord>
 	readonly on?: EmitterHooks<DefinitionManagerEventMap>
 	readonly error?: EmitterErrorHandler
 }
@@ -2051,8 +2073,9 @@ export type RecordFunction<TValue, TRecord extends RecordStamp> = (
  * emits: a call after `destroy()` throws
  * `InterpretError('DESTROYED', '{entity} manager has been destroyed')`.
  */
-export interface RecordManagerOptions {
+export interface RecordManagerOptions<TRecord extends RecordStamp = RecordStamp> {
 	readonly entity: string
+	readonly snapshot?: RecordSnapshot<TRecord>
 	readonly on?: EmitterHooks<RecordEventMap>
 	readonly error?: EmitterErrorHandler
 }
@@ -2095,6 +2118,19 @@ export interface RecordManagerInterface<TValue, TRecord extends RecordStamp> {
 	 */
 	records(): readonly TRecord[]
 	/**
+	 * Returns every held record matching the given content hash.
+	 *
+	 * @param hash - The content hash to match
+	 * @returns Every held record carrying `hash`, in insertion order
+	 */
+	locate(hash: string): readonly TRecord[]
+	/**
+	 * Returns a serializable snapshot of the held records and entity label.
+	 *
+	 * @returns A fresh {@link RecordSnapshot}
+	 */
+	snapshot(): RecordSnapshot<TRecord>
+	/**
 	 * Stamps a value with its id, version, and content hash, builds the record, holds it, and
 	 * emits `add`.
 	 *
@@ -2134,11 +2170,68 @@ export interface RecordOptions {
 	readonly id?: string
 }
 
+/** Describes one serialized entry inside an {@link InterpretLedgerSnapshot}. */
+export interface InterpretLedgerEntry {
+	readonly sequence: number
+	readonly key: string
+	readonly field?: string
+	readonly entity?: Entity
+	readonly contested?: readonly string[]
+}
+
+/** Describes a serializable snapshot of an {@link InterpretLedgerInterface}. */
+export interface InterpretLedgerSnapshot {
+	readonly sequence: number
+	readonly entries: readonly InterpretLedgerEntry[]
+}
+
+/** Represents the options for `createInterpretLedger` and the `InterpretLedger` constructor. */
+export interface InterpretLedgerOptions {
+	readonly snapshot?: InterpretLedgerSnapshot
+}
+
+/** Defines the per-`(domain, recipe)` carry-over ledger for an {@link InterpretContextInterface}. */
+export interface InterpretLedgerInterface {
+	readonly count: number
+	/**
+	 * Records one completed turn into the keyed `(domain, recipe)` ledger bucket with AGM contraction over contested fields.
+	 *
+	 * @param result - The completed interpretation to index
+	 */
+	record(result: Interpretation): void
+	/**
+	 * Selects carried entities applicable to `recipe` in deterministic mapping-first order.
+	 *
+	 * @param recipe - The target recipe governing domain, id, and mapping rules
+	 * @returns Ordered carried entities ready for `Clarifier` settlement
+	 */
+	select(recipe: Recipe): readonly Entity[]
+	/**
+	 * Returns a serializable snapshot of the ledger state.
+	 *
+	 * @returns A fresh {@link InterpretLedgerSnapshot}
+	 */
+	snapshot(): InterpretLedgerSnapshot
+	/** Clears all accumulated keyed state across every domain and recipe bucket. */
+	clear(): void
+}
+
+/** Describes a serializable snapshot of an {@link InterpretContextInterface}. */
+export interface InterpretContextSnapshot {
+	readonly session?: string
+	readonly history: number
+	readonly previous: readonly Interpretation[]
+	readonly subjects: RecordSnapshot<SubjectRecord>
+	readonly definitions: RecordSnapshot<DefinitionRecord>
+	readonly ledger: InterpretLedgerSnapshot
+}
+
 /** Represents the options for `createInterpretContext` and the `InterpretContext` constructor. */
 export interface InterpretContextOptions {
 	readonly session?: string
-	/** Caps retained turns; defaults to 0, disabling carry from the history. */
+	/** Caps retained turns; defaults to `snapshot.history` or 0, disabling carry from the history. */
 	readonly history?: number
+	readonly snapshot?: InterpretContextSnapshot
 	readonly on?: EmitterHooks<InterpretContextEventMap>
 	readonly error?: EmitterErrorHandler
 }
@@ -2518,6 +2611,19 @@ export interface RecipeManagerInterface {
 	 */
 	recipes(): readonly RecipeRecord[]
 	/**
+	 * Returns every added recipe record matching the given content hash.
+	 *
+	 * @param hash - The content hash to match
+	 * @returns Every held recipe record carrying `hash`, in insertion order
+	 */
+	locate(hash: string): readonly RecipeRecord[]
+	/**
+	 * Returns a serializable snapshot of the recipe registry.
+	 *
+	 * @returns A fresh {@link RecordSnapshot} over recipe records
+	 */
+	snapshot(): RecordSnapshot<RecipeRecord>
+	/**
 	 * Adds, or re-adds, one recipe from its data, and emits `add`.
 	 *
 	 * @param recipe - The recipe data to hold
@@ -2570,6 +2676,19 @@ export interface SubjectManagerInterface {
 	 */
 	subjects(): readonly SubjectRecord[]
 	/**
+	 * Returns every added subject record matching the given content hash.
+	 *
+	 * @param hash - The content hash to match
+	 * @returns Every held subject record carrying `hash`, in insertion order
+	 */
+	locate(hash: string): readonly SubjectRecord[]
+	/**
+	 * Returns a serializable snapshot of the subject registry.
+	 *
+	 * @returns A fresh {@link RecordSnapshot} over subject records
+	 */
+	snapshot(): RecordSnapshot<SubjectRecord>
+	/**
 	 * Adds one subject, minting a fresh record id when the caller supplies none, and emits
 	 * `add`.
 	 *
@@ -2620,6 +2739,19 @@ export interface DefinitionManagerInterface {
 	 */
 	definitions(): readonly DefinitionRecord[]
 	/**
+	 * Returns every added definition record matching the given content hash.
+	 *
+	 * @param hash - The content hash to match
+	 * @returns Every held definition record carrying `hash`, in insertion order
+	 */
+	locate(hash: string): readonly DefinitionRecord[]
+	/**
+	 * Returns a serializable snapshot of the definition registry.
+	 *
+	 * @returns A fresh {@link RecordSnapshot} over definition records
+	 */
+	snapshot(): RecordSnapshot<DefinitionRecord>
+	/**
 	 * Adds, or re-adds, one definition, and emits `add`.
 	 *
 	 * @param definition - The definition to hold
@@ -2660,6 +2792,7 @@ export interface InterpretContextInterface {
 	readonly session: string | undefined
 	readonly subjects: SubjectManagerInterface
 	readonly definitions: DefinitionManagerInterface
+	readonly ledger: InterpretLedgerInterface
 	/**
 	 * Lists the buffered history, most recent last, capped at `history`.
 	 *
@@ -2683,6 +2816,12 @@ export interface InterpretContextInterface {
 	 * destroying the context.
 	 */
 	clear(): void
+	/**
+	 * Returns a serializable snapshot of the context's configuration, history, registries, and ledger.
+	 *
+	 * @returns A fresh {@link InterpretContextSnapshot}
+	 */
+	snapshot(): InterpretContextSnapshot
 	/**
 	 * Tears the context down idempotently — the subject registry, then the definition
 	 * registry, then the emitter last.

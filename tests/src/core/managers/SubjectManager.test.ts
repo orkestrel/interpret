@@ -197,4 +197,20 @@ describe('SubjectManager', () => {
 			expect(record.id).toBe('custom-subject')
 		})
 	})
+
+	it('indexes subjects by hash via locate(), round-trips snapshot(), and advances subject-{n} ids past restored records', () => {
+		const manager = new SubjectManager()
+		const first = manager.add({ age: 25 })
+		const second = manager.add({ age: 25 })
+		expect(first.id).toBe('subject-0')
+		expect(second.id).toBe('subject-1')
+		expect(manager.locate(first.hash)).toEqual([first, second])
+
+		const restored = new SubjectManager({ snapshot: manager.snapshot() })
+		expect(restored.count).toBe(2)
+		const third = restored.add({ age: 30 })
+		expect(third.id).toBe('subject-2')
+		restored.destroy()
+		manager.destroy()
+	})
 })

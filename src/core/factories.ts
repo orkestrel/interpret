@@ -14,6 +14,8 @@ import type {
 	InterpretContextInterface,
 	InterpretContextOptions,
 	InterpretInterface,
+	InterpretLedgerInterface,
+	InterpretLedgerOptions,
 	InterpretOptions,
 	NarratorInterface,
 	NarratorOptions,
@@ -29,6 +31,7 @@ import { FamilyNarrator } from './FamilyNarrator.js'
 import { Interpret } from './Interpret.js'
 import { Narrator } from './Narrator.js'
 import { InterpretContext } from './InterpretContext.js'
+import { InterpretLedger } from './InterpretLedger.js'
 import { RecipeManager } from './managers/RecipeManager.js'
 import { SubjectManager } from './managers/SubjectManager.js'
 import { DefinitionManager } from './managers/DefinitionManager.js'
@@ -287,6 +290,24 @@ export function createInterpretContext(
 	options?: InterpretContextOptions,
 ): InterpretContextInterface {
 	return new InterpretContext(options)
+}
+
+/**
+ * Creates a carry-over ledger, returning a working {@link InterpretLedgerInterface}.
+ *
+ * @param options - Optional snapshot to restore keyed state from
+ * @returns A working {@link InterpretLedgerInterface}
+ *
+ * @example
+ * ```ts
+ * import { createInterpretLedger } from '@orkestrel/interpret'
+ *
+ * const ledger = createInterpretLedger()
+ * ledger.count // 0
+ * ```
+ */
+export function createInterpretLedger(options?: InterpretLedgerOptions): InterpretLedgerInterface {
+	return new InterpretLedger(options)
 }
 
 /**

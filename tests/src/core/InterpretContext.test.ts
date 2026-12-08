@@ -1,5 +1,5 @@
 import type { InterpretContextEventMap } from '@src/core'
-import { InterpretContext, isInterpretError } from '@src/core'
+import { InterpretContext, isInterpretError, parseInterpretContextSnapshot } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { captureError, createRecorders } from '@orkestrel/test'
 import { buildInterpretation } from '../../setup.js'
@@ -209,5 +209,32 @@ describe('InterpretContext', () => {
 			context.add(buildInterpretation({ text: 'c' }))
 			expect(context.previous().map((entry) => entry.text)).toEqual(['b', 'c'])
 		})
+	})
+
+	it('round-trips snapshot() through JSON and honors session and history option overrides', () => {
+		const context = new InterpretContext({ session: 's1', history: 2 })
+		context.add(buildInterpretation({ text: 'turn-1', digest: 'd1' }))
+		context.add(buildInterpretation({ text: 'turn-2', digest: 'd2' }))
+		context.subjects.add({ age: 25 })
+
+		const raw = JSON.stringify(context.snapshot())
+		const parsed = parseInterpretContextSnapshot(raw)
+		expect(parsed).toBeDefined()
+		const restored = new InterpretContext(parsed === undefined ? undefined : { snapshot: parsed })
+		expect(restored.session).toBe('s1')
+		expect(restored.previous().map((entry) => entry.text)).toEqual(['turn-1', 'turn-2'])
+		expect(restored.subjects.count).toBe(1)
+
+		const trimmed = new InterpretContext({
+			session: 's2',
+			history: 1,
+			snapshot: context.snapshot(),
+		})
+		expect(trimmed.session).toBe('s2')
+		expect(trimmed.previous().map((entry) => entry.text)).toEqual(['turn-2'])
+
+		trimmed.destroy()
+		restored.destroy()
+		context.destroy()
 	})
 })

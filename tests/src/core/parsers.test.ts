@@ -1,5 +1,9 @@
 import {
+	createInterpretContext,
+	createInterpretLedger,
 	parseDecimalFraction,
+	parseInterpretContextSnapshot,
+	parseInterpretLedgerSnapshot,
 	parseLiteralNumber,
 	parseQuantityUnit,
 	parseRecipe,
@@ -102,5 +106,22 @@ describe('parseDecimalFraction', () => {
 		expect(parseDecimalFraction('Infinity')).toBeUndefined()
 		expect(parseDecimalFraction('')).toBeUndefined()
 		expect(parseDecimalFraction('abc')).toBeUndefined()
+	})
+})
+
+describe('snapshot parsers', () => {
+	it('parses valid InterpretLedgerSnapshot and InterpretContextSnapshot JSON and rejects malformed input', () => {
+		const ledger = createInterpretLedger()
+		const ledgerJson = JSON.stringify(ledger.snapshot())
+		expect(parseInterpretLedgerSnapshot(ledgerJson)).toEqual(ledger.snapshot())
+		expect(parseInterpretLedgerSnapshot('not json')).toBeUndefined()
+		expect(parseInterpretLedgerSnapshot('{"sequence":-1,"entries":[]}')).toBeUndefined()
+
+		const context = createInterpretContext({ session: 's1', history: 2 })
+		const contextJson = JSON.stringify(context.snapshot())
+		expect(parseInterpretContextSnapshot(contextJson)).toEqual(context.snapshot())
+		expect(parseInterpretContextSnapshot('not json')).toBeUndefined()
+		expect(parseInterpretContextSnapshot('{}')).toBeUndefined()
+		context.destroy()
 	})
 })

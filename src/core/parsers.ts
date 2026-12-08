@@ -1,4 +1,11 @@
-import type { EntityMeasure, QuantityUnit, ReadbackLiteral, Recipe } from './types.js'
+import type {
+	EntityMeasure,
+	InterpretContextSnapshot,
+	InterpretLedgerSnapshot,
+	QuantityUnit,
+	ReadbackLiteral,
+	Recipe,
+} from './types.js'
 import { isFiniteNumber, parseJSONAs } from '@orkestrel/contract'
 import {
 	QUANTITY_UNITS,
@@ -6,7 +13,7 @@ import {
 	READBACK_LOCALIZED_DIGITS,
 	READBACK_STANDARD_DIGITS,
 } from './constants.js'
-import { isRecipe } from './validators.js'
+import { isInterpretContextSnapshot, isInterpretLedgerSnapshot, isRecipe } from './validators.js'
 
 // The interprets coercer inventory — a `parse*` leaf returns `T | undefined`
 // off-shape, never throwing, so JSON intake stays total at the boundary.
@@ -301,4 +308,40 @@ export function parseDecimalFraction(raw: string): readonly [bigint, bigint] | u
 	if (Math.abs(shift) > 40) return undefined
 	const signed = match[1] === '-' ? -digitsBig : digitsBig
 	return shift >= 0 ? [signed * 10n ** BigInt(shift), 1n] : [signed, 10n ** BigInt(-shift)]
+}
+
+/**
+ * Parses a JSON string into an {@link InterpretLedgerSnapshot}, failing safe to `undefined`.
+ *
+ * @param json - The JSON text to parse
+ * @returns An {@link InterpretLedgerSnapshot}, or `undefined` when malformed
+ *
+ * @example
+ * ```ts
+ * import { createInterpretLedger, parseInterpretLedgerSnapshot } from '@orkestrel/interpret'
+ *
+ * parseInterpretLedgerSnapshot(JSON.stringify(createInterpretLedger().snapshot())) // snapshot object
+ * parseInterpretLedgerSnapshot('{}') // undefined
+ * ```
+ */
+export function parseInterpretLedgerSnapshot(json: string): InterpretLedgerSnapshot | undefined {
+	return parseJSONAs(json, isInterpretLedgerSnapshot)
+}
+
+/**
+ * Parses a JSON string into an {@link InterpretContextSnapshot}, failing safe to `undefined`.
+ *
+ * @param json - The JSON text to parse
+ * @returns An {@link InterpretContextSnapshot}, or `undefined` when malformed
+ *
+ * @example
+ * ```ts
+ * import { createInterpretContext, parseInterpretContextSnapshot } from '@orkestrel/interpret'
+ *
+ * parseInterpretContextSnapshot(JSON.stringify(createInterpretContext().snapshot())) // snapshot object
+ * parseInterpretContextSnapshot('{}') // undefined
+ * ```
+ */
+export function parseInterpretContextSnapshot(json: string): InterpretContextSnapshot | undefined {
+	return parseJSONAs(json, isInterpretContextSnapshot)
 }

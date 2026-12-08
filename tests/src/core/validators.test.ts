@@ -20,8 +20,13 @@ import {
 import {
 	buildAccountLine,
 	createInterpret,
+	createInterpretContext,
+	createInterpretLedger,
 	interpretationContract,
 	projectInterpretation,
+	isInterpretContextSnapshot,
+	isInterpretLedgerSnapshot,
+	isRecordSnapshot,
 	isAccount,
 	isAccountCheck,
 	isAccountLine,
@@ -1758,5 +1763,30 @@ describe('Checkpoint A structural invariants', () => {
 		expect(
 			isReadbackScope({ start: 0, end: 5, bracket: 'sentence', role: undefined, scopes: [] }),
 		).toBe(false)
+	})
+
+	it('validates RecordSnapshot, InterpretLedgerSnapshot, and InterpretContextSnapshot', () => {
+		expect(
+			isRecordSnapshot({ entity: 'Note', records: [{ id: 'n1', version: 1, hash: 'h1' }] }),
+		).toBe(true)
+		expect(
+			isRecordSnapshot({ entity: 'Note', records: [{ id: 'n1', version: 0, hash: 'h1' }] }),
+		).toBe(false)
+		expect(
+			isRecordSnapshot(
+				{ entity: 'Note', records: [{ id: 'n1', version: 1, hash: 'h1' }] },
+				(entry): entry is { id: string; version: number; hash: string; extra: boolean } =>
+					isRecord(entry) && 'extra' in entry,
+			),
+		).toBe(false)
+
+		const ledger = createInterpretLedger()
+		expect(isInterpretLedgerSnapshot(ledger.snapshot())).toBe(true)
+		expect(isInterpretLedgerSnapshot({ sequence: 0, entries: [], extra: true })).toBe(false)
+
+		const context = createInterpretContext({ session: 's1', history: 2 })
+		expect(isInterpretContextSnapshot(context.snapshot())).toBe(true)
+		expect(isInterpretContextSnapshot({ ...context.snapshot(), extra: true })).toBe(false)
+		context.destroy()
 	})
 })

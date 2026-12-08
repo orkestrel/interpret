@@ -203,4 +203,19 @@ describe('DefinitionManager', () => {
 			expect(record.id).toBe('custom-definition')
 		})
 	})
+
+	it('indexes definitions by hash via locate() and round-trips through snapshot()', () => {
+		const manager = new DefinitionManager()
+		const def = createSymbolicDefinition('rate', 'Rate', [])
+		const first = manager.add(def)
+		const second = manager.add(def, { id: 'rate-copy' })
+		expect(manager.locate(first.hash)).toEqual([first, second])
+
+		const restored = new DefinitionManager({ snapshot: manager.snapshot() })
+		expect(restored.count).toBe(2)
+		expect(restored.definition('rate')).toEqual(first)
+		expect(restored.locate(first.hash)).toEqual([first, second])
+		restored.destroy()
+		manager.destroy()
+	})
 })
