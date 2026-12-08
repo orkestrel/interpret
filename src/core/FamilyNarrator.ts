@@ -1,5 +1,6 @@
 import type { AuditFault } from '@orkestrel/contract'
 import type {
+	Definition,
 	FactorResult,
 	GroupResult,
 	LogicalDefinition,
@@ -755,11 +756,17 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 				.map((ruling) =>
 					this.#rulingGuide(ruling, definition, described.get(ruling.pass) ?? [], lines),
 				),
-			...definition.passes
-				.filter((pass) => pass.reasoning === 'quantitative')
-				.map((pass) =>
-					this.#worksheetGuide(this.#writeName('pass', pass), false, { pass: pass.id }, [], pass),
-				),
+			...definition.passes.flatMap((pass) => {
+				if (pass.reasoning === 'quantitative') {
+					return [
+						this.#worksheetGuide(this.#writeName('pass', pass), false, { pass: pass.id }, [], pass),
+					]
+				}
+				if (pass.reasoning === 'symbolic' || pass.reasoning === 'deductive') {
+					return [this.#passGuide(this.#writeName('pass', pass), { pass: pass.id }, pass)]
+				}
+				return []
+			}),
 		]
 	}
 
@@ -797,6 +804,30 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 				...(note === undefined ? [] : this.#descriptionLines(note)),
 				...nested.filter((line) => line.source.rule !== undefined),
 			],
+		})
+	}
+
+	// A symbolic or deductive pass guide nests the pass narrator's own description under the pass heading.
+	#passGuide(named: AccountText, source: AccountSource, definition: Definition): AccountLine {
+		const applied: Definition =
+			definition.reasoning === 'symbolic'
+				? this.#applyGuide({
+						...definition,
+						equations: definition.equations.map((equation) => this.#applyGuide(equation)),
+					})
+				: definition.reasoning === 'deductive'
+					? this.#applyGuide({
+							...definition,
+							deductions: definition.deductions.map((deduction) => this.#applyGuide(deduction)),
+						})
+					: definition
+		const [title, ...parts] = this.#narrator.describe(applied).lines
+		return buildAccountLine({
+			role: 'condition',
+			decisive: false,
+			...named,
+			source,
+			lines: [...(title?.lines ?? []), ...parts],
 		})
 	}
 
@@ -1154,6 +1185,10 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 						...collectFieldGaps(field, true, this.#glossary, this.#units),
 					]
 				}
+				if (pass.reasoning === 'symbolic' || pass.reasoning === 'deductive') {
+					return [...collectNameGaps('pass', pass), ...this.#partGaps(pass)]
+				}
+				if (pass.reasoning !== 'logical') return []
 				const ruled = new Set(
 					rulings.filter((ruling) => ruling.pass === pass.id).map((ruling) => ruling.rule),
 				)
@@ -1199,7 +1234,7 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 	}
 
 	// The name of a worksheet's definition never prints, so it can't be missing.
-	#partGaps(definition: QuantitativeDefinition | LogicalDefinition): readonly GlossaryGap[] {
+	#partGaps(definition: Definition): readonly GlossaryGap[] {
 		return collectGaps([definition], this.#glossary, this.#units).filter(
 			(gap) => gap.part !== 'definition',
 		)

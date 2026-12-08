@@ -90,6 +90,8 @@ import { createRecipeShape } from './shapers.js'
  *
  * const result = interpret.interpret('calculate arithmetic value 42')
  * result.subject // { value: 42 }
+ * const batch = interpret.interpret(['calculate arithmetic value 42'])
+ * batch.length // 1
  * result.ambiguities // []
  * result.failures // []
  *

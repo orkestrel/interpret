@@ -1157,4 +1157,87 @@ describe('Clarifier — what carries, and what a computation reads', () => {
 		})
 		expect(clarified.entities.find((entity) => entity.name === 'b')?.span).toBeUndefined()
 	})
+
+	it('carries domain-scoped facts beyond context history cap using InterpretLedger and falls back for custom context implementations', () => {
+		const recipe = buildInterpretRecipe({
+			domain: 'arithmetic',
+			mappings: [
+				{ entity: 'a', aliases: [], field: 'a' },
+				{ entity: 'b', aliases: [], field: 'b' },
+			],
+			computations: [],
+			shape: objectShape({ a: numberShape(), b: numberShape() }),
+		})
+		const otherRecipe = buildInterpretRecipe({
+			id: 'other',
+			domain: 'physics',
+			mappings: [{ entity: 'a', aliases: [], field: 'a' }],
+			computations: [],
+			shape: objectShape({ a: numberShape() }),
+		})
+		const physicsIntent: Intent = { action: 'calculate', domain: 'physics', confidence: 1 }
+
+		const boundedContext = new InterpretContext({ history: 2 })
+		boundedContext.add(
+			buildInterpretation({
+				recipe: recipe.id,
+				intent,
+				entities: [buildStatedEntity('a', 11)],
+			}),
+		)
+		// Evict the turn holding `a = 11` from the bounded previous() ring buffer, plus add a different domain
+		boundedContext.add(
+			buildInterpretation({
+				recipe: otherRecipe.id,
+				intent: physicsIntent,
+				entities: [buildStatedEntity('a', 99)],
+			}),
+		)
+		boundedContext.add(
+			buildInterpretation({
+				recipe: otherRecipe.id,
+				intent: physicsIntent,
+				entities: [],
+			}),
+		)
+		expect(boundedContext.previous()).toHaveLength(2)
+
+		const carriedFromLedger = new Clarifier().clarify(
+			[buildStatedEntity('b', 22)],
+			recipe,
+			boundedContext,
+			intent,
+		)
+		const carriedA = carriedFromLedger.entities.find((entity) => entity.name === 'a')
+		expect(carriedA?.value).toBe(11)
+		expect(carriedA?.provenance).toEqual({ category: 'carried' })
+		expect(carriedFromLedger.ambiguities).toEqual([])
+
+		const priorForFallback = buildInterpretation({
+			recipe: recipe.id,
+			intent,
+			entities: [buildStatedEntity('a', 33)],
+		})
+		const carriedFallback = new Clarifier().clarify(
+			[buildStatedEntity('b', 44)],
+			recipe,
+			new (class {
+				readonly emitter = boundedContext.emitter
+				readonly session = undefined
+				readonly subjects = boundedContext.subjects
+				readonly definitions = boundedContext.definitions
+				previous() {
+					return [priorForFallback]
+				}
+				entities() {
+					return priorForFallback.entities
+				}
+				add(): void {}
+				clear(): void {}
+				destroy(): void {}
+			})(),
+			intent,
+		)
+		expect(carriedFallback.entities.find((entity) => entity.name === 'a')?.value).toBe(33)
+	})
 })

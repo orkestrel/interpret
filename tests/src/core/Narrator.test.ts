@@ -9788,5 +9788,151 @@ describe('Narrator', () => {
 			expect(wrongComparisonLine.passed).toBe(false)
 			expect(wrongComparisonLine.comparisons).toContain('age')
 		})
+
+		it('grounds spelled number-word rule titles, ignores reference prefixes, and checks detail:line symbolic/deductive controls', () => {
+			const ruleTwoDef = createLogicalDefinition('grant', 'Loan review', [
+				createRule(
+					'rule-two',
+					[createAtom('age', 'from', 21)],
+					createAtom('approved', 'equals', true),
+					{ name: 'Rule Two' },
+				),
+			])
+			const ruleTwoRes = createLogicalReasoner().reason({ age: 25 }, ruleTwoDef)
+			const ageNarrator = new Narrator({ glossary: { labels: { age: 'Applicant age' } } })
+			const ruleTwoProse = renderProse(ageNarrator.narrate(ruleTwoDef, ruleTwoRes), ageNarrator, {
+				detail: 'reasons',
+			})
+			const verifiedRuleTwo = ageNarrator.verify(ruleTwoProse, ruleTwoDef, ruleTwoRes, {
+				subject: { age: 25 },
+				detail: 'reasons',
+			})
+			expect(verifiedRuleTwo.passed).toBe(true)
+			expect(verifiedRuleTwo.values.unexpected).toEqual([])
+			expect(verifiedRuleTwo.values.swaps).toEqual([])
+
+			const refPrefixed = ageNarrator.verify(
+				`Per Section 2, Step 1: ${ruleTwoProse}`,
+				ruleTwoDef,
+				ruleTwoRes,
+				{ subject: { age: 25 }, detail: 'reasons' },
+			)
+			expect(refPrefixed.passed).toBe(true)
+			expect(refPrefixed.values.unexpected).toEqual([])
+
+			const symDef = createSymbolicDefinition('area', 'Floor area', [
+				createEquation(
+					'area',
+					createVariable('area'),
+					createOperation('multiply', createVariable('width'), createVariable('depth')),
+					'area',
+					{ name: 'Floor area' },
+				),
+			])
+			const symSubject = { width: 4, depth: 5 }
+			const symRes = createSymbolicReasoner().reason(symSubject, symDef)
+			const symNarrator = new Narrator({
+				glossary: { labels: { width: 'width', depth: 'depth', area: 'floor area' } },
+			})
+			const symLineProse = renderProse(symNarrator.narrate(symDef, symRes), symNarrator, {
+				detail: 'line',
+				layout: 'sentence',
+			})
+			const symLineClean = symNarrator.verify(symLineProse, symDef, symRes, {
+				subject: symSubject,
+				detail: 'line',
+			})
+			expect(symLineClean.passed).toBe(true)
+			expect(symLineClean.values.unexpected).toEqual([])
+			expect(symLineClean.values.swaps).toEqual([])
+
+			const symLineWrong = symNarrator.verify('Floor area sets floor area to 99.', symDef, symRes, {
+				subject: symSubject,
+				detail: 'line',
+			})
+			expect(symLineWrong.passed).toBe(false)
+			expect(
+				symLineWrong.values.swaps.length + symLineWrong.values.unexpected.length,
+			).toBeGreaterThan(0)
+
+			const dedDef = createDeductiveDefinition(
+				'quotas',
+				'Venue quotas',
+				[createFact('seed', 'hall', ['north', 10])],
+				[
+					createDeduction(
+						'd1',
+						[createFact('p1', 'hall', ['?zone', '?limit'])],
+						createFact('c1', 'allowed', ['?zone', '?limit']),
+						{ name: 'Allowed step' },
+					),
+					createDeduction(
+						'd2',
+						[createFact('p2', 'allowed', ['?zone', '?limit'])],
+						createFact('c2', 'queued', ['?zone', '?limit']),
+						{ name: 'Queued step' },
+					),
+					createDeduction(
+						'd3',
+						[createFact('p3', 'queued', ['?zone', '?limit'])],
+						createFact('c3', 'ready', ['?zone', '?limit']),
+						{ name: 'Ready step' },
+					),
+				],
+			)
+			const dedRes = createDeductiveReasoner().reason({}, dedDef)
+			const dedNarrator = new Narrator({
+				glossary: {
+					labels: {},
+					predicates: {
+						hall: 'hall quota',
+						allowed: 'allowed quota',
+						queued: 'queued quota',
+						ready: 'ready quota',
+					},
+				},
+			})
+			const dedLineProse = renderProse(dedNarrator.narrate(dedDef, dedRes), dedNarrator, {
+				detail: 'line',
+				layout: 'sentence',
+			})
+			const dedLineClean = dedNarrator.verify(dedLineProse, dedDef, dedRes, {
+				subject: {},
+				detail: 'line',
+			})
+			expect(dedLineClean.passed).toBe(true)
+			expect(dedLineClean.values.unexpected).toEqual([])
+			expect(dedLineClean.values.swaps).toEqual([])
+
+			const dedLineWrong = dedNarrator.verify(
+				'Venue quotas adds ready quota: north, 99.',
+				dedDef,
+				dedRes,
+				{
+					subject: {},
+					detail: 'line',
+				},
+			)
+			expect(dedLineWrong.passed).toBe(false)
+			expect(dedLineWrong.values.unexpected).toContain(99)
+
+			const greekDef = createQuantitativeDefinition('greekCheck', 'Greek rule', [
+				createFactorGroup('g', 'sum', [createFieldFactor('f', 'word', { name: 'ΛΌΓΟΣ' })]),
+			])
+			const greekNarrator = new Narrator({
+				glossary: { labels: { word: 'ΛΌΓΟΣ' } },
+			})
+			const greekResult = createQuantitativeReasoner().reason({ word: 2 }, greekDef)
+			const greekVerified = greekNarrator.verify(
+				'Greek rule totals 2 because λόγοσ is 2.',
+				greekDef,
+				greekResult,
+				{
+					subject: { word: 2 },
+				},
+			)
+			expect(greekVerified.passed).toBe(true)
+			expect(greekVerified.labels).toEqual([])
+		})
 	})
 })

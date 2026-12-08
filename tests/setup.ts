@@ -4007,9 +4007,7 @@ export function collectFamilyConnectives(
  * @param definition - The definition to read
  * @returns One display path per read, in order
  */
-export function collectFamilySources(
-	definition: QuantitativeDefinition | LogicalDefinition,
-): readonly string[] {
+export function collectFamilySources(definition: Definition): readonly string[] {
 	return definition.reasoning === 'quantitative'
 		? definition.groups
 				.flatMap((group) => group.factors)
@@ -4729,7 +4727,11 @@ export function buildRefusedRuns(): readonly RefusedRun[] {
 	const square = createEquation(
 		'square',
 		createVariable('area'),
-		createOperation('power', createVariable('side'), createConstant(2)),
+		createOperation(
+			'add',
+			createOperation('power', createVariable('side'), createConstant(2)),
+			createVariable('side'),
+		),
 		'side',
 		{ name: 'Square' },
 	)
@@ -4739,6 +4741,15 @@ export function buildRefusedRuns(): readonly RefusedRun[] {
 	const rated = createEquation('rated', createVariable('rate'), createConstant(3), 'rate', {
 		name: 'Rate card',
 	})
+	const cyclicRated = createEquation(
+		'rated',
+		createVariable('rate'),
+		createVariable('area'),
+		'rate',
+		{
+			name: 'Rate card',
+		},
+	)
 	const broken = createEquation(
 		'broken',
 		createVariable('area'),
@@ -4970,10 +4981,13 @@ export function buildRefusedRuns(): readonly RefusedRun[] {
 		[
 			'an equation ahead of the one it needs',
 			symbolic,
-			createSymbolicDefinition('room', 'Room size', [ahead, rated]),
+			createSymbolicDefinition('room', 'Room size', [ahead, cyclicRated]),
 			{},
 			true,
-			['Floor cost could not be solved (Hourly rate)'],
+			[
+				'Floor cost could not be solved (Floor area)',
+				'Rate card could not be solved (Hourly rate)',
+			],
 		],
 		[
 			'a division by zero',
@@ -9889,6 +9903,131 @@ export function buildRankingCases(): readonly MatrixCase[] {
 			observed: {
 				ordering: 'unchanged',
 				standing: standings.find((item) => item.field === targetKey)?.status ?? 'optional',
+			},
+		}
+	})
+}
+
+/** Lists four-mode read-back verification subjects across detail modes and Wave 4 scoping controls. */
+export const VERIFY_SUBJECTS: readonly MatrixSubject[] = (
+	['quantitative', 'logical', 'symbolic', 'deductive'] as const
+).flatMap((reasoning) =>
+	(['line', 'reasons'] as const).flatMap((detail) =>
+		(['clean', 'reference', 'titleWord', 'missing', 'swap'] as const).map((control) => ({
+			reasoning,
+			detail,
+			control,
+		})),
+	),
+)
+
+/** Evaluates `Narrator.verify` across all four definition kinds, detail modes, and Wave 4 controls. */
+export function buildVerifyCases(): readonly MatrixCase[] {
+	const narrator = surface.createNarrator({
+		glossary: {
+			labels: { width: 'width', depth: 'depth', area: 'floor area', approved: 'approved' },
+			predicates: { hall: 'hall quota', allowed: 'allowed quota' },
+		},
+	})
+	return VERIFY_SUBJECTS.map((entry, index) => {
+		const reasoning = String(entry.reasoning)
+		const detail = entry.detail === 'line' ? 'line' : 'reasons'
+		const control = String(entry.control)
+		const isTitleWord = control === 'titleWord'
+		const quantDef = createQuantitativeDefinition(
+			'q-plan',
+			isTitleWord ? 'Plan Two' : 'Plan review',
+			[
+				createFactorGroup(
+					'g1',
+					'sum',
+					[createFieldFactor('f1', 'width', { name: isTitleWord ? 'Rule Two' : 'Width charge' })],
+					{ name: isTitleWord ? 'Group Two' : 'Base group' },
+				),
+			],
+		)
+		const logicDef = createLogicalDefinition('l-plan', isTitleWord ? 'Plan Two' : 'Loan review', [
+			createRule('r1', [createAtom('width', 'from', 18)], createAtom('approved', 'equals', true), {
+				name: isTitleWord ? 'Rule Two' : 'Width check',
+			}),
+		])
+		const symDef = createSymbolicDefinition('s-plan', isTitleWord ? 'Plan Two' : 'Floor area', [
+			createEquation(
+				'area',
+				createVariable('area'),
+				createOperation('multiply', createVariable('width'), createVariable('depth')),
+				'area',
+				{ name: isTitleWord ? 'Rule Two' : 'Floor area' },
+			),
+		])
+		const dedDef = createDeductiveDefinition(
+			'd-plan',
+			isTitleWord ? 'Plan Two' : 'Venue quotas',
+			[createFact('seed', 'hall', ['north', 10])],
+			[
+				createDeduction(
+					'd1',
+					[createFact('p1', 'hall', ['?zone', '?limit'])],
+					createFact('c1', 'allowed', ['?zone', '?limit']),
+					{ name: isTitleWord ? 'Rule Two' : 'Allowed step' },
+				),
+			],
+		)
+		const fixture: {
+			readonly def: Definition
+			readonly res: ReasonResult
+			readonly subject: Subject
+			readonly swapNum: string
+		} =
+			reasoning === 'quantitative'
+				? {
+						def: quantDef,
+						res: createQuantitativeReasoner().reason({ width: 20 }, quantDef),
+						subject: { width: 20 },
+						swapNum: '20',
+					}
+				: reasoning === 'logical'
+					? {
+							def: logicDef,
+							res: createLogicalReasoner().reason({ width: 25 }, logicDef),
+							subject: { width: 25 },
+							swapNum: '25',
+						}
+					: reasoning === 'symbolic'
+						? {
+								def: symDef,
+								res: createSymbolicReasoner().reason({ width: 4, depth: 5 }, symDef),
+								subject: { width: 4, depth: 5 },
+								swapNum: '20',
+							}
+						: {
+								def: dedDef,
+								res: createDeductiveReasoner().reason({}, dedDef),
+								subject: {},
+								swapNum: '10',
+							}
+		const cleanProse = surface.renderProse(narrator.narrate(fixture.def, fixture.res), narrator, {
+			detail,
+			layout: 'sentence',
+		})
+		const text =
+			control === 'reference'
+				? `Per Section 2, Step 1: ${cleanProse}`
+				: control === 'missing'
+					? `${fixture.def.name}.`
+					: control === 'swap'
+						? cleanProse.replaceAll(fixture.swapNum, '99')
+						: cleanProse
+		const verified = narrator.verify(text, fixture.def, fixture.res, {
+			subject: fixture.subject,
+			detail,
+		})
+		return {
+			label: `verify-${String(index + 1)}`,
+			subject: entry,
+			observed: {
+				passed: verified.passed ? 'pass' : 'reject',
+				polarity: verified.polarity,
 			},
 		}
 	})

@@ -14,7 +14,7 @@ import type {
 	Recipe,
 } from '../types.js'
 import { isArray, isFiniteNumber } from '@orkestrel/contract'
-import { createSubjectDoor, formatField } from '@orkestrel/reason'
+import { createSubjectDoor, formatField, matchesFrozenTree } from '@orkestrel/reason'
 import { InterpretError } from '../errors.js'
 import {
 	buildSubject,
@@ -30,6 +30,7 @@ import {
 	variablesOf,
 } from '../helpers.js'
 import { CONFIDENCE_COMPUTED, CONFIDENCE_DEFAULT } from '../constants.js'
+import { InterpretLedger } from '../InterpretLedger.js'
 import { Narrator } from '../Narrator.js'
 
 /**
@@ -90,6 +91,7 @@ import { Narrator } from '../Narrator.js'
  * ```
  */
 export class Clarifier implements ClarifierInterface {
+	static readonly #planCache = new WeakMap<readonly ComputedField[], readonly ComputedField[]>()
 	readonly #floor: number
 	readonly #narrator: NarratorInterface
 	readonly #door: SubjectDoorInterface = createSubjectDoor()
@@ -163,16 +165,9 @@ export class Clarifier implements ClarifierInterface {
 		refusals?: readonly NumberRefusal[],
 	): void {
 		if (context === undefined) return
-		const fresh = [...filledFields]
 		const domainLower = intent.domain?.toLowerCase()
-		const sameDomainTurns = context
-			.previous()
-			.filter(
-				(prior) =>
-					domainLower !== undefined &&
-					prior.intent.domain?.toLowerCase() === domainLower &&
-					(prior.recipe === undefined || prior.recipe === recipe.id),
-			)
+		if (domainLower === undefined || domainLower !== recipe.domain.toLowerCase()) return
+		const fresh = [...filledFields]
 		const currentContested = new Set(
 			(refusals ?? [])
 				.filter(
@@ -187,7 +182,21 @@ export class Clarifier implements ClarifierInterface {
 				)
 				.map((refusal) => formatField(refusal.field ?? '')),
 		)
-		const held = collectCarriedEntities(sameDomainTurns, recipe).filter(
+		const ledger = InterpretLedger.read(context)
+		const rawHeld =
+			ledger === undefined
+				? collectCarriedEntities(
+						context
+							.previous()
+							.filter(
+								(prior) =>
+									prior.intent.domain?.toLowerCase() === domainLower &&
+									(prior.recipe === undefined || prior.recipe === recipe.id),
+							),
+						recipe,
+					)
+				: ledger.select(recipe)
+		const held = rawHeld.filter(
 			(entity) => !currentContested.has(formatField(findEntityField(entity, recipe.mappings))),
 		)
 		for (const mapping of recipe.mappings) {
@@ -279,6 +288,10 @@ export class Clarifier implements ClarifierInterface {
 	// arbitrary evaluation order. A compositional graph traversal, so it stays
 	// a private orchestration step rather than a leaf.
 	#orderComputations(computations: readonly ComputedField[]): readonly ComputedField[] {
+		if (computations.length === 0) return computations
+		const cached = Clarifier.#planCache.get(computations)
+		if (cached !== undefined) return cached
+
 		const byField = new Map<string, ComputedField>()
 		for (const computation of computations) byField.set(formatField(computation.field), computation)
 
@@ -311,7 +324,9 @@ export class Clarifier implements ClarifierInterface {
 			}
 		}
 
-		return ordered
+		const frozen = Object.freeze(ordered)
+		if (matchesFrozenTree(computations)) Clarifier.#planCache.set(computations, frozen)
+		return frozen
 	}
 
 	// One ambiguity per fault the door refused, one per mapped value read below the floor, and one

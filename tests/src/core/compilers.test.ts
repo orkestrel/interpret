@@ -2166,3 +2166,148 @@ describe('matchesCleanSubject', () => {
 		).toBe(false)
 	})
 })
+
+describe('compileEntities — Wave 4 model-prose markdown, unmeasured revisions, and reference scoping', () => {
+	it('extracts entities across markdown bullets and emphasis wrappers while isolating bullet negation', () => {
+		const mappings = [
+			{ entity: 'age', aliases: [], field: 'age' },
+			{ entity: 'income', aliases: [], field: 'income' },
+		]
+		const shape = objectShape({ age: numberShape(), income: numberShape() })
+		const bulleted = '\n- **Age**: 35\n- __Income__: $85,000\n'
+		const held = compileEntities(scanNumbers(bulleted), mappings, bulleted, shape)
+		expect(held.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['age', 35],
+			['income', 85_000],
+		])
+
+		const emphasized = 'Applicant *age* is 35 and `income` is `$85,000`.'
+		const empHeld = compileEntities(scanNumbers(emphasized), mappings, emphasized, shape)
+		expect(empHeld.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['age', 35],
+			['income', 85_000],
+		])
+
+		const isolatedBullet = '- Not applicable\n- **Age**: 35\n- **Income**: $85,000'
+		const isolatedHeld = compileEntities(
+			scanNumbers(isolatedBullet),
+			mappings,
+			isolatedBullet,
+			shape,
+		)
+		expect(isolatedHeld.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['age', 35],
+			['income', 85_000],
+		])
+
+		const negatedAge = 'Applicant age is not 35.'
+		const negatedHeld = compileEntities(scanNumbers(negatedAge), mappings, negatedAge, shape)
+		expect(negatedHeld.entities).toEqual([])
+	})
+
+	it('resolves explicit unmeasured discourse revisions in favor of the revised value while preserving neutral conflicts', () => {
+		const mappings = [
+			{ entity: 'age', aliases: [], field: 'age' },
+			{ entity: 'income', aliases: [], field: 'income' },
+			{ entity: 'accidents', aliases: [], field: 'accidents' },
+		]
+		const shape = objectShape({
+			age: numberShape(),
+			income: numberShape(),
+			accidents: optionalShape(numberShape(), { default: 0 }),
+		})
+		const revisedText =
+			'Age: 35. Initially estimated income: $60,000; revised final income: $85,000.'
+		const revised = compileEntities(scanNumbers(revisedText), mappings, revisedText, shape)
+		expect(revised.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['age', 35],
+			['income', 85_000],
+		])
+
+		const duplicateText = 'Score: 500. Score: 600.'
+		const scoreMap = [{ entity: 'score', aliases: [], field: 'score' }]
+		const duplicate = compileEntities(
+			scanNumbers(duplicateText),
+			scoreMap,
+			duplicateText,
+			objectShape({ score: numberShape() }),
+		)
+		expect(duplicate.entities.filter((entity) => entity.name === 'score')).toEqual([])
+	})
+
+	it('skips undeclared reference numbers such as Section 2 and Step 1 while keeping declared reference fields', () => {
+		const text = 'Per Section 2, Step 1, Chapter 3. Applicant age is 35.'
+		const held = compileEntities(
+			scanNumbers(text),
+			[{ entity: 'age', aliases: [], field: 'age' }],
+			text,
+			objectShape({ age: numberShape() }),
+		)
+		expect(held.entities.map((entity) => [entity.name, entity.value])).toEqual([['age', 35]])
+		expect(held.refusals).toBeUndefined()
+
+		const stepText = 'Step 4, age 35.'
+		const stepHeld = compileEntities(
+			scanNumbers(stepText),
+			[
+				{ entity: 'step', aliases: [], field: 'step' },
+				{ entity: 'age', aliases: [], field: 'age' },
+			],
+			stepText,
+			objectShape({ step: numberShape(), age: numberShape() }),
+		)
+		expect(stepHeld.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['step', 4],
+			['age', 35],
+		])
+	})
+
+	it('extracts markdown emphasized colon labels and preserves items preceding negated bullets', () => {
+		const mappings = [
+			{ entity: 'age', aliases: [], field: 'age' },
+			{ entity: 'score', aliases: [], field: 'score' },
+			{ entity: 'limit', aliases: [], field: 'limit' },
+		]
+		const shape = objectShape({
+			age: numberShape(),
+			score: numberShape(),
+			limit: numberShape(),
+		})
+
+		const colonWrapped = '- **Age:** 35\n- **Score:** 100'
+		const colonHeld = compileEntities(scanNumbers(colonWrapped), mappings, colonWrapped, shape)
+		expect(colonHeld.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['age', 35],
+			['score', 100],
+		])
+
+		const bulletNegated = '- age: 25\n- not score: 10\n- limit: 50'
+		const bulletHeld = compileEntities(scanNumbers(bulletNegated), mappings, bulletNegated, shape)
+		expect(bulletHeld.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['age', 25],
+			['limit', 50],
+		])
+		expect(bulletHeld.refusals?.items).toEqual([
+			expect.objectContaining({ reason: 'negation', field: 'score', text: '"10"' }),
+		])
+
+		const inlineNegated = '- age: 25 - not score: 10 - limit: 50'
+		const inlineHeld = compileEntities(scanNumbers(inlineNegated), mappings, inlineNegated, shape)
+		expect(inlineHeld.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['age', 25],
+			['limit', 50],
+		])
+
+		const wrappedNegated = '- age: 25\n- **not score:** 10\n- limit: 50'
+		const wrappedHeld = compileEntities(
+			scanNumbers(wrappedNegated),
+			mappings,
+			wrappedNegated,
+			shape,
+		)
+		expect(wrappedHeld.entities.map((entity) => [entity.name, entity.value])).toEqual([
+			['age', 25],
+			['limit', 50],
+		])
+	})
+})

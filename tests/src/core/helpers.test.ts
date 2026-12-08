@@ -5319,4 +5319,12 @@ describe('natural-language U2b helpers', () => {
 			gain: 1,
 		})
 	})
+
+	it('matches Unicode case-folding equivalents outside the narrow fold-edge table in scanReadbackMentions', () => {
+		const greek = scanReadbackMentions('λόγοσ ready', [{ text: 'ΛΌΓΟΣ', field: 'word' }])
+		expect(greek.map((entry) => entry.phrase.text)).toEqual(['ΛΌΓΟΣ'])
+
+		const micro = scanReadbackMentions('dose µm holds', [{ text: 'μm', field: 'unit' }])
+		expect(micro.map((entry) => entry.phrase.text)).toEqual(['μm'])
+	})
 })

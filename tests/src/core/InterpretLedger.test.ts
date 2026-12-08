@@ -1,0 +1,115 @@
+import { numberShape, objectShape } from '@orkestrel/contract'
+import {
+	createQuantitativeDefinition,
+	createFactorGroup,
+	createFieldFactor,
+} from '@orkestrel/reason'
+import { InterpretContext } from '@src/core'
+import { InterpretLedger } from '../../../src/core/InterpretLedger.js'
+import { describe, expect, it } from 'vitest'
+
+describe('InterpretLedger', () => {
+	it('retains keyed (domain, recipe) facts beyond the ring buffer cap and contracts contested nested paths', () => {
+		const definition = createQuantitativeDefinition('r1', 'R1', [
+			createFactorGroup('g', 'sum', [createFieldFactor('age', ['applicant', 'age'])]),
+		])
+		const shape = objectShape({ applicant: objectShape({ age: numberShape() }) })
+		const context = new InterpretContext({ history: 2 })
+		const ledger = InterpretLedger.read(context)
+		expect(ledger).toBeDefined()
+
+		const insurance = {
+			id: 'ins',
+			name: 'ins',
+			domain: 'insurance',
+			intents: ['calculate'],
+			mappings: [{ entity: 'age', aliases: [], field: ['applicant', 'age'] }],
+			computations: [],
+			definition,
+			shape,
+		}
+		const auto = {
+			id: 'auto',
+			name: 'auto',
+			domain: 'automotive',
+			intents: ['calculate'],
+			mappings: [{ entity: 'age', aliases: [], field: ['applicant', 'age'] }],
+			computations: [],
+			definition,
+			shape,
+		}
+
+		context.add({
+			text: 'age 25',
+			normalized: 'age 25',
+			intent: { action: 'calculate', domain: 'insurance', confidence: 1 },
+			recipe: 'ins',
+			version: 1,
+			entities: [{ name: 'age', value: 25, provenance: { category: 'extracted' }, confidence: 1 }],
+			mappings: [],
+			ambiguities: [],
+			repairs: [],
+			defaulted: [],
+			prompt: '',
+			stages: [],
+			failures: [],
+			confidence: 1,
+			digest: 'd1',
+		})
+
+		// Push 2 unrelated domain turns to evict 'ins' from context.previous().
+		for (const d of ['d2', 'd3']) {
+			context.add({
+				text: 'auto',
+				normalized: 'auto',
+				intent: { action: 'calculate', domain: 'automotive', confidence: 1 },
+				recipe: 'auto',
+				version: 1,
+				entities: [
+					{ name: 'age', value: 40, provenance: { category: 'extracted' }, confidence: 1 },
+				],
+				mappings: [],
+				ambiguities: [],
+				repairs: [],
+				defaulted: [],
+				prompt: '',
+				stages: [],
+				failures: [],
+				confidence: 1,
+				digest: d,
+			})
+		}
+
+		expect(context.previous()).toHaveLength(2)
+		expect(ledger?.select(insurance)).toMatchObject([{ name: 'age', value: 25 }])
+		expect(ledger?.select(auto)).toMatchObject([{ name: 'age', value: 40 }])
+
+		// Unreciped same-domain refusal contracts nested path ['applicant', 'age'].
+		context.add({
+			text: 'age 25 vs 30',
+			normalized: 'age 25 vs 30',
+			intent: { action: 'calculate', domain: 'insurance', confidence: 1 },
+			entities: [],
+			refusals: {
+				items: [
+					{ text: '"25"', start: 4, end: 6, reason: 'conflict', field: ['applicant', 'age'] },
+				],
+				omitted: 0,
+			},
+			mappings: [],
+			ambiguities: [],
+			repairs: [],
+			defaulted: [],
+			prompt: '',
+			stages: [],
+			failures: [],
+			confidence: 1,
+			digest: 'd4',
+		})
+		expect(ledger?.select(insurance)).toEqual([])
+
+		context.clear()
+		expect(ledger?.select(auto)).toEqual([])
+		context.destroy()
+	})
+})

@@ -2,11 +2,19 @@ import { createContract, GUARD_DEPTH_LIMIT, isRecord } from '@orkestrel/contract
 import { createProgram } from '@orkestrel/program'
 import { createRater } from '@orkestrel/rater'
 import {
+	createAtom,
 	createConstant,
+	createDeduction,
+	createDeductiveDefinition,
+	createEquation,
+	createFact,
 	createFactorGroup,
 	createFieldFactor,
+	createLogicalDefinition,
 	createOperation,
 	createQuantitativeDefinition,
+	createRule,
+	createSymbolicDefinition,
 	createVariable,
 } from '@orkestrel/reason'
 import {
@@ -15,7 +23,9 @@ import {
 	interpretationContract,
 	projectInterpretation,
 	isAccount,
+	isAccountCheck,
 	isAccountLine,
+	isAccountResult,
 	isAccountSource,
 	isAccountClaim,
 	isAmendment,
@@ -1655,5 +1665,98 @@ describe('isReadNumber', () => {
 		for (const hostile of [...ADVERSARIAL, ...createHostileValues()]) {
 			expect(isReadNumber(hostile)).toBe(false)
 		}
+	})
+})
+
+describe('Checkpoint A structural invariants', () => {
+	it('leaves unknown payload getters unread on Entity, FieldRecord, StageRecord, Check, and CheckResult', () => {
+		const entityRecord = {
+			name: 'income',
+			provenance: { category: 'extracted' },
+			confidence: 1,
+		}
+		const fieldRecord = {
+			field: 'income',
+			provenance: { category: 'extracted' },
+			confidence: 1,
+		}
+		const stageRecord = {
+			stage: 'extract',
+			failed: false,
+		}
+		const checkRecord = { field: 'age', operator: 'from' }
+		const resultRecord = { check: { field: 'age', operator: 'from' }, state: 'met' }
+		for (const [target, key] of [
+			[entityRecord, 'value'],
+			[fieldRecord, 'value'],
+			[stageRecord, 'input'],
+			[stageRecord, 'output'],
+			[checkRecord, 'value'],
+			[resultRecord, 'actual'],
+		] as const) {
+			Object.defineProperty(target, key, {
+				enumerable: true,
+				get(): never {
+					throw new Error('must not evaluate opaque unknown value')
+				},
+			})
+		}
+		expect(isEntity(entityRecord)).toBe(true)
+		expect(isFieldRecord(fieldRecord)).toBe(true)
+		expect(isStageRecord(stageRecord)).toBe(true)
+		expect(isAccountCheck(checkRecord)).toBe(true)
+		expect(isAccountResult(resultRecord)).toBe(true)
+	})
+
+	it('accepts four-mode FamilyQualification definitions covering logical, quantitative, symbolic, and deductive passes', () => {
+		const logicalPass = createLogicalDefinition('log', 'Logical', [
+			createRule('r1', [createAtom('age', 'from', 18)], createAtom('eligible', 'equals', true)),
+		])
+		const quantitativePass = createQuantitativeDefinition('quant', 'Quantitative', [
+			createFactorGroup('base', 'sum', [createFieldFactor('f1', 'income')]),
+		])
+		const symbolicPass = createSymbolicDefinition('sym', 'Symbolic', [
+			createEquation(
+				'e1',
+				createVariable('adjusted'),
+				createOperation('add', createVariable('income'), createConstant(100)),
+				'adjusted',
+			),
+		])
+		const deductivePass = createDeductiveDefinition(
+			'ded',
+			'Deductive',
+			[createFact('f1', 'member', ['alice'])],
+			[
+				createDeduction(
+					'd1',
+					[createFact('p1', 'member', ['?who'])],
+					createFact('c1', 'approved', ['?who']),
+				),
+			],
+		)
+		expect(
+			isFamilyQualification({
+				id: 'four-mode',
+				name: 'Four Mode Qualification',
+				passes: [logicalPass, quantitativePass, symbolicPass, deductivePass],
+			}),
+		).toBe(true)
+		expect(
+			isFamilyQualification({
+				id: 'four-mode-bad',
+				name: 'Bad',
+				passes: [{ reasoning: 'symbolic' }],
+			}),
+		).toBe(false)
+
+		expect(isReadbackScope({ start: 0, end: 5, bracket: 'sentence', scopes: [], extra: 1 })).toBe(
+			false,
+		)
+		expect(isReadbackScope({ start: 0, end: 5, bracket: 'sentence' })).toBe(false)
+		expect(isReadbackScope({ start: 0, end: 5, bracket: 'sentence', scopes: [123] })).toBe(false)
+		expect(
+			isReadbackScope({ start: 0, end: 5, bracket: 'sentence', role: undefined, scopes: [] }),
+		).toBe(false)
 	})
 })

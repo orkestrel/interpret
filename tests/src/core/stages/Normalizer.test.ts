@@ -133,4 +133,67 @@ describe('Normalizer', () => {
 		const literalDollar = new Normalizer({ corrections: { cost: '$&!' } }).normalize('cost is high')
 		expect(literalDollar.text).toBe('$&! is high')
 	})
+
+	it('scales deterministically near INTERPRET_TEXT_LIMIT under single-pass defaults and handles fallback rules', () => {
+		const singlePass = new Normalizer()
+		const unit = "I'm ready and can't stop. "
+		const largeText = unit.repeat(2500).trimEnd()
+		expect(largeText.length).toBe(64_999)
+		const first = singlePass.normalize(largeText)
+		const second = singlePass.normalize(largeText)
+		expect(second).toEqual(first)
+		expect(first.changes).toEqual([
+			{ from: "can't", to: 'cannot' },
+			{ from: "i'm", to: 'i am' },
+		])
+		expect(first.edits).toHaveLength(5000)
+
+		const chainedStage = new Normalizer({
+			defaults: false,
+			corrections: { alpha: 'beta', beta: 'gamma', '@fee': 'at-fee' },
+		})
+		const chainedResult = chainedStage.normalize('alpha and call@fee today')
+		expect(chainedResult.text).toBe('gamma and callat-fee today')
+		expect(chainedResult.changes).toEqual([
+			{ from: 'alpha', to: 'beta' },
+			{ from: 'beta', to: 'gamma' },
+			{ from: '@fee', to: 'at-fee' },
+		])
+
+		const overlapping = new Normalizer({
+			defaults: false,
+			contractions: { 'b c': 'X', 'a b': 'Y' },
+		}).normalize('a b c')
+		expect(overlapping.text).toBe('a X')
+		expect(overlapping.changes).toEqual([{ from: 'b c', to: 'X' }])
+
+		const boundaryPhrase = new Normalizer({
+			defaults: false,
+			contractions: { foo: 'a', 'a bar': 'baz' },
+		}).normalize('foo bar')
+		expect(boundaryPhrase.text).toBe('baz')
+
+		const multiWordChain = new Normalizer({
+			defaults: false,
+			abbreviations: { ny: 'new york', 'new york city': 'NYC' },
+		}).normalize('ny city')
+		expect(multiWordChain.text).toBe('NYC')
+
+		const mergedWithDefaults = new Normalizer({
+			contractions: { 'is ready': 'all set' },
+		}).normalize("it's ready")
+		expect(mergedWithDefaults.text).toBe('it all set')
+
+		const apostropheChain = new Normalizer({
+			defaults: false,
+			contractions: { x: 'don', "don't": 'do not' },
+		}).normalize("x't")
+		expect(apostropheChain.text).toBe('do not')
+
+		const reverseApostropheOverlap = new Normalizer({
+			defaults: false,
+			contractions: { "b'c": 'Y', "a'b": 'X' },
+		}).normalize("a'b'c")
+		expect(reverseApostropheOverlap.text).toBe("a'Y")
+	})
 })

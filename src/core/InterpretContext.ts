@@ -13,6 +13,7 @@ import { Emitter } from '@orkestrel/emitter'
 import { InterpretError } from './errors.js'
 import { resolveInterpretContextOptions } from './helpers.js'
 import { DefinitionManager } from './managers/DefinitionManager.js'
+import { InterpretLedger } from './InterpretLedger.js'
 import { SubjectManager } from './managers/SubjectManager.js'
 
 /**
@@ -46,6 +47,7 @@ export class InterpretContext implements InterpretContextInterface {
 	readonly #definitions: DefinitionManagerInterface
 	readonly #history: number
 	readonly #previous: Interpretation[] = []
+	readonly #ledger: InterpretLedger
 	readonly #emitter: Emitter<InterpretContextEventMap>
 	#destroyed = false
 
@@ -55,6 +57,7 @@ export class InterpretContext implements InterpretContextInterface {
 		this.#history = resolved.history
 		this.#subjects = new SubjectManager()
 		this.#definitions = new DefinitionManager()
+		this.#ledger = new InterpretLedger(this)
 		this.#emitter = new Emitter<InterpretContextEventMap>(
 			pickDefined({ on: resolved.on, error: resolved.error }),
 		)
@@ -93,12 +96,14 @@ export class InterpretContext implements InterpretContextInterface {
 		this.#ensureAlive()
 		this.#previous.push(result)
 		while (this.#previous.length > this.#history) this.#previous.shift()
+		if (this.#history > 0) this.#ledger.record(result)
 		this.#emitter.emit('add', result.digest)
 	}
 
 	clear(): void {
 		this.#ensureAlive()
 		this.#previous.length = 0
+		this.#ledger.clear()
 		this.#subjects.remove()
 		this.#definitions.remove()
 		this.#emitter.emit('clear')
@@ -107,6 +112,7 @@ export class InterpretContext implements InterpretContextInterface {
 	destroy(): void {
 		if (this.#destroyed) return
 		this.#previous.length = 0
+		this.#ledger.clear()
 		this.#subjects.destroy()
 		this.#definitions.destroy()
 		this.#destroyed = true

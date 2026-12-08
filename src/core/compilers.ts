@@ -313,7 +313,7 @@ export function matchesCleanSubject(text: string, recipe: Recipe): boolean {
 			recipe,
 			undefined,
 			{ confidence: 1 },
-			findUnclaimedNumbers(numbers, compiled.entities),
+			findUnclaimedNumbers(EntityCompiler.scoped(numbers, recipe.mappings), compiled.entities),
 			compiled.refusals,
 		)
 		return clarified.ambiguities.length === 0 && clarified.repairs.length === 0

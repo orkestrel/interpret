@@ -26,6 +26,7 @@ const MODULES = Object.freeze({ [PACKAGE_NAME]: 'src/core', '@src/core': 'src/co
  * here stops being stranded, so the list cannot rot.
  */
 const INTERNAL: readonly string[] = Object.freeze([
+	'class InterpretLedger',
 	'class NumberReader',
 	'class ReaderToken',
 	'class EntityCompiler',

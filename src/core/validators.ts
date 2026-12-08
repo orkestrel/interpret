@@ -1,4 +1,5 @@
-import type { Check, CheckResult } from '@orkestrel/reason'
+import type { Guard } from '@orkestrel/contract'
+import type { Check, CheckResult, Definition } from '@orkestrel/reason'
 import type {
 	Account,
 	AccountClaim,
@@ -67,6 +68,7 @@ import type {
 } from './types.js'
 import {
 	arrayOf,
+	isArray,
 	attempt,
 	GUARD_DEPTH_LIMIT,
 	holds,
@@ -154,12 +156,10 @@ import { matchesAccountLines, scanGlossary, scanLexicon, scanVariants } from './
  * isTextSpan({ start: 5, end: 0 }) // false
  * ```
  */
-export function isTextSpan(value: unknown): value is TextSpan {
-	return whereOf(
-		recordOf({ start: isNonNegativeInteger, end: isNonNegativeInteger }),
-		(span): span is TextSpan => span.start <= span.end,
-	)(value)
-}
+export const isTextSpan: Guard<TextSpan> = whereOf(
+	recordOf({ start: isNonNegativeInteger, end: isNonNegativeInteger }),
+	(span): span is TextSpan => span.start <= span.end,
+)
 
 /**
  * Determines whether a value names one of the closed {@link QuantityDimension} axes.
@@ -175,9 +175,7 @@ export function isTextSpan(value: unknown): value is TextSpan {
  * isQuantityDimension('power')    // false
  * ```
  */
-export function isQuantityDimension(value: unknown): value is QuantityDimension {
-	return literalOf(QUANTITY_DIMENSIONS)(value)
-}
+export const isQuantityDimension: Guard<QuantityDimension> = literalOf(QUANTITY_DIMENSIONS)
 
 /**
  * Determines whether a value names one of the {@link BoundRelation} comparison labels.
@@ -193,9 +191,7 @@ export function isQuantityDimension(value: unknown): value is QuantityDimension 
  * isBoundRelation('outside') // false
  * ```
  */
-export function isBoundRelation(value: unknown): value is BoundRelation {
-	return literalOf(BOUND_RELATIONS)(value)
-}
+export const isBoundRelation: Guard<BoundRelation> = literalOf(BOUND_RELATIONS)
 
 /**
  * Determines whether a value is a coherent {@link QuantityBound} record for its `relation`.
@@ -211,29 +207,27 @@ export function isBoundRelation(value: unknown): value is BoundRelation {
  * isQuantityBound({ relation: 'between', minimum: 20, maximum: 5 }) // false — reversed bounds
  * ```
  */
-export function isQuantityBound(value: unknown): value is QuantityBound {
-	return whereOf(
-		recordOf(
-			{
-				relation: isBoundRelation,
-				minimum: isFiniteNumber,
-				maximum: isFiniteNumber,
-			},
-			['minimum', 'maximum'],
-		),
-		(bound): bound is QuantityBound => {
-			if (bound.relation === 'above' || bound.relation === 'from') {
-				return bound.minimum !== undefined && bound.maximum === undefined
-			}
-			if (bound.relation === 'below' || bound.relation === 'to') {
-				return bound.maximum !== undefined && bound.minimum === undefined
-			}
-			return (
-				bound.minimum !== undefined && bound.maximum !== undefined && bound.minimum <= bound.maximum
-			)
+export const isQuantityBound: Guard<QuantityBound> = whereOf(
+	recordOf(
+		{
+			relation: isBoundRelation,
+			minimum: isFiniteNumber,
+			maximum: isFiniteNumber,
 		},
-	)(value)
-}
+		['minimum', 'maximum'],
+	),
+	(bound): bound is QuantityBound => {
+		if (bound.relation === 'above' || bound.relation === 'from') {
+			return bound.minimum !== undefined && bound.maximum === undefined
+		}
+		if (bound.relation === 'below' || bound.relation === 'to') {
+			return bound.maximum !== undefined && bound.minimum === undefined
+		}
+		return (
+			bound.minimum !== undefined && bound.maximum !== undefined && bound.minimum <= bound.maximum
+		)
+	},
+)
 
 /**
  * Determines whether a value is a valid {@link EntityMeasure} record whose canonical unit belongs to
@@ -253,28 +247,26 @@ export function isQuantityBound(value: unknown): value is QuantityBound {
  * isEntityMeasure({ dimension: 'duration', unit: 'hour', parts: ['minutes'] }) // false
  * ```
  */
-export function isEntityMeasure(value: unknown): value is EntityMeasure {
-	return whereOf(
-		recordOf(
-			{
-				dimension: isQuantityDimension,
-				unit: isString,
-				parts: arrayOf(isString),
-			},
-			['parts'],
-		),
-		(measure): measure is EntityMeasure => {
-			if (!Object.hasOwn(QUANTITY_UNITS, measure.unit)) return false
-			if (QUANTITY_UNITS[measure.unit]?.dimension !== measure.dimension) return false
-			if (measure.parts === undefined) return true
-			return (
-				measure.dimension === 'count' &&
-				measure.parts.length >= 1 &&
-				measure.parts.every((part) => part.length > 0)
-			)
+export const isEntityMeasure: Guard<EntityMeasure> = whereOf(
+	recordOf(
+		{
+			dimension: isQuantityDimension,
+			unit: isString,
+			parts: arrayOf(isString),
 		},
-	)(value)
-}
+		['parts'],
+	),
+	(measure): measure is EntityMeasure => {
+		if (!Object.hasOwn(QUANTITY_UNITS, measure.unit)) return false
+		if (QUANTITY_UNITS[measure.unit]?.dimension !== measure.dimension) return false
+		if (measure.parts === undefined) return true
+		return (
+			measure.dimension === 'count' &&
+			measure.parts.length >= 1 &&
+			measure.parts.every((part) => part.length > 0)
+		)
+	},
+)
 
 /**
  * Determines whether a value is a structurally valid {@link EntityValue} entry carrying at least
@@ -294,16 +286,14 @@ export function isEntityMeasure(value: unknown): value is EntityMeasure {
  * isEntityValue({ value: true, aliases: [] })             // false
  * ```
  */
-export function isEntityValue(value: unknown): value is EntityValue {
-	return whereOf(
-		recordOf({
-			value: unionOf(isString, isFiniteNumber, isBoolean),
-			aliases: arrayOf(isString),
-		}),
-		(entry): entry is EntityValue =>
-			entry.aliases.length >= 1 && entry.aliases.every((alias) => alias.length > 0),
-	)(value)
-}
+export const isEntityValue: Guard<EntityValue> = whereOf(
+	recordOf({
+		value: unionOf(isString, isFiniteNumber, isBoolean),
+		aliases: arrayOf(isString),
+	}),
+	(entry): entry is EntityValue =>
+		entry.aliases.length >= 1 && entry.aliases.every((alias) => alias.length > 0),
+)
 
 /**
  * Determines whether a value names one of the closed {@link FieldStatus} states.
@@ -319,9 +309,7 @@ export function isEntityValue(value: unknown): value is EntityValue {
  * isFieldStatus('unknown') // false
  * ```
  */
-export function isFieldStatus(value: unknown): value is FieldStatus {
-	return literalOf(FIELD_STATUSES)(value)
-}
+export const isFieldStatus: Guard<FieldStatus> = literalOf(FIELD_STATUSES)
 
 /**
  * Determines whether a value is a structurally valid {@link FieldStanding} summary record
@@ -338,18 +326,16 @@ export function isFieldStatus(value: unknown): value is FieldStatus {
  * isFieldStanding({ field: 'age', status: 'missing', required: true, partitions: 1, gain: 2 }) // false
  * ```
  */
-export function isFieldStanding(value: unknown): value is FieldStanding {
-	return whereOf(
-		recordOf({
-			field: isFieldPath,
-			status: isFieldStatus,
-			required: isBoolean,
-			partitions: isNonNegativeInteger,
-			gain: isNonNegativeInteger,
-		}),
-		(standing): standing is FieldStanding => standing.gain <= standing.partitions,
-	)(value)
-}
+export const isFieldStanding: Guard<FieldStanding> = whereOf(
+	recordOf({
+		field: isFieldPath,
+		status: isFieldStatus,
+		required: isBoolean,
+		partitions: isNonNegativeInteger,
+		gain: isNonNegativeInteger,
+	}),
+	(standing): standing is FieldStanding => standing.gain <= standing.partitions,
+)
 
 /**
  * Determines whether a value is an exact {@link EntityRule} input
@@ -371,23 +357,21 @@ export function isFieldStanding(value: unknown): value is FieldStanding {
  * isEntityRule({ entity: 'age', aliases: [/\d+/], field: 'age' })      // false — RegExp alias
  * ```
  */
-export function isEntityRule(value: unknown): value is EntityRule {
-	return whereOf(
-		recordOf(
-			{
-				entity: isString,
-				aliases: arrayOf(isString),
-				field: isFieldPath,
-				measure: isEntityMeasure,
-				values: arrayOf(isEntityValue),
-			},
-			['measure', 'values'],
-		),
-		(rule): rule is EntityRule =>
-			!(rule.measure !== undefined && rule.values !== undefined) &&
-			(rule.values === undefined || rule.values.length >= 1),
-	)(value)
-}
+export const isEntityRule: Guard<EntityRule> = whereOf(
+	recordOf(
+		{
+			entity: isString,
+			aliases: arrayOf(isString),
+			field: isFieldPath,
+			measure: isEntityMeasure,
+			values: arrayOf(isEntityValue),
+		},
+		['measure', 'values'],
+	),
+	(rule): rule is EntityRule =>
+		!(rule.measure !== undefined && rule.values !== undefined) &&
+		(rule.values === undefined || rule.values.length >= 1),
+)
 
 /**
  * Determines whether a value is an exact {@link ComputedField} input record —
@@ -409,9 +393,10 @@ export function isEntityRule(value: unknown): value is EntityRule {
  * isComputedField({ field: 'monthly', expression: { form: 'variable' } }) // false — name missing
  * ```
  */
-export function isComputedField(value: unknown): value is ComputedField {
-	return recordOf({ field: isFieldPath, expression: isSymbolicExpression })(value)
-}
+export const isComputedField: Guard<ComputedField> = recordOf({
+	field: isFieldPath,
+	expression: isSymbolicExpression,
+})
 
 /**
  * Determines whether a value is an exact {@link Recipe} input record — a
@@ -449,22 +434,20 @@ export function isComputedField(value: unknown): value is ComputedField {
  * isRecipe({ id: 't1' }) // false — most fields missing
  * ```
  */
-export function isRecipe(value: unknown): value is Recipe {
-	return recordOf(
-		{
-			id: isNonEmptyString,
-			name: isNonEmptyString,
-			domain: isNonEmptyString,
-			intents: arrayOf(isString),
-			keywords: arrayOf(isString),
-			mappings: arrayOf(isEntityRule),
-			computations: arrayOf(isComputedField),
-			definition: isDefinition,
-			shape: isContractShape,
-		},
-		['keywords'],
-	)(value)
-}
+export const isRecipe: Guard<Recipe> = recordOf(
+	{
+		id: isNonEmptyString,
+		name: isNonEmptyString,
+		domain: isNonEmptyString,
+		intents: arrayOf(isString),
+		keywords: arrayOf(isString),
+		mappings: arrayOf(isEntityRule),
+		computations: arrayOf(isComputedField),
+		definition: isDefinition,
+		shape: isContractShape,
+	},
+	['keywords'],
+)
 
 /**
  * Determines whether a value is an exact {@link ReadNumber} record with ordered non-negative integer offsets.
@@ -480,64 +463,62 @@ export function isRecipe(value: unknown): value is Recipe {
  * isReadNumber({ raw: '25', start: 2, end: 0, sentence: 0, segment: 0 }) // false
  * ```
  */
-export function isReadNumber(value: unknown): value is ReadNumber {
-	return whereOf(
-		recordOf(
-			{
-				raw: isString,
-				start: isNonNegativeInteger,
-				end: isNonNegativeInteger,
-				value: isFiniteNumber,
-				unreadable: literalOf(NUMBER_UNREADABLE_REASONS),
-				foreign: literalOf(NUMBER_FOREIGN_KINDS),
-				money: isBoolean,
-				percent: isBoolean,
-				scaled: isBoolean,
-				word: isBoolean,
-				hedged: isBoolean,
-				suspect: isBoolean,
-				changed: isBoolean,
-				composite: isBoolean,
-				loose: isBoolean,
-				magnitude: isBoolean,
-				weak: isBoolean,
-				tail: isBoolean,
-				yearish: isBoolean,
-				phone: isBoolean,
-				reference: isString,
-				unit: isString,
-				dimension: isQuantityDimension,
-				bound: isQuantityBound,
-				sentence: isNonNegativeInteger,
-				segment: isNonNegativeInteger,
-			},
-			[
-				'value',
-				'unreadable',
-				'foreign',
-				'money',
-				'percent',
-				'scaled',
-				'word',
-				'hedged',
-				'suspect',
-				'changed',
-				'composite',
-				'loose',
-				'magnitude',
-				'weak',
-				'tail',
-				'yearish',
-				'phone',
-				'reference',
-				'unit',
-				'dimension',
-				'bound',
-			],
-		),
-		(entry): entry is ReadNumber => entry.start <= entry.end,
-	)(value)
-}
+export const isReadNumber: Guard<ReadNumber> = whereOf(
+	recordOf(
+		{
+			raw: isString,
+			start: isNonNegativeInteger,
+			end: isNonNegativeInteger,
+			value: isFiniteNumber,
+			unreadable: literalOf(NUMBER_UNREADABLE_REASONS),
+			foreign: literalOf(NUMBER_FOREIGN_KINDS),
+			money: isBoolean,
+			percent: isBoolean,
+			scaled: isBoolean,
+			word: isBoolean,
+			hedged: isBoolean,
+			suspect: isBoolean,
+			changed: isBoolean,
+			composite: isBoolean,
+			loose: isBoolean,
+			magnitude: isBoolean,
+			weak: isBoolean,
+			tail: isBoolean,
+			yearish: isBoolean,
+			phone: isBoolean,
+			reference: isString,
+			unit: isString,
+			dimension: isQuantityDimension,
+			bound: isQuantityBound,
+			sentence: isNonNegativeInteger,
+			segment: isNonNegativeInteger,
+		},
+		[
+			'value',
+			'unreadable',
+			'foreign',
+			'money',
+			'percent',
+			'scaled',
+			'word',
+			'hedged',
+			'suspect',
+			'changed',
+			'composite',
+			'loose',
+			'magnitude',
+			'weak',
+			'tail',
+			'yearish',
+			'phone',
+			'reference',
+			'unit',
+			'dimension',
+			'bound',
+		],
+	),
+	(entry): entry is ReadNumber => entry.start <= entry.end,
+)
 
 /**
  * Determines whether a value is an open {@link Provenance} result record.
@@ -558,15 +539,13 @@ export function isReadNumber(value: unknown): value is ReadNumber {
  * isProvenance({ category: 'external' })                                  // false
  * ```
  */
-export function isProvenance(value: unknown): value is Provenance {
-	return objectOf(
-		{
-			category: literalOf(PROVENANCE_CATEGORIES),
-			detail: isString,
-		},
-		['detail'],
-	)(value)
-}
+export const isProvenance: Guard<Provenance> = objectOf(
+	{
+		category: literalOf(PROVENANCE_CATEGORIES),
+		detail: isString,
+	},
+	['detail'],
+)
 
 /**
  * Determines whether a value is an open {@link Intent} result record.
@@ -587,12 +566,10 @@ export function isProvenance(value: unknown): value is Provenance {
  * isIntent({ action: 'calculate', domain: 'arithmetic', confidence: 'high' })             // false
  * ```
  */
-export function isIntent(value: unknown): value is Intent {
-	return objectOf({ action: isString, domain: isString, confidence: isNumber }, [
-		'action',
-		'domain',
-	])(value)
-}
+export const isIntent: Guard<Intent> = objectOf(
+	{ action: isString, domain: isString, confidence: isNumber },
+	['action', 'domain'],
+)
 
 /**
  * Determines whether a value is an open {@link Entity} result record.
@@ -612,8 +589,8 @@ export function isIntent(value: unknown): value is Intent {
  * isEntity({ name: 'age', provenance: { category: 'external' }, confidence: 1 })             // false
  * ```
  */
-export function isEntity(value: unknown): value is Entity {
-	return objectOf(
+export const isEntity: Guard<Entity> = whereOf(
+	objectOf(
 		{
 			name: isString,
 			field: isFieldPath,
@@ -622,8 +599,9 @@ export function isEntity(value: unknown): value is Entity {
 			span: isTextSpan,
 		},
 		['field', 'span'],
-	)(value)
-}
+	),
+	(_candidate): _candidate is Entity => true,
+)
 
 /**
  * Determines whether a value is an open {@link FieldRecord} result record.
@@ -643,8 +621,8 @@ export function isEntity(value: unknown): value is Entity {
  * isFieldRecord({ field: [1], provenance: { category: 'extracted' }, confidence: 1 })   // false
  * ```
  */
-export function isFieldRecord(value: unknown): value is FieldRecord {
-	return objectOf(
+export const isFieldRecord: Guard<FieldRecord> = whereOf(
+	objectOf(
 		{
 			field: isFieldPath,
 			entity: isString,
@@ -652,8 +630,9 @@ export function isFieldRecord(value: unknown): value is FieldRecord {
 			confidence: isNumber,
 		},
 		['entity'],
-	)(value)
-}
+	),
+	(_candidate): _candidate is FieldRecord => true,
+)
 
 /**
  * Determines whether a value is an open {@link Ambiguity} result record.
@@ -673,18 +652,16 @@ export function isFieldRecord(value: unknown): value is FieldRecord {
  * isAmbiguity({ field: 'age', question: 'Which age?', candidates: [25], required: true })   // false
  * ```
  */
-export function isAmbiguity(value: unknown): value is Ambiguity {
-	return objectOf(
-		{
-			field: isFieldPath,
-			question: isString,
-			candidates: arrayOf(isString),
-			required: isBoolean,
-			fault: isAuditFault,
-		},
-		['fault'],
-	)(value)
-}
+export const isAmbiguity: Guard<Ambiguity> = objectOf(
+	{
+		field: isFieldPath,
+		question: isString,
+		candidates: arrayOf(isString),
+		required: isBoolean,
+		fault: isAuditFault,
+	},
+	['fault'],
+)
 
 /**
  * Determines whether a value is an open {@link StageRecord} result record.
@@ -705,16 +682,17 @@ export function isAmbiguity(value: unknown): value is Ambiguity {
  * isStageRecord({ stage: 'publish', failed: false })                                  // false
  * ```
  */
-export function isStageRecord(value: unknown): value is StageRecord {
-	return objectOf(
+export const isStageRecord: Guard<StageRecord> = whereOf(
+	objectOf(
 		{
 			stage: literalOf(INTERPRET_STAGES),
 			failed: isBoolean,
 			error: isString,
 		},
 		['error'],
-	)(value)
-}
+	),
+	(_candidate): _candidate is StageRecord => true,
+)
 
 /**
  * Determines whether a value is an open {@link StageFailure} result record.
@@ -735,13 +713,53 @@ export function isStageRecord(value: unknown): value is StageRecord {
  * isStageFailure({ stage: 'format', code: 'UNKNOWN', message: 'failed' })       // false
  * ```
  */
-export function isStageFailure(value: unknown): value is StageFailure {
-	return objectOf({
-		stage: literalOf(INTERPRET_STAGES),
-		code: literalOf(INTERPRET_ERROR_CODES),
-		message: isString,
-	})(value)
-}
+export const isStageFailure: Guard<StageFailure> = objectOf({
+	stage: literalOf(INTERPRET_STAGES),
+	code: literalOf(INTERPRET_ERROR_CODES),
+	message: isString,
+})
+
+/**
+ * Determines whether a value is a structurally valid refusal record.
+ *
+ * @remarks
+ * Positions are nonnegative integers; this guard does not compare their order.
+ * @param value - The value to test
+ * @returns Whether the record conforms to `numberRefusalShape`
+ * @example
+ * ```ts
+ * import { isNumberRefusal } from '@orkestrel/interpret'
+ * isNumberRefusal({ text: '"3"', start: 6, end: 7, reason: 'unanchored' }) // true
+ * ```
+ */
+export const isNumberRefusal: Guard<NumberRefusal> = recordOf(
+	{
+		text: isString,
+		start: isNonNegativeInteger,
+		end: isNonNegativeInteger,
+		reason: literalOf(NUMBER_REFUSAL_REASONS),
+		unreadable: literalOf(NUMBER_UNREADABLE_REASONS),
+		word: isString,
+		field: isFieldPath,
+	},
+	['unreadable', 'word', 'field'],
+)
+
+/**
+ * Determines whether a value holds bounded refusal items and a valid omitted count.
+ *
+ * @param value - The value to test
+ * @returns Whether the record conforms to `numberRefusalsShape`
+ * @example
+ * ```ts
+ * import { isNumberRefusals } from '@orkestrel/interpret'
+ * isNumberRefusals({ items: [], omitted: -1 }) // false
+ * ```
+ */
+export const isNumberRefusals: Guard<NumberRefusals> = recordOf({
+	items: whereOf(arrayOf(isNumberRefusal), (items) => items.length <= NUMBER_REFUSAL_LIMIT),
+	omitted: isNonNegativeInteger,
+})
 
 /**
  * Determines whether a value is an open {@link Interpretation} result record.
@@ -765,77 +783,29 @@ export function isStageFailure(value: unknown): value is StageFailure {
  * isInterpretation({ text: 'incomplete' })                         // false
  * ```
  */
-export function isInterpretation(value: unknown): value is Interpretation {
-	return objectOf(
-		{
-			text: isString,
-			refusals: isNumberRefusals,
-			normalized: isString,
-			intent: isIntent,
-			recipe: isString,
-			version: isNumber,
-			entities: arrayOf(isEntity),
-			subject: objectOf({}),
-			definition: objectOf({}),
-			mappings: arrayOf(isFieldRecord),
-			ambiguities: arrayOf(isAmbiguity),
-			repairs: arrayOf(isAuditFault),
-			defaulted: arrayOf(isFieldPath),
-			prompt: isString,
-			stages: arrayOf(isStageRecord),
-			failures: arrayOf(isStageFailure),
-			confidence: isNumber,
-			digest: isString,
-		},
-		['recipe', 'version', 'subject', 'definition', 'refusals'],
-	)(value)
-}
-
-/**
- * Determines whether a value is a structurally valid refusal record.
- *
- * @remarks
- * Positions are nonnegative integers; this guard does not compare their order.
- * @param value - The value to test
- * @returns Whether the record conforms to `numberRefusalShape`
- * @example
- * ```ts
- * import { isNumberRefusal } from '@orkestrel/interpret'
- * isNumberRefusal({ text: '"3"', start: 6, end: 7, reason: 'unanchored' }) // true
- * ```
- */
-export function isNumberRefusal(value: unknown): value is NumberRefusal {
-	return recordOf(
-		{
-			text: isString,
-			start: isNonNegativeInteger,
-			end: isNonNegativeInteger,
-			reason: literalOf(NUMBER_REFUSAL_REASONS),
-			unreadable: literalOf(NUMBER_UNREADABLE_REASONS),
-			word: isString,
-			field: isFieldPath,
-		},
-		['unreadable', 'word', 'field'],
-	)(value)
-}
-
-/**
- * Determines whether a value holds bounded refusal items and a valid omitted count.
- *
- * @param value - The value to test
- * @returns Whether the record conforms to `numberRefusalsShape`
- * @example
- * ```ts
- * import { isNumberRefusals } from '@orkestrel/interpret'
- * isNumberRefusals({ items: [], omitted: -1 }) // false
- * ```
- */
-export function isNumberRefusals(value: unknown): value is NumberRefusals {
-	return recordOf({
-		items: whereOf(arrayOf(isNumberRefusal), (items) => items.length <= NUMBER_REFUSAL_LIMIT),
-		omitted: isNonNegativeInteger,
-	})(value)
-}
+export const isInterpretation: Guard<Interpretation> = objectOf(
+	{
+		text: isString,
+		refusals: isNumberRefusals,
+		normalized: isString,
+		intent: isIntent,
+		recipe: isString,
+		version: isNumber,
+		entities: arrayOf(isEntity),
+		subject: objectOf({}),
+		definition: whereOf(objectOf({}), (_candidate): _candidate is Definition => true),
+		mappings: arrayOf(isFieldRecord),
+		ambiguities: arrayOf(isAmbiguity),
+		repairs: arrayOf(isAuditFault),
+		defaulted: arrayOf(isFieldPath),
+		prompt: isString,
+		stages: arrayOf(isStageRecord),
+		failures: arrayOf(isStageFailure),
+		confidence: isNumber,
+		digest: isString,
+	},
+	['recipe', 'version', 'subject', 'definition', 'refusals'],
+)
 
 /**
  * Determines whether a value names a frame of a {@link Lexicon}.
@@ -888,9 +858,7 @@ export function isLexiconInput(value: unknown): value is LexiconInput {
  * isNarratorRegister('casual') // false
  * ```
  */
-export function isNarratorRegister(value: unknown): value is NarratorRegister {
-	return literalOf(NARRATOR_REGISTERS)(value)
-}
+export const isNarratorRegister: Guard<NarratorRegister> = literalOf(NARRATOR_REGISTERS)
 
 /**
  * Determines whether a value is a {@link RuleSense} literal (`'requirement'` or `'breach'`).
@@ -898,9 +866,7 @@ export function isNarratorRegister(value: unknown): value is NarratorRegister {
  * @param value - The value to test
  * @returns True if `value` is a {@link RuleSense}; false otherwise
  */
-export function isRuleSense(value: unknown): value is RuleSense {
-	return literalOf(RULE_SENSES)(value)
-}
+export const isRuleSense: Guard<RuleSense> = literalOf(RULE_SENSES)
 
 /**
  * Determines whether a value is a {@link ProseLayout} literal (`'sentence'` or `'paragraph'`).
@@ -908,9 +874,7 @@ export function isRuleSense(value: unknown): value is RuleSense {
  * @param value - The value to test
  * @returns True if `value` is a {@link ProseLayout}; false otherwise
  */
-export function isProseLayout(value: unknown): value is ProseLayout {
-	return literalOf(PROSE_LAYOUTS)(value)
-}
+export const isProseLayout: Guard<ProseLayout> = literalOf(PROSE_LAYOUTS)
 
 /**
  * Determines whether a value is a {@link ProseKey} literal.
@@ -918,9 +882,7 @@ export function isProseLayout(value: unknown): value is ProseLayout {
  * @param value - The value to test
  * @returns True if `value` is a {@link ProseKey}; false otherwise
  */
-export function isProseKey(value: unknown): value is ProseKey {
-	return literalOf(PROSE_KEYS)(value)
-}
+export const isProseKey: Guard<ProseKey> = literalOf(PROSE_KEYS)
 
 /**
  * Determines whether a value is an {@link AgreementNumber} literal (`'singular'` or `'plural'`).
@@ -935,9 +897,7 @@ export function isProseKey(value: unknown): value is ProseKey {
  * isAgreementNumber('plural') // true
  * ```
  */
-export function isAgreementNumber(value: unknown): value is AgreementNumber {
-	return literalOf(AGREEMENT_NUMBERS)(value)
-}
+export const isAgreementNumber: Guard<AgreementNumber> = literalOf(AGREEMENT_NUMBERS)
 
 /**
  * Determines whether a value is an {@link AgreementKey} literal (`'be'` or `'do'`).
@@ -952,9 +912,7 @@ export function isAgreementNumber(value: unknown): value is AgreementNumber {
  * isAgreementKey('be') // true
  * ```
  */
-export function isAgreementKey(value: unknown): value is AgreementKey {
-	return literalOf(AGREEMENT_KEYS)(value)
-}
+export const isAgreementKey: Guard<AgreementKey> = literalOf(AGREEMENT_KEYS)
 
 /**
  * Determines whether a value is a {@link CountKey} literal.
@@ -969,9 +927,7 @@ export function isAgreementKey(value: unknown): value is AgreementKey {
  * isCountKey('result.count') // true
  * ```
  */
-export function isCountKey(value: unknown): value is CountKey {
-	return literalOf(COUNT_KEYS)(value)
-}
+export const isCountKey: Guard<CountKey> = literalOf(COUNT_KEYS)
 
 /**
  * Determines whether a value is a {@link ProseRelation} literal (`'support'`, `'contrast'`, or `'addition'`).
@@ -986,9 +942,7 @@ export function isCountKey(value: unknown): value is CountKey {
  * isProseRelation('contrast') // true
  * ```
  */
-export function isProseRelation(value: unknown): value is ProseRelation {
-	return literalOf(PROSE_RELATIONS)(value)
-}
+export const isProseRelation: Guard<ProseRelation> = literalOf(PROSE_RELATIONS)
 
 /**
  * Determines whether a value is a well-formed {@link ProseOptions} record.
@@ -996,17 +950,15 @@ export function isProseRelation(value: unknown): value is ProseRelation {
  * @param value - The value to test
  * @returns True if `value` conforms to {@link ProseOptions}; false otherwise
  */
-export function isProseOptions(value: unknown): value is ProseOptions {
-	return recordOf(
-		{
-			detail: literalOf(['line', 'reasons', 'full']),
-			layout: isProseLayout,
-			aggregated: isBoolean,
-			shortened: isBoolean,
-		},
-		['detail', 'layout', 'aggregated', 'shortened'],
-	)(value)
-}
+export const isProseOptions: Guard<ProseOptions> = recordOf(
+	{
+		detail: literalOf(['line', 'reasons', 'full']),
+		layout: isProseLayout,
+		aggregated: isBoolean,
+		shortened: isBoolean,
+	},
+	['detail', 'layout', 'aggregated', 'shortened'],
+)
 
 /**
  * Determines whether a value is a frame-variant table that {@link scanVariants} finds nothing in.
@@ -1061,18 +1013,16 @@ export function isGlossary(value: unknown): value is Glossary {
  * isGlossaryGap({ word: 'plural', field: 'cost' }) // false
  * ```
  */
-export function isGlossaryGap(value: unknown): value is GlossaryGap {
-	return objectOf(
-		{
-			word: literalOf(GAP_WORDS),
-			field: isFieldPath,
-			unit: isString,
-			part: literalOf(GAP_PARTS),
-			id: isString,
-		},
-		['field', 'unit', 'part', 'id'],
-	)(value)
-}
+export const isGlossaryGap: Guard<GlossaryGap> = objectOf(
+	{
+		word: literalOf(GAP_WORDS),
+		field: isFieldPath,
+		unit: isString,
+		part: literalOf(GAP_PARTS),
+		id: isString,
+	},
+	['field', 'unit', 'part', 'id'],
+)
 
 /**
  * Determines whether a value is an open check record, in memory or in its JSON projection.
@@ -1093,9 +1043,13 @@ export function isGlossaryGap(value: unknown): value is GlossaryGap {
  * isAccountCheck({ field: 'age' }) // false
  * ```
  */
-export function isAccountCheck(value: unknown): value is Check {
-	return objectOf({ field: isFieldPath, operator: isString })(value)
-}
+export const isAccountCheck: Guard<Check> = whereOf(
+	objectOf({
+		field: isFieldPath,
+		operator: isString,
+	}),
+	(_candidate): _candidate is Check => true,
+)
 
 /**
  * Determines whether a value is an open check result, in memory or in its JSON projection.
@@ -1115,9 +1069,13 @@ export function isAccountCheck(value: unknown): value is Check {
  * isAccountResult({ check: { field: 'age', operator: 'from', value: 18 } }) // false
  * ```
  */
-export function isAccountResult(value: unknown): value is CheckResult {
-	return objectOf({ check: isAccountCheck, state: isCheckState })(value)
-}
+export const isAccountResult: Guard<CheckResult> = whereOf(
+	objectOf({
+		check: isAccountCheck,
+		state: isCheckState,
+	}),
+	(_candidate): _candidate is CheckResult => true,
+)
 
 /**
  * Determines whether a value is an open {@link AccountSource} record.
@@ -1133,42 +1091,40 @@ export function isAccountResult(value: unknown): value is CheckResult {
  * isAccountSource({ rule: 18 }) // false
  * ```
  */
-export function isAccountSource(value: unknown): value is AccountSource {
-	return objectOf(
-		{
-			rule: isString,
-			group: isString,
-			factor: isString,
-			equation: isString,
-			deduction: isString,
-			fact: isString,
-			finding: isString,
-			scope: isString,
-			line: isString,
-			pass: isString,
-			check: isAccountCheck,
-			result: isAccountResult,
-			fault: isAuditFault,
-			refusal: isReasonRefusal,
-		},
-		[
-			'rule',
-			'group',
-			'factor',
-			'equation',
-			'deduction',
-			'fact',
-			'finding',
-			'scope',
-			'line',
-			'pass',
-			'check',
-			'result',
-			'fault',
-			'refusal',
-		],
-	)(value)
-}
+export const isAccountSource: Guard<AccountSource> = objectOf(
+	{
+		rule: isString,
+		group: isString,
+		factor: isString,
+		equation: isString,
+		deduction: isString,
+		fact: isString,
+		finding: isString,
+		scope: isString,
+		line: isString,
+		pass: isString,
+		check: isAccountCheck,
+		result: isAccountResult,
+		fault: isAuditFault,
+		refusal: isReasonRefusal,
+	},
+	[
+		'rule',
+		'group',
+		'factor',
+		'equation',
+		'deduction',
+		'fact',
+		'finding',
+		'scope',
+		'line',
+		'pass',
+		'check',
+		'result',
+		'fault',
+		'refusal',
+	],
+)
 
 /**
  * Determines whether a value is an open {@link AccountLine} record, and every line under it is too.
@@ -1207,14 +1163,12 @@ export function isAccountLine(value: unknown): value is AccountLine {
  * isAccount({ id: 'loan', name: 'Loan' }) // false
  * ```
  */
-export function isAccount(value: unknown): value is Account {
-	return whereOf(
-		objectOf({ id: isString, name: isString, success: isBoolean, lines: arrayOf(isObject) }, [
-			'success',
-		]),
-		(account): account is Account => matchesAccountLines([account].flatMap((read) => read.lines)),
-	)(value)
-}
+export const isAccount: Guard<Account> = whereOf(
+	objectOf({ id: isString, name: isString, success: isBoolean, lines: arrayOf(isObject) }, [
+		'success',
+	]),
+	(account): account is Account => matchesAccountLines([account].flatMap((read) => read.lines)),
+)
 
 /**
  * Determines whether a value is a finite number, boolean, or non-blank string scalar for read-back.
@@ -1255,29 +1209,27 @@ export function isReadbackScalar(value: unknown): value is number | string | boo
  * isReadbackResult({ passed: true }) // false
  * ```
  */
-export function isReadbackResult(value: unknown): value is ReadbackResult {
-	return recordOf({
-		passed: isBoolean,
-		polarity: literalOf(READBACK_POLARITIES),
-		values: recordOf({
-			missing: arrayOf(isFieldPath),
-			swaps: arrayOf(
-				recordOf(
-					{
-						field: isFieldPath,
-						expected: unionOf(isFiniteNumber, isString, isBoolean),
-						actual: unionOf(isFiniteNumber, isString, isBoolean),
-						peer: isFieldPath,
-					},
-					['peer'],
-				),
+export const isReadbackResult: Guard<ReadbackResult> = recordOf({
+	passed: isBoolean,
+	polarity: literalOf(READBACK_POLARITIES),
+	values: recordOf({
+		missing: arrayOf(isFieldPath),
+		swaps: arrayOf(
+			recordOf(
+				{
+					field: isFieldPath,
+					expected: unionOf(isFiniteNumber, isString, isBoolean),
+					actual: unionOf(isFiniteNumber, isString, isBoolean),
+					peer: isFieldPath,
+				},
+				['peer'],
 			),
-			unexpected: arrayOf(isFiniteNumber),
-		}),
-		labels: arrayOf(isFieldPath),
-		comparisons: arrayOf(isFieldPath),
-	})(value)
-}
+		),
+		unexpected: arrayOf(isFiniteNumber),
+	}),
+	labels: arrayOf(isFieldPath),
+	comparisons: arrayOf(isFieldPath),
+})
 
 /**
  * Determines whether a value is a {@link ReadbackBracket} literal.
@@ -1293,9 +1245,7 @@ export function isReadbackResult(value: unknown): value is ReadbackResult {
  * isReadbackBracket('paragraph') // false
  * ```
  */
-export function isReadbackBracket(value: unknown): value is ReadbackBracket {
-	return literalOf(READBACK_BRACKETS)(value)
-}
+export const isReadbackBracket: Guard<ReadbackBracket> = literalOf(READBACK_BRACKETS)
 
 /**
  * Determines whether a value is a {@link ReadbackRole} literal.
@@ -1311,9 +1261,7 @@ export function isReadbackBracket(value: unknown): value is ReadbackBracket {
  * isReadbackRole('other') // false
  * ```
  */
-export function isReadbackRole(value: unknown): value is ReadbackRole {
-	return literalOf(READBACK_ROLES)(value)
-}
+export const isReadbackRole: Guard<ReadbackRole> = literalOf(READBACK_ROLES)
 
 /**
  * Determines whether a value is a depth-bounded {@link ReadbackScope} tree.
@@ -1382,12 +1330,10 @@ export function isReadbackScope(value: unknown): value is ReadbackScope {
  * isTextEdit({ raw: { start: 5, end: 0 }, normalized: { start: 0, end: 1 } }) // false
  * ```
  */
-export function isTextEdit(value: unknown): value is TextEdit {
-	return recordOf({
-		raw: isTextSpan,
-		normalized: isTextSpan,
-	})(value)
-}
+export const isTextEdit: Guard<TextEdit> = recordOf({
+	raw: isTextSpan,
+	normalized: isTextSpan,
+})
 
 /**
  * Determines whether a value is an exact {@link AccountClaim} proposition record.
@@ -1403,20 +1349,18 @@ export function isTextEdit(value: unknown): value is TextEdit {
  * isAccountClaim({ decisive: 'yes' }) // false
  * ```
  */
-export function isAccountClaim(value: unknown): value is AccountClaim {
-	return recordOf(
-		{
-			field: isFieldPath,
-			rule: isString,
-			comparison: isComparison,
-			actual: (_candidate): _candidate is unknown => true,
-			expected: (_candidate): _candidate is unknown => true,
-			state: isCheckState,
-			decisive: isBoolean,
-		},
-		['field', 'rule', 'comparison', 'actual', 'expected', 'state'],
-	)(value)
-}
+export const isAccountClaim: Guard<AccountClaim> = recordOf(
+	{
+		field: isFieldPath,
+		rule: isString,
+		comparison: isComparison,
+		actual: (_candidate): _candidate is unknown => true,
+		expected: (_candidate): _candidate is unknown => true,
+		state: isCheckState,
+		decisive: isBoolean,
+	},
+	['field', 'rule', 'comparison', 'actual', 'expected', 'state'],
+)
 
 /**
  * Determines whether a value implements {@link NarratorInterface}.
@@ -1435,20 +1379,19 @@ export function isAccountClaim(value: unknown): value is AccountClaim {
 export function isNarrator(value: unknown): value is NarratorInterface {
 	const checked = attempt(
 		() =>
-			isObject(value) &&
-			[
-				'label',
-				'short',
-				'value',
-				'choice',
-				'line',
-				'phrase',
-				'describe',
-				'narrate',
-				'explain',
-				'audit',
-				'verify',
-			].every((method) => isFunction(Reflect.get(value, method))),
+			!isArray(value) &&
+			(isObject(value) || isFunction(value)) &&
+			isFunction(Reflect.get(value, 'label')) &&
+			isFunction(Reflect.get(value, 'short')) &&
+			isFunction(Reflect.get(value, 'value')) &&
+			isFunction(Reflect.get(value, 'choice')) &&
+			isFunction(Reflect.get(value, 'line')) &&
+			isFunction(Reflect.get(value, 'phrase')) &&
+			isFunction(Reflect.get(value, 'describe')) &&
+			isFunction(Reflect.get(value, 'narrate')) &&
+			isFunction(Reflect.get(value, 'explain')) &&
+			isFunction(Reflect.get(value, 'audit')) &&
+			isFunction(Reflect.get(value, 'verify')),
 	)
 	return isSuccess(checked) && checked.value
 }
@@ -1467,9 +1410,7 @@ export function isNarrator(value: unknown): value is NarratorInterface {
  * isEntityInput({ name: 'age', value: 25, provenance: { category: 'extracted' } }) // false
  * ```
  */
-export function isEntityInput(value: unknown): value is EntityInput {
-	return recordOf({ name: isString, value: isJSONValue })(value)
-}
+export const isEntityInput: Guard<EntityInput> = recordOf({ name: isString, value: isJSONValue })
 
 /**
  * Determines whether a value is an exact {@link Amendment} input record.
@@ -1485,12 +1426,10 @@ export function isEntityInput(value: unknown): value is EntityInput {
  * isAmendment({ remove: ['term'] }) // false
  * ```
  */
-export function isAmendment(value: unknown): value is Amendment {
-	return recordOf({ entities: arrayOf(isEntityInput), removed: arrayOf(isString) }, [
-		'entities',
-		'removed',
-	])(value)
-}
+export const isAmendment: Guard<Amendment> = recordOf(
+	{ entities: arrayOf(isEntityInput), removed: arrayOf(isString) },
+	['entities', 'removed'],
+)
 
 // The family guards check the members an account reads and admit every other member. A pass, a
 // rate, and an authority are definitions of `@orkestrel/reason`, so its guards admit them.
@@ -1512,9 +1451,7 @@ export function isAmendment(value: unknown): value is Amendment {
  * isFamilySlot({ actual: 250 }) // false
  * ```
  */
-export function isFamilySlot(value: unknown): value is FamilySlot {
-	return objectOf({ field: isFieldPath })(value)
-}
+export const isFamilySlot: Guard<FamilySlot> = objectOf({ field: isFieldPath })
 
 /**
  * Determines whether a value is a {@link FamilyFinding}, whatever other members it holds.
@@ -1530,21 +1467,19 @@ export function isFamilySlot(value: unknown): value is FamilySlot {
  * isFamilyFinding({ id: 'noisy', effect: 'condition', state: 'met' }) // false
  * ```
  */
-export function isFamilyFinding(value: unknown): value is FamilyFinding {
-	return objectOf(
-		{
-			id: isString,
-			effect: isString,
-			state: isCheckState,
-			pass: isString,
-			rule: isString,
-			scope: isString,
-			message: arrayOf(unionOf(isString, isFamilySlot)),
-			checks: arrayOf(isAccountResult),
-		},
-		['pass', 'rule', 'scope', 'message'],
-	)(value)
-}
+export const isFamilyFinding: Guard<FamilyFinding> = objectOf(
+	{
+		id: isString,
+		effect: isString,
+		state: isCheckState,
+		pass: isString,
+		rule: isString,
+		scope: isString,
+		message: arrayOf(unionOf(isString, isFamilySlot)),
+		checks: arrayOf(isAccountResult),
+	},
+	['pass', 'rule', 'scope', 'message'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyRuling}, whatever other members it holds.
@@ -1560,25 +1495,23 @@ export function isFamilyFinding(value: unknown): value is FamilyFinding {
  * isFamilyRuling({ id: 'noisy', pass: 'gates', rule: 'noisy' }) // false
  * ```
  */
-export function isFamilyRuling(value: unknown): value is FamilyRuling {
-	return objectOf(
-		{
-			id: isString,
-			pass: isString,
-			rule: isString,
-			effect: isString,
-			scope: isString,
-			message: isString,
-		},
-		['scope', 'message'],
-	)(value)
-}
+export const isFamilyRuling: Guard<FamilyRuling> = objectOf(
+	{
+		id: isString,
+		pass: isString,
+		rule: isString,
+		effect: isString,
+		scope: isString,
+		message: isString,
+	},
+	['scope', 'message'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyQualification}, whatever other members it holds.
  *
  * @remarks
- * Each pass is checked with `isQuantitativeDefinition` or `isLogicalDefinition`, which admit no
+ * Each pass is checked with `isDefinition`, which admits no
  * undeclared member.
  *
  * @param value - The value to test
@@ -1592,18 +1525,16 @@ export function isFamilyRuling(value: unknown): value is FamilyRuling {
  * isFamilyQualification({ id: 'q', name: 'Booking' }) // false
  * ```
  */
-export function isFamilyQualification(value: unknown): value is FamilyQualification {
-	return objectOf(
-		{
-			id: isString,
-			name: isString,
-			description: isString,
-			passes: arrayOf(unionOf(isQuantitativeDefinition, isLogicalDefinition)),
-			rulings: arrayOf(isFamilyRuling),
-		},
-		['description', 'rulings'],
-	)(value)
-}
+export const isFamilyQualification: Guard<FamilyQualification> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		passes: arrayOf(isDefinition),
+		rulings: arrayOf(isFamilyRuling),
+	},
+	['description', 'rulings'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyDerivation}, whatever other members it holds.
@@ -1619,15 +1550,13 @@ export function isFamilyQualification(value: unknown): value is FamilyQualificat
  * isFamilyDerivation({ id: 'load', success: true }) // false
  * ```
  */
-export function isFamilyDerivation(value: unknown): value is FamilyDerivation {
-	return objectOf({
-		id: isString,
-		value: nullableOf(isNumber),
-		success: isBoolean,
-		refusals: arrayOf(isReasonRefusal),
-		faults: arrayOf(isAuditFault),
-	})(value)
-}
+export const isFamilyDerivation: Guard<FamilyDerivation> = objectOf({
+	id: isString,
+	value: nullableOf(isNumber),
+	success: isBoolean,
+	refusals: arrayOf(isReasonRefusal),
+	faults: arrayOf(isAuditFault),
+})
 
 /**
  * Determines whether a value is a {@link FamilyQualificationResult}, whatever other members it
@@ -1654,21 +1583,19 @@ export function isFamilyDerivation(value: unknown): value is FamilyDerivation {
  * isFamilyQualificationResult({ id: 'q' }) // false
  * ```
  */
-export function isFamilyQualificationResult(value: unknown): value is FamilyQualificationResult {
-	return objectOf({
-		id: isString,
-		name: isString,
-		eligibility: isString,
-		scopes: whereOf(objectOf({}), (scopes): scopes is Readonly<Record<string, string>> =>
-			Object.getOwnPropertyNames(scopes).every((scope) => isString(Reflect.get(scopes, scope))),
-		),
-		findings: arrayOf(isFamilyFinding),
-		derivations: arrayOf(isFamilyDerivation),
-		success: isBoolean,
-		refusals: arrayOf(isReasonRefusal),
-		faults: arrayOf(isAuditFault),
-	})(value)
-}
+export const isFamilyQualificationResult: Guard<FamilyQualificationResult> = objectOf({
+	id: isString,
+	name: isString,
+	eligibility: isString,
+	scopes: whereOf(objectOf({}), (scopes): scopes is Readonly<Record<string, string>> =>
+		Object.getOwnPropertyNames(scopes).every((scope) => isString(Reflect.get(scopes, scope))),
+	),
+	findings: arrayOf(isFamilyFinding),
+	derivations: arrayOf(isFamilyDerivation),
+	success: isBoolean,
+	refusals: arrayOf(isReasonRefusal),
+	faults: arrayOf(isAuditFault),
+})
 
 /**
  * Determines whether a value is a {@link FamilyLine}, whatever other members it holds.
@@ -1688,12 +1615,10 @@ export function isFamilyQualificationResult(value: unknown): value is FamilyQual
  * isFamilyLine({ id: 'rent', name: 'Rent' }) // false
  * ```
  */
-export function isFamilyLine(value: unknown): value is FamilyLine {
-	return objectOf(
-		{ id: isString, name: isString, description: isString, rate: isQuantitativeDefinition },
-		['description'],
-	)(value)
-}
+export const isFamilyLine: Guard<FamilyLine> = objectOf(
+	{ id: isString, name: isString, description: isString, rate: isQuantitativeDefinition },
+	['description'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyRating}, whatever other members it holds.
@@ -1709,12 +1634,10 @@ export function isFamilyLine(value: unknown): value is FamilyLine {
  * isFamilyRating({ id: 'r', name: 'Prices' }) // false
  * ```
  */
-export function isFamilyRating(value: unknown): value is FamilyRating {
-	return objectOf(
-		{ id: isString, name: isString, description: isString, lines: arrayOf(isFamilyLine) },
-		['description'],
-	)(value)
-}
+export const isFamilyRating: Guard<FamilyRating> = objectOf(
+	{ id: isString, name: isString, description: isString, lines: arrayOf(isFamilyLine) },
+	['description'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyWorksheetFactor}, whatever other members it holds.
@@ -1730,19 +1653,17 @@ export function isFamilyRating(value: unknown): value is FamilyRating {
  * isFamilyWorksheetFactor({ id: 'room', applied: true }) // false
  * ```
  */
-export function isFamilyWorksheetFactor(value: unknown): value is FamilyWorksheetFactor {
-	return objectOf(
-		{
-			id: isString,
-			applied: isBoolean,
-			value: nullableOf(isNumber),
-			raw: nullableOf(isNumber),
-			fallback: isBoolean,
-			checks: arrayOf(isAccountResult),
-		},
-		['value', 'raw'],
-	)(value)
-}
+export const isFamilyWorksheetFactor: Guard<FamilyWorksheetFactor> = objectOf(
+	{
+		id: isString,
+		applied: isBoolean,
+		value: nullableOf(isNumber),
+		raw: nullableOf(isNumber),
+		fallback: isBoolean,
+		checks: arrayOf(isAccountResult),
+	},
+	['value', 'raw'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyWorksheetGroup}, whatever other members it holds.
@@ -1758,17 +1679,15 @@ export function isFamilyWorksheetFactor(value: unknown): value is FamilyWorkshee
  * isFamilyWorksheetGroup({ id: 'hire', applied: true, value: 80 }) // false
  * ```
  */
-export function isFamilyWorksheetGroup(value: unknown): value is FamilyWorksheetGroup {
-	return objectOf(
-		{
-			id: isString,
-			applied: isBoolean,
-			value: nullableOf(isNumber),
-			factors: arrayOf(isFamilyWorksheetFactor),
-		},
-		['value'],
-	)(value)
-}
+export const isFamilyWorksheetGroup: Guard<FamilyWorksheetGroup> = objectOf(
+	{
+		id: isString,
+		applied: isBoolean,
+		value: nullableOf(isNumber),
+		factors: arrayOf(isFamilyWorksheetFactor),
+	},
+	['value'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyWorksheet}, whatever other members it holds.
@@ -1784,15 +1703,13 @@ export function isFamilyWorksheetGroup(value: unknown): value is FamilyWorksheet
  * isFamilyWorksheet({ value: 80, groups: [], success: true }) // false
  * ```
  */
-export function isFamilyWorksheet(value: unknown): value is FamilyWorksheet {
-	return objectOf({
-		value: nullableOf(isNumber),
-		groups: arrayOf(isFamilyWorksheetGroup),
-		success: isBoolean,
-		refusals: arrayOf(isReasonRefusal),
-		faults: arrayOf(isAuditFault),
-	})(value)
-}
+export const isFamilyWorksheet: Guard<FamilyWorksheet> = objectOf({
+	value: nullableOf(isNumber),
+	groups: arrayOf(isFamilyWorksheetGroup),
+	success: isBoolean,
+	refusals: arrayOf(isReasonRefusal),
+	faults: arrayOf(isAuditFault),
+})
 
 /**
  * Determines whether a value is a {@link FamilyLineResult}, whatever other members it holds.
@@ -1809,12 +1726,10 @@ export function isFamilyWorksheet(value: unknown): value is FamilyWorksheet {
  * isFamilyLineResult({ id: 'rent', name: 'Rent', amount: '80', worksheet }) // false
  * ```
  */
-export function isFamilyLineResult(value: unknown): value is FamilyLineResult {
-	return objectOf(
-		{ id: isString, name: isString, amount: nullableOf(isNumber), worksheet: isFamilyWorksheet },
-		['amount'],
-	)(value)
-}
+export const isFamilyLineResult: Guard<FamilyLineResult> = objectOf(
+	{ id: isString, name: isString, amount: nullableOf(isNumber), worksheet: isFamilyWorksheet },
+	['amount'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyRatingResult}, whatever other members it holds.
@@ -1830,18 +1745,16 @@ export function isFamilyLineResult(value: unknown): value is FamilyLineResult {
  * isFamilyRatingResult({ lines: [], success: true }) // false
  * ```
  */
-export function isFamilyRatingResult(value: unknown): value is FamilyRatingResult {
-	return objectOf(
-		{
-			lines: arrayOf(isFamilyLineResult),
-			total: nullableOf(isNumber),
-			success: isBoolean,
-			refusals: arrayOf(isReasonRefusal),
-			faults: arrayOf(isAuditFault),
-		},
-		['total'],
-	)(value)
-}
+export const isFamilyRatingResult: Guard<FamilyRatingResult> = objectOf(
+	{
+		lines: arrayOf(isFamilyLineResult),
+		total: nullableOf(isNumber),
+		success: isBoolean,
+		refusals: arrayOf(isReasonRefusal),
+		faults: arrayOf(isAuditFault),
+	},
+	['total'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyNotice}, whatever other members it holds.
@@ -1857,9 +1770,10 @@ export function isFamilyRatingResult(value: unknown): value is FamilyRatingResul
  * isFamilyNotice({ id: 'close' }) // false
  * ```
  */
-export function isFamilyNotice(value: unknown): value is FamilyNotice {
-	return objectOf({ id: isString, message: isString, scope: isString }, ['scope'])(value)
-}
+export const isFamilyNotice: Guard<FamilyNotice> = objectOf(
+	{ id: isString, message: isString, scope: isString },
+	['scope'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyProgram}, whatever other members it holds.
@@ -1879,20 +1793,18 @@ export function isFamilyNotice(value: unknown): value is FamilyNotice {
  * isFamilyProgram({ id: 'p', name: 'Program' }) // false
  * ```
  */
-export function isFamilyProgram(value: unknown): value is FamilyProgram {
-	return objectOf(
-		{
-			id: isString,
-			name: isString,
-			description: isString,
-			qualification: isFamilyQualification,
-			rating: isFamilyRating,
-			notices: arrayOf(isFamilyNotice),
-			authority: isLogicalDefinition,
-		},
-		['description', 'rating', 'notices', 'authority'],
-	)(value)
-}
+export const isFamilyProgram: Guard<FamilyProgram> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		qualification: isFamilyQualification,
+		rating: isFamilyRating,
+		notices: arrayOf(isFamilyNotice),
+		authority: isLogicalDefinition,
+	},
+	['description', 'rating', 'notices', 'authority'],
+)
 
 /**
  * Determines whether a value is a {@link FamilyProgramResult}, whatever other members it holds.
@@ -1928,21 +1840,19 @@ export function isFamilyProgram(value: unknown): value is FamilyProgram {
  * isFamilyProgramResult({ id: 'p' }) // false
  * ```
  */
-export function isFamilyProgramResult(value: unknown): value is FamilyProgramResult {
-	return objectOf(
-		{
-			id: isString,
-			name: isString,
-			eligibility: isString,
-			status: isString,
-			disposition: isString,
-			qualification: isFamilyQualificationResult,
-			rating: isFamilyRatingResult,
-			determinations: arrayOf(isFamilyFinding),
-			success: isBoolean,
-			refusals: arrayOf(isReasonRefusal),
-			faults: arrayOf(isAuditFault),
-		},
-		['disposition', 'rating'],
-	)(value)
-}
+export const isFamilyProgramResult: Guard<FamilyProgramResult> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		eligibility: isString,
+		status: isString,
+		disposition: isString,
+		qualification: isFamilyQualificationResult,
+		rating: isFamilyRatingResult,
+		determinations: arrayOf(isFamilyFinding),
+		success: isBoolean,
+		refusals: arrayOf(isReasonRefusal),
+		faults: arrayOf(isAuditFault),
+	},
+	['disposition', 'rating'],
+)

@@ -45,6 +45,7 @@ import {
 	isInterpretation,
 	isInterpretError,
 	isRecipe,
+	Normalizer,
 	projectInterpretation,
 	quantityBoundShape,
 	renderAccount,
@@ -2400,5 +2401,220 @@ describe('T32: a value supplied on a turn carried to the next', () => {
 		engine.destroy()
 		twoOpenBool.destroy()
 		twoNumOpen.destroy()
+	})
+})
+
+describe('T30: batch interpret and Wave 4 unclaimed reference settlement', () => {
+	it('evaluates batch arrays synchronously, rejects non-strings or sparse holes before mutating, honors previous, and enforces mid-batch destroy', () => {
+		const context = new InterpretContext({ history: 4 })
+		const corpusEngine = new Interpret({
+			recipes: [buildInsuranceRecipe()],
+			extractor: createCorpusExtractor(),
+			context,
+		})
+		const events = createRecorders<InterpretEventMap, 'interpret'>(corpusEngine.emitter, [
+			'interpret',
+		])
+
+		expect(corpusEngine.interpret([])).toEqual([])
+		expect(events.interpret.count).toBe(0)
+
+		const mixedErr = captureError(() =>
+			invokeUnchecked(corpusEngine, corpusEngine.interpret, [
+				['calculate insurance age 30 and accidents 1', 123],
+			]),
+		)
+		expect(isInterpretError(mixedErr) && mixedErr.code).toBe('OPTIONS')
+		expect(context.previous()).toEqual([])
+		expect(events.interpret.count).toBe(0)
+
+		const sparse: string[] = ['calculate insurance age 30 and accidents 1']
+		sparse.length = 2
+		const sparseErr = captureError(() =>
+			invokeUnchecked(corpusEngine, corpusEngine.interpret, [sparse]),
+		)
+		expect(isInterpretError(sparseErr) && sparseErr.code).toBe('OPTIONS')
+		expect(context.previous()).toEqual([])
+		expect(events.interpret.count).toBe(0)
+
+		const batch = corpusEngine.interpret([
+			'calculate insurance age 30 and accidents 1',
+			'calculate insurance age 45 and accidents 2',
+		])
+		expect(batch).toHaveLength(2)
+		expect(batch[0]?.subject).toMatchObject({ age: 30, accidents: 1 })
+		expect(batch[1]?.subject).toMatchObject({ age: 45, accidents: 2 })
+		expect(events.interpret.count).toBe(2)
+
+		const sharedBatchContext = new InterpretContext({ history: 4 })
+		const destroyDuringBatch = new Interpret({
+			recipes: [buildInsuranceRecipe()],
+			extractor: createCorpusExtractor(),
+			context: sharedBatchContext,
+		})
+		destroyDuringBatch.emitter.on('interpret', () => {
+			destroyDuringBatch.destroy()
+		})
+		const midDestroy = captureError(() =>
+			destroyDuringBatch.interpret([
+				'calculate insurance age 30 and accidents 1',
+				'x'.repeat(INTERPRET_TEXT_LIMIT + 1),
+			]),
+		)
+		expect(isInterpretError(midDestroy) && midDestroy.code).toBe('DESTROYED')
+		expect(sharedBatchContext.previous()).toHaveLength(1)
+
+		const boolRecipe = buildInterpretRecipe({
+			id: 'bools',
+			domain: 'bools',
+			intents: ['check'],
+			mappings: [
+				{
+					entity: 'insured',
+					aliases: ['insured'],
+					field: 'insured',
+					values: [
+						{ value: true, aliases: ['yes'] },
+						{ value: false, aliases: ['no'] },
+					],
+				},
+				{
+					entity: 'married',
+					aliases: ['married'],
+					field: 'married',
+					values: [
+						{ value: true, aliases: ['yes'] },
+						{ value: false, aliases: ['no'] },
+					],
+				},
+			],
+			shape: objectShape({ insured: booleanShape(), married: booleanShape() }),
+		})
+		const replyEngine = createInterpret({
+			recipes: [boolRecipe],
+			extractor: createExtractor({ actions: { check: 'check' }, domains: { bools: ['bools'] } }),
+		})
+		const staleContextTurn = replyEngine.interpret('check bools insured no, married no')
+		expect(staleContextTurn.subject).toEqual({ insured: false, married: false })
+		const openBool = replyEngine.interpret('check bools')
+		const [firstStep, secondStep] = replyEngine.interpret(['check bools insured yes', 'no'], {
+			previous: openBool,
+		})
+		expect(firstStep?.subject).toBeUndefined()
+		expect(secondStep?.subject).toEqual({ insured: true, married: false })
+
+		replyEngine.destroy()
+		corpusEngine.destroy()
+	})
+
+	it('suppresses readable reference distractors while retaining unreadable phone distractors and declared step fields', () => {
+		const corpusEngine = buildCorpusInterpret()
+		const withRef = corpusEngine.interpret(
+			'calculate insurance age 30 and accidents 0. Per Section 2, Step 1, Chapter 3.',
+		)
+		expect(withRef.subject).toMatchObject({ age: 30, accidents: 0 })
+		expect(withRef.ambiguities).toEqual([])
+
+		const withPhone = corpusEngine.interpret(
+			'calculate insurance age 30 and accidents 0, call 555-0142',
+		)
+		expect(withPhone.subject).toBeUndefined()
+		expect(withPhone.ambiguities[0]?.candidates).toEqual(['555-0142'])
+
+		const steppedRecipe = buildInterpretRecipe({
+			id: 'stepped',
+			domain: 'arithmetic',
+			intents: ['calculate'],
+			mappings: [
+				{ entity: 'value', aliases: [], field: 'value' },
+				{ entity: 'step', aliases: [], field: 'step' },
+			],
+			shape: objectShape({ value: numberShape(), step: numberShape() }),
+		})
+		const steppedEngine = createInterpret({
+			recipes: [steppedRecipe],
+			extractor: createExtractor({
+				actions: { calculate: 'calculate' },
+				domains: { arithmetic: ['arithmetic'] },
+			}),
+		})
+		const stepped = steppedEngine.interpret('calculate arithmetic value 42, step 3')
+		expect(stepped.subject).toEqual({ value: 42, step: 3 })
+		expect(stepped.ambiguities).toEqual([])
+
+		const tiedStep = steppedEngine.interpret('calculate arithmetic value 42, step 2 or step 5')
+		expect(tiedStep.subject).toBeUndefined()
+		expect(tiedStep.ambiguities[0]?.candidates).toEqual(['2', '5'])
+
+		const negatedStep = steppedEngine.interpret('calculate arithmetic value 42, not step 2')
+		expect(negatedStep.subject).toBeUndefined()
+		expect(negatedStep.ambiguities[0]?.candidates).toEqual(['2'])
+
+		steppedEngine.destroy()
+		corpusEngine.destroy()
+
+		const alphaShared = buildInterpretRecipe({
+			id: 'shared',
+			domain: 'alpha',
+			intents: ['calculate'],
+			mappings: [
+				{ entity: 'value', aliases: [], field: 'value' },
+				{ entity: 'step', aliases: [], field: 'step' },
+			],
+			shape: objectShape({ value: numberShape(), step: numberShape() }),
+		})
+		const betaShared = buildInterpretRecipe({
+			id: 'shared',
+			domain: 'beta',
+			intents: ['calculate'],
+			mappings: [
+				{ entity: 'value', aliases: [], field: 'value' },
+				{ entity: 'step', aliases: [], field: 'step' },
+			],
+			shape: objectShape({ value: numberShape(), step: numberShape() }),
+		})
+		const ledgerEngine = createInterpret({
+			history: 4,
+			recipes: [alphaShared],
+			extractor: createExtractor({
+				actions: { calculate: 'calculate' },
+				domains: { alpha: ['alpha'], beta: ['beta'] },
+			}),
+		})
+		const alphaTurn = ledgerEngine.interpret('calculate alpha value 42, step 3')
+		expect(alphaTurn.subject).toEqual({ value: 42, step: 3 })
+		expect(ledgerEngine.remove('shared')).toBe(true)
+		ledgerEngine.add(betaShared)
+		const betaTurn = ledgerEngine.interpret('calculate beta value 42')
+		expect(betaTurn.entities.map((entity) => entity.name)).toEqual(['value'])
+		expect(betaTurn.subject).toBeUndefined()
+		expect(betaTurn.ambiguities[0]?.field).toBe('step')
+		ledgerEngine.destroy()
+
+		const normalizeCalls: string[] = []
+		const innerNormalizer = new Normalizer()
+		const destroyZeroEngine = createInterpret({
+			recipes: [steppedRecipe],
+			normalizer: {
+				normalize(value) {
+					normalizeCalls.push(value)
+					return innerNormalizer.normalize(value)
+				},
+			},
+			extractor: createExtractor({
+				actions: { calculate: 'calculate' },
+				domains: { arithmetic: ['arithmetic'] },
+			}),
+		})
+		const getterInputs: string[] = ['']
+		Object.defineProperty(getterInputs, 0, {
+			get() {
+				destroyZeroEngine.destroy()
+				return 'calculate arithmetic value 42, step 1'
+			},
+		})
+		const zeroError = captureError(() => destroyZeroEngine.interpret(getterInputs))
+		expect(isInterpretError(zeroError) && zeroError.code === 'DESTROYED').toBe(true)
+		expect(normalizeCalls).toEqual([])
 	})
 })

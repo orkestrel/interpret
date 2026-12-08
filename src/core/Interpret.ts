@@ -50,6 +50,7 @@ import {
 	describeFaults,
 	errorToMessage,
 	isError,
+	isArray,
 	isString,
 	pickDefined,
 	preview,
@@ -84,6 +85,7 @@ import {
 	resolveInterpretOptions,
 	resolveInterpretTurnOptions,
 } from './helpers.js'
+import { EntityCompiler } from './EntityCompiler.js'
 import { InterpretContext } from './InterpretContext.js'
 import { parseQuantityUnit } from './parsers.js'
 import { quantityBoundShape } from './shapers.js'
@@ -195,12 +197,52 @@ export class Interpret implements InterpretInterface {
 		return this.#narrator
 	}
 
-	interpret(text: string, options?: InterpretTurnOptions): Interpretation {
+	interpret(texts: readonly string[], options?: InterpretTurnOptions): readonly Interpretation[]
+	interpret(text: string, options?: InterpretTurnOptions): Interpretation
+	interpret(
+		input: string | readonly string[],
+		options?: InterpretTurnOptions,
+	): Interpretation | readonly Interpretation[] {
 		this.#ensureAlive()
 		const resolved = resolveInterpretTurnOptions(options)
 		const previous = resolved.previous
 		if (previous !== undefined) assertInterpretation(previous)
-		const result = this.#read(text, previous === undefined ? this.#context : this.#seed(previous))
+		if (isArray<unknown>(input)) {
+			const texts: string[] = []
+			for (let index = 0; index < input.length; index += 1) {
+				const entry = input[index]
+				if (!isString(entry)) {
+					throw new InterpretError('OPTIONS', 'Interpret texts must contain only strings')
+				}
+				texts.push(entry)
+			}
+			const batchContext =
+				previous === undefined
+					? undefined
+					: new InterpretContext({
+							history: texts.length + 1,
+							...(this.#context.session === undefined ? {} : { session: this.#context.session }),
+						})
+			if (batchContext !== undefined && previous !== undefined) batchContext.add(previous)
+			const results: Interpretation[] = []
+			for (let index = 0; index < texts.length; index += 1) {
+				this.#ensureAlive()
+				const entry = texts[index]
+				if (entry === undefined) continue
+				const result = this.#read(entry, batchContext ?? this.#context)
+				if (result.subject !== undefined) this.#context.subjects.add(result.subject)
+				if (result.definition !== undefined) {
+					this.#context.definitions.add(result.definition, { id: result.definition.id })
+				}
+				if (batchContext !== undefined) batchContext.add(result)
+				this.#context.add(result)
+				this.#emitter.emit('interpret', result)
+				results.push(result)
+			}
+			return results
+		}
+		this.#ensureAlive()
+		const result = this.#read(input, previous === undefined ? this.#context : this.#seed(previous))
 		if (result.subject !== undefined) this.#context.subjects.add(result.subject)
 		if (result.definition !== undefined) {
 			this.#context.definitions.add(result.definition, { id: result.definition.id })
@@ -310,7 +352,12 @@ export class Interpret implements InterpretInterface {
 		const unclaimed =
 			replyMatched.length === 1
 				? []
-				: findUnclaimedNumbers(claimNumbers, collectClaims(assigned, stated))
+				: this.#findUnclaimedAfterSettlement(
+						claimNumbers,
+						collectClaims(assigned, stated),
+						mappings,
+						amendedRefusals,
+					)
 		const result = this.#settle(
 			interpretation.text,
 			normalized,
@@ -507,7 +554,7 @@ export class Interpret implements InterpretInterface {
 				resolved,
 				primary,
 				compiled.entities,
-				findUnclaimedNumbers(numbers, compiled.entities),
+				this.#findUnclaimedAfterSettlement(numbers, compiled.entities, mappings, compiled.refusals),
 				context,
 				stages,
 				compiled.refusals,
@@ -634,7 +681,12 @@ export class Interpret implements InterpretInterface {
 								},
 							}),
 				})),
-				unclaimed: findUnclaimedNumbers(revisedNumbers, revisedCompiled.entities),
+				unclaimed: this.#findUnclaimedAfterSettlement(
+					revisedNumbers,
+					revisedCompiled.entities,
+					mappings,
+					revisedCompiled.refusals,
+				),
 				refusals:
 					revisedCompiled.refusals === undefined
 						? undefined
@@ -667,7 +719,12 @@ export class Interpret implements InterpretInterface {
 				intent: inherited,
 				record: candidate,
 				entities: compiled.entities,
-				unclaimed: findUnclaimedNumbers(numbers, compiled.entities),
+				unclaimed: this.#findUnclaimedAfterSettlement(
+					numbers,
+					compiled.entities,
+					mappings,
+					compiled.refusals,
+				),
 				refusals: compiled.refusals,
 			}
 		}
@@ -706,9 +763,41 @@ export class Interpret implements InterpretInterface {
 			intent: inherited,
 			record: candidate,
 			entities: compiled.entities,
-			unclaimed: findUnclaimedNumbers(numbers, compiled.entities),
+			unclaimed: this.#findUnclaimedAfterSettlement(
+				numbers,
+				compiled.entities,
+				mappings,
+				compiled.refusals,
+			),
 			refusals: compiled.refusals,
 		}
+	}
+
+	#findUnclaimedAfterSettlement(
+		numbers: readonly ReadNumber[],
+		entities: readonly Entity[],
+		mappings: readonly EntityRule[],
+		refusals: NumberRefusals | undefined,
+	): ReadonlyArray<number | string> {
+		const scoped = EntityCompiler.scoped(numbers, mappings)
+		if (refusals === undefined || refusals.items.length === 0 || entities.length === 0) {
+			return findUnclaimedNumbers(scoped, entities)
+		}
+		const settledFields = new Set(
+			entities.map((entity) => formatField(findEntityField(entity, mappings))),
+		)
+		const settledSpans = refusals.items.filter(
+			(item) =>
+				item.reason === 'correction' &&
+				item.field !== undefined &&
+				settledFields.has(formatField(item.field)),
+		)
+		if (settledSpans.length === 0) return findUnclaimedNumbers(scoped, entities)
+		const filtered = scoped.filter(
+			(number) =>
+				!settledSpans.some((item) => item.start === number.start && item.end === number.end),
+		)
+		return findUnclaimedNumbers(filtered, entities)
 	}
 
 	// The pipeline from the confidence gate on, over what a text or an amendment states. The one

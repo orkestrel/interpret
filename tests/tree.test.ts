@@ -37,6 +37,7 @@ import {
 	RANKING_SUBJECTS,
 	READBACK_SUBJECTS,
 	REGISTER_SUBJECTS,
+	VERIFY_SUBJECTS,
 	REVISION_SUBJECTS,
 	SCALING_SUBJECTS,
 	SCOPE_SUBJECTS,
@@ -65,6 +66,7 @@ import {
 	buildScalingCases,
 	buildScopeCases,
 	buildSenseCases,
+	buildVerifyCases,
 	buildWitnessCases,
 } from './setup.js'
 import { readInterpretMatrix } from './setupServer.js'
@@ -91,6 +93,7 @@ const MEASURE_MATRIX = readInterpretMatrix('measure')
 const BOUND_MATRIX = readInterpretMatrix('bound')
 const PAIRING_MATRIX = readInterpretMatrix('pairing')
 const RANKING_MATRIX = readInterpretMatrix('ranking')
+const VERIFY_MATRIX = readInterpretMatrix('verify')
 
 describe('interpret lifecycle transition matrix', () => {
 	it('passes structural soundness and formal transition checks across all states and events', () => {
@@ -1005,6 +1008,51 @@ describe('Strong Kleene field standing, ambiguity ranking, and prompt limit deci
 		expect(
 			scanMatrixCases(
 				replaceMatrixOutcome(RANKING_MATRIX, 'ranking-12', 'ordering', 'unchanged'),
+				cases,
+				'ruled',
+			).length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('four-mode read-back verification under Wave 4 scoping decision matrix (M24)', () => {
+	it('passes structural soundness and M24 four-mode verify outcomes', () => {
+		expect(VERIFY_MATRIX.findings).toEqual([])
+		expect(scanMatrix(VERIFY_MATRIX)).toEqual([])
+		expect(
+			scanMatrixUnlisted(VERIFY_MATRIX, 'reasoning', [
+				'quantitative',
+				'logical',
+				'symbolic',
+				'deductive',
+			]),
+		).toEqual([])
+		expect(scanMatrixUnlisted(VERIFY_MATRIX, 'detail', ['line', 'reasons'])).toEqual([])
+		expect(
+			scanMatrixUnlisted(VERIFY_MATRIX, 'control', [
+				'clean',
+				'reference',
+				'titleWord',
+				'missing',
+				'swap',
+			]),
+		).toEqual([])
+		const cases = buildVerifyCases()
+		expect(cases).toHaveLength(VERIFY_SUBJECTS.length)
+		expect(scanMatrixCases(VERIFY_MATRIX, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(VERIFY_MATRIX, VERIFY_SUBJECTS, 'passed', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(VERIFY_MATRIX, VERIFY_SUBJECTS, 'polarity', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(VERIFY_MATRIX, VERIFY_SUBJECTS, 'ruled')).toEqual([])
+	})
+
+	it('rejects planted verification regressions', () => {
+		const cases = buildVerifyCases()
+		expect(
+			scanMatrixCases(dropMatrixRow(VERIFY_MATRIX, 'verify-9'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(
+				replaceMatrixOutcome(VERIFY_MATRIX, 'verify-14', 'passed', 'pass'),
 				cases,
 				'ruled',
 			).length,

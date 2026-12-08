@@ -1754,7 +1754,7 @@ export interface FamilyQualification {
 	readonly id: string
 	readonly name: string
 	readonly description?: string
-	readonly passes: ReadonlyArray<QuantitativeDefinition | LogicalDefinition>
+	readonly passes: readonly Definition[]
 	readonly rulings?: readonly FamilyRuling[]
 }
 
@@ -2714,6 +2714,16 @@ export interface InterpretContextInterface {
 export interface InterpretInterface {
 	readonly emitter: EmitterInterface<InterpretEventMap>
 	readonly narrator: NarratorInterface
+	/**
+	 * Runs the `[normalize, extract, clarify, format, generate]` pipeline over an ordered list
+	 * of raw texts, returning one full or visibly incomplete result per element.
+	 *
+	 * @param texts - The raw texts to interpret in order
+	 * @param options - Optional `previous`, the turn this batch continues from
+	 * @returns Fresh interpretations in input order
+	 * @throws {@link InterpretError} `'DESTROYED'` when destroyed, `'OPTIONS'` when `texts` or `options` is malformed, or `'INTERPRETATION'` when `previous` is no interpretation
+	 */
+	interpret(texts: readonly string[], options?: InterpretTurnOptions): readonly Interpretation[]
 	/**
 	 * Runs the `[normalize, extract, clarify, format, generate]` pipeline over raw text,
 	 * returning a complete or a visibly incomplete result.

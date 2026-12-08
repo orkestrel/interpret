@@ -18,7 +18,7 @@ import type {
 	TextSpan,
 } from './types.js'
 import { escapeRegExp, preview } from '@orkestrel/contract'
-import { findFieldShape } from '@orkestrel/reason'
+import { findFieldShape, formatField, matchesFrozenTree } from '@orkestrel/reason'
 import {
 	BOUND_CUES,
 	CLAUSE_BREAK_PATTERN,
@@ -69,6 +69,83 @@ import { quantityBoundShape } from './shapers.js'
  * claimed occurrences. Only the bounded public records render text through `preview`.
  */
 export class EntityCompiler {
+	static readonly #WRAPPERS: readonly string[] = Object.freeze(['**', '__', '*', '_', '`'])
+	static readonly #HESITANT_CORRECTION_RE =
+		/\b(?:wait(?!\s+to\b)|sorry(?!\s+(?:to|for)\b)|hang\s+on|actually|i\s+mean|make\s+that)\b/i
+	static readonly #CORRECTION_RE =
+		/\b(?:wait(?!\s+to\b)|sorry(?!\s+(?:to|for)\b)|hang\s+on|used\s+to\s+be|(?:was|were)\s+going\s+to\s+be)\b/i
+	static readonly #HESITANT_REVISION_BLOCK_RE =
+		/\b(?:used\s+to\s+be|(?:was|were)\s+going\s+to\s+be)\b/i
+	static readonly #PAST_ESTIMATE_RE =
+		/\b(?:initially|originally|previously|formerly|first\s+planned)\b/i
+	static readonly #SETTLED_REVISION_RE =
+		/\b(?:revised|final|updated|confirmed|settled|actual|now)\b/i
+	static readonly #ALLOWED_WORD_RE = /\b(?:is|are|of|at|to|a|an|the)\b/gi
+	static readonly #ARTICLE_RE = /\b(?:a|an|the)\b/gi
+	static readonly #NON_SPACE_RE = /\S+/g
+	static readonly #CLAUSE_BREAK_RE = new RegExp(
+		CLAUSE_BREAK_PATTERN.source,
+		CLAUSE_BREAK_PATTERN.flags,
+	)
+	static readonly #NEGATION_RE = new RegExp(NEGATION_PATTERN.source, NEGATION_PATTERN.flags)
+	static readonly #INLINE_BULLET_RE = /(?:^|\s)([-*•]\s+)(?=\S)/g
+	static readonly #LEADING_NEGATION_RE = /^(?:not|never|no|neither|nor|cannot|without)\s+/i
+	static readonly #CORRECTION_CUE_PATTERNS: readonly RegExp[] = Object.freeze(
+		CORRECTION_CUES.map(
+			(phrase) =>
+				new RegExp(
+					`(?<![\\p{L}\\p{N}])${escapeRegExp(phrase).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`,
+					'giu',
+				),
+		),
+	)
+	static readonly #REPLACEMENT_CUE_PATTERNS: readonly RegExp[] = Object.freeze(
+		CONTRAST_CUES.replacement.map(
+			(phrase) =>
+				new RegExp(
+					`(?<![\\p{L}\\p{N}])${escapeRegExp(phrase).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`,
+					'giu',
+				),
+		),
+	)
+	static readonly #NEGATION_CUE_PATTERNS: readonly RegExp[] = Object.freeze(
+		CONTRAST_CUES.negation.map(
+			(phrase) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(phrase)}(?![\\p{L}\\p{N}])`, 'giu'),
+		),
+	)
+	static readonly #mappingPlans = new WeakMap<
+		readonly EntityRule[],
+		{
+			readonly valuePlans: ReadonlyArray<{
+				readonly mapping: EntityRule
+				readonly exactBoolean: boolean
+				readonly sortedAliases: ReadonlyArray<{
+					readonly entry: NonNullable<EntityRule['values']>[number]
+					readonly alias: string
+					readonly words: readonly string[]
+					readonly pattern: RegExp
+				}>
+				readonly anchorPatterns: readonly RegExp[]
+			}>
+			readonly numericMappings: readonly EntityRule[]
+			readonly numericMatchers: ReadonlyArray<{
+				readonly mapping: EntityRule
+				readonly entityToken: string
+				readonly matchers: ReadonlyArray<{
+					readonly words: readonly string[]
+					readonly includesDot: boolean
+					readonly hasAnd: boolean
+					readonly isExact: boolean
+					readonly pattern: RegExp
+				}>
+			}>
+			readonly hasMeasured: boolean
+			readonly heads: RegExp
+			readonly tailWindow: number
+			readonly declaredReferences: ReadonlySet<string>
+		}
+	>()
+
 	#boundary = Infinity
 	#owner: TextSpan | undefined
 	#badPrefix: Int32Array = new Int32Array(0)
@@ -77,11 +154,13 @@ export class EntityCompiler {
 	#numberStarts: ReadonlySet<number> = new Set()
 	#heads: RegExp = /^$/iu
 	#tailWindow = 80
+	#declaredReferences: ReadonlySet<string> = new Set()
 	#followingWords = new Map<ReadNumber, string>()
 	readonly #probes = new Map<string, AnchorProbe>()
 	readonly #entities: Entity[] = []
 	readonly #claimed = new Set<ReadNumber>()
 	readonly #superseded = new Set<ReadNumber>()
+	readonly #supersededUnmeasured = new Set<ReadNumber>()
 	readonly #supersededReasons = new Map<ReadNumber, 'correction' | 'negation'>()
 	readonly #decisions = new Map<ReadNumber, NumberRefusalDecision>()
 	readonly #extraUnreadable = new Map<ReadNumber, NumberUnreadable>()
@@ -94,9 +173,10 @@ export class EntityCompiler {
 		shape: ContractShape,
 	): EntityCompilation {
 		if (mappings.length === 0) return this.#finish(numbers)
-		const valueMappings = mappings.filter((mapping) => mapping.values !== undefined)
-		const numericMappings = mappings.filter((mapping) => mapping.values === undefined)
-		if (numbers.length === 0 && valueMappings.length === 0) return this.#finish(numbers)
+		const plan = this.#getPlan(mappings)
+		this.#declaredReferences = plan.declaredReferences
+		const { valuePlans, numericMappings, numericMatchers, hasMeasured, heads, tailWindow } = plan
+		if (numbers.length === 0 && valuePlans.length === 0) return this.#finish(numbers)
 		const boundCanonical = canonicalize(quantityBoundShape)
 		for (const mapping of mappings) {
 			const found = findFieldShape(shape, mapping.field)
@@ -108,7 +188,7 @@ export class EntityCompiler {
 				this.#boundShapes.add(mapping)
 			}
 		}
-		if (valueMappings.length > 0) this.#compileValues(valueMappings, text, shape, numbers)
+		if (valuePlans.length > 0) this.#compileValues(valuePlans, text, shape, numbers)
 		if (numbers.length === 0 || numericMappings.length === 0) return this.#finish(numbers)
 		const textLength = text.length
 		const allowed = new Uint8Array(textLength)
@@ -126,7 +206,7 @@ export class EntityCompiler {
 				allowed[pos] = 1
 			}
 		}
-		for (const found of text.matchAll(/\b(?:is|are|of|at|to|a|an|the)\b/gi)) {
+		for (const found of text.matchAll(EntityCompiler.#ALLOWED_WORD_RE)) {
 			const end = Math.min(textLength, found.index + found[0].length)
 			for (let pos = found.index; pos < end; pos += 1) allowed[pos] = 1
 		}
@@ -135,7 +215,7 @@ export class EntityCompiler {
 			badPrefix[pos + 1] = (badPrefix[pos] ?? 0) + (allowed[pos] === 1 ? 0 : 1)
 		}
 		const articleMarks = new Uint8Array(textLength)
-		for (const found of text.matchAll(/\b(?:a|an|the)\b/gi)) {
+		for (const found of text.matchAll(EntityCompiler.#ARTICLE_RE)) {
 			const end = Math.min(textLength, found.index + found[0].length)
 			for (let pos = found.index; pos < end; pos += 1) articleMarks[pos] = 1
 		}
@@ -157,7 +237,7 @@ export class EntityCompiler {
 		)
 		const followingWords = new Map<ReadNumber, string>()
 		const precedingWords = new Map<ReadNumber, string>()
-		const neighbors = [...text.matchAll(/\S+/g)]
+		const neighbors = [...text.matchAll(EntityCompiler.#NON_SPACE_RE)]
 		const cursor = { index: 0 }
 		const numberEnds = new Set(
 			numbers.filter((number) => !this.#claimed.has(number)).map((number) => number.end),
@@ -176,34 +256,9 @@ export class EntityCompiler {
 			if (/^[\p{P}\p{S}]+$/u.test(prior[0]) || numberEnds.has(end) || number.hedged === true)
 				precedingWords.set(number, prior[0])
 		}
-		const anchorParts = mappings.flatMap((mapping) =>
-			[mapping.entity, ...mapping.aliases]
-				.map((anchor) => tokenize(anchor))
-				.filter((anchor) => anchor.length > 0),
-		)
-		const maxAnchorLength = Math.max(
-			32,
-			...mappings.flatMap((mapping) =>
-				[mapping.entity, ...mapping.aliases].map((anchor) => anchor.length + 16),
-			),
-		)
-		const tailWindow = maxAnchorLength + 48
-		const heads = new RegExp(
-			`^\\s*(?:${anchorParts
-				.map((anchor) =>
-					anchor.map((word) => escapeRegExp(word)).join("[^\\p{L}\\p{N}./%$\\p{Sc}'-]+"),
-				)
-				.join('|')})[.,!?;:]*\\s*(?=\\s|$|\\)|\\])`,
-			'iu',
-		)
 		const unbound = new Set(
 			numbers.filter((number) => {
-				const wrapper = ['**', '*', '`'].find(
-					(mark) =>
-						text.slice(Math.max(0, number.start - mark.length), number.start) === mark &&
-						text.slice(number.end, number.end + mark.length) === mark,
-				)
-				const effectiveEnd = number.end + (wrapper?.length ?? 0)
+				const effectiveEnd = this.#outerSpan(text, number).end
 				const word = this.#followingRefusal(
 					effectiveEnd,
 					text,
@@ -222,15 +277,8 @@ export class EntityCompiler {
 		this.#heads = heads
 		this.#tailWindow = tailWindow
 		this.#followingWords = followingWords
-		const hasMeasured = numericMappings.some((mapping) => mapping.measure !== undefined)
-		const hesitantCorrection =
-			/\b(?:wait(?!\s+to\b)|sorry(?!\s+(?:to|for)\b)|hang\s+on|actually|i\s+mean|make\s+that)\b/i.test(
-				text,
-			)
-		const correction =
-			/\b(?:wait(?!\s+to\b)|sorry(?!\s+(?:to|for)\b)|hang\s+on|used\s+to\s+be|(?:was|were)\s+going\s+to\s+be)\b/i.test(
-				text,
-			)
+		const hesitantCorrection = EntityCompiler.#HESITANT_CORRECTION_RE.test(text)
+		const correction = EntityCompiler.#CORRECTION_RE.test(text)
 		const measuredInfo = hasMeasured
 			? this.#markMeasuredIslands(
 					numbers,
@@ -241,64 +289,50 @@ export class EntityCompiler {
 					hesitantCorrection,
 				)
 			: undefined
-		const located = Iterator.from(numericMappings)
-			.map((mapping) => {
-				const entityToken = mapping.entity.toLowerCase()
-				return [mapping.entity, ...mapping.aliases].reduce<EntityAnchor>(
-					(matched, token) => {
-						const words = tokenize(token)
-						if (words.length === 0) return matched
-						const pattern = new RegExp(
-							`(?<![\\p{L}\\p{N}])${words.map((word) => escapeRegExp(word)).join("[^\\p{L}\\p{N}./%$\\p{Sc}'-]+")}(?![\\p{L}\\p{N}])`,
-							'giu',
+		const located = numericMatchers.map(({ mapping, matchers }) =>
+			matchers.reduce<EntityAnchor>(
+				(matched, candidate) => {
+					const occurrences = Array.from(text.matchAll(candidate.pattern)).filter(
+						(found) =>
+							!/[,!?;:\n]/.test(found[0]) && (candidate.includesDot || !found[0].includes('.')),
+					)
+					const anchors = [
+						...matched.anchors,
+						...occurrences.map((found) => ({
+							start: found.index,
+							end: found.index + found[0].length,
+						})),
+					]
+					if (
+						!tokens.some((_token, index) =>
+							candidate.words.every((word, offset) => {
+								const tok = tokens[index + offset]
+								return tok === word || tok?.replace(/\.+$/u, '') === word
+							}),
 						)
-						const occurrences = Array.from(text.matchAll(pattern)).filter(
-							(found) =>
-								!/[,!?;:\n]/.test(found[0]) && (token.includes('.') || !found[0].includes('.')),
-						)
-						const anchors = [
-							...matched.anchors,
-							...occurrences.map((found) => ({
-								start: found.index,
-								end: found.index + found[0].length,
-							})),
-						]
-						if (
-							!tokens.some((_token, index) =>
-								words.every((word, offset) => {
-									const candidate = tokens[index + offset]
-									return candidate === word || candidate?.replace(/\.+$/u, '') === word
-								}),
-							)
-						)
-							return { ...matched, anchors }
-						const found = occurrences.at(-1)
-						if (found !== undefined && found.index > matched.position) {
-							return {
-								mapping,
-								anchors,
-								position: found.index,
-								end: found.index + found[0].length,
-								confidence:
-									token.toLowerCase() === entityToken ? CONFIDENCE_EXACT : CONFIDENCE_ALIAS,
-								detail: token.toLowerCase() === entityToken ? 'keyword' : 'alias',
-							}
-						}
+					) {
 						return { ...matched, anchors }
-					},
-					{ mapping, position: -1, end: -1, confidence: 0, detail: 'keyword', anchors: [] },
-				)
-			})
-			.toArray()
-		const andAnchorSpans = numericMappings.flatMap((mapping) =>
-			[mapping.entity, ...mapping.aliases].flatMap((token) => {
-				const words = tokenize(token)
-				if (!words.includes('and')) return []
-				const pattern = new RegExp(
-					`(?<![\\p{L}\\p{N}])${words.map((word) => escapeRegExp(word)).join("[^\\p{L}\\p{N}./%$\\p{Sc}'-]+")}(?![\\p{L}\\p{N}])`,
-					'giu',
-				)
-				return Array.from(text.matchAll(pattern))
+					}
+					const found = occurrences.at(-1)
+					if (found !== undefined && found.index > matched.position) {
+						return {
+							mapping,
+							anchors,
+							position: found.index,
+							end: found.index + found[0].length,
+							confidence: candidate.isExact ? CONFIDENCE_EXACT : CONFIDENCE_ALIAS,
+							detail: candidate.isExact ? 'keyword' : 'alias',
+						}
+					}
+					return { ...matched, anchors }
+				},
+				{ mapping, position: -1, end: -1, confidence: 0, detail: 'keyword', anchors: [] },
+			),
+		)
+		const andAnchorSpans = numericMatchers.flatMap(({ matchers }) =>
+			matchers.flatMap((candidate) => {
+				if (!candidate.hasAnd) return []
+				return Array.from(text.matchAll(candidate.pattern))
 					.filter((found) => !/[.,!?;:\n]/.test(found[0]))
 					.map((found) => ({
 						start: found.index,
@@ -315,26 +349,44 @@ export class EntityCompiler {
 			end: number.end,
 			index,
 		}))
+		const rawBreaks: TextSpan[] = [...text.matchAll(EntityCompiler.#CLAUSE_BREAK_RE)]
+			.map((found) => ({ start: found.index, end: found.index + found[0].length }))
+			.filter(
+				(brk) =>
+					!/^and$/i.test(text.slice(brk.start, brk.end)) ||
+					!andAnchorSpans.some((anchor) => anchor.start <= brk.start && brk.end <= anchor.end),
+			)
+		for (const found of text.matchAll(EntityCompiler.#INLINE_BULLET_RE)) {
+			const bullet = found[1]
+			if (bullet === undefined) continue
+			const bulletStart = found.index + (found[0].length - bullet.length)
+			const bulletEnd = bulletStart + bullet.length
+			const tailSlice = text.slice(bulletStart, Math.min(textLength, bulletEnd + tailWindow))
+			if (this.#bulletStartsAnchor(tailSlice, heads)) {
+				rawBreaks.push({ start: bulletStart, end: bulletEnd })
+			}
+		}
+		rawBreaks.sort((left, right) => left.start - right.start || left.end - right.end)
+		const breaks: TextSpan[] = []
+		for (const brk of rawBreaks) {
+			const prev = breaks.at(-1)
+			if (prev !== undefined && brk.start < prev.end) continue
+			breaks.push(brk)
+		}
 		const lookup: AnchorLookup = {
 			text,
 			numbers,
 			starts: [...positions].sort((left, right) => left.start - right.start),
 			ends: [...positions].sort((left, right) => left.end - right.end),
-			breaks: [
-				...text.matchAll(new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)),
-			]
-				.map((found) => ({ start: found.index, end: found.index + found[0].length }))
-				.filter(
-					(brk) =>
-						!/^and$/i.test(text.slice(brk.start, brk.end)) ||
-						!andAnchorSpans.some((anchor) => anchor.start <= brk.start && brk.end <= anchor.end),
-				),
-			negations: [
-				...text.matchAll(new RegExp(NEGATION_PATTERN.source, NEGATION_PATTERN.flags)),
-			].map((found) => ({ start: found.index, end: found.index + found[0].length })),
+			breaks,
+			negations: [...text.matchAll(EntityCompiler.#NEGATION_RE)].map((found) => ({
+				start: found.index,
+				end: found.index + found[0].length,
+			})),
 		}
+		this.#markUnmeasuredRevisions(located, lookup, numbers, text, hesitantCorrection)
 		const resolvedMatches = matches.map((match) => {
-			if (match.mapping.measure === undefined) return match
+			if (match.mapping.measure === undefined && this.#supersededUnmeasured.size === 0) return match
 			const primaryProbe = this.#probe(
 				lookup,
 				{ start: match.position, end: match.end },
@@ -342,7 +394,14 @@ export class EntityCompiler {
 			)
 			const primaryHasLive = primaryProbe.candidates.some((candidate) => {
 				const number = numbers[candidate.index]
-				if (number === undefined || this.#superseded.has(number)) return false
+				if (
+					number === undefined ||
+					(match.mapping.measure !== undefined && this.#superseded.has(number)) ||
+					this.#supersededUnmeasured.has(number)
+				) {
+					return false
+				}
+				if (match.mapping.measure === undefined) return true
 				const veto = this.#measureVeto(number, match.mapping.measure, text, measuredInfo)
 				if (veto !== undefined) {
 					this.#refuse(number, veto, match.mapping.field)
@@ -356,8 +415,15 @@ export class EntityCompiler {
 				.find((anchor) =>
 					this.#probe(lookup, anchor, match.mapping).candidates.some((candidate) => {
 						const number = numbers[candidate.index]
-						if (number === undefined || this.#superseded.has(number)) return false
+						if (
+							number === undefined ||
+							(match.mapping.measure !== undefined && this.#superseded.has(number)) ||
+							this.#supersededUnmeasured.has(number)
+						) {
+							return false
+						}
 						return (
+							match.mapping.measure === undefined ||
 							this.#measureVeto(number, match.mapping.measure, text, measuredInfo) === undefined
 						)
 					}),
@@ -393,19 +459,23 @@ export class EntityCompiler {
 					}
 				}
 			}
-			const usableCandidates =
-				match.mapping.measure !== undefined
-					? probe.candidates.filter((candidate) => {
-							const number = numbers[candidate.index]
-							if (number === undefined || this.#superseded.has(number)) return false
-							const veto = this.#measureVeto(number, match.mapping.measure, text, measuredInfo)
-							if (veto !== undefined) {
-								this.#refuse(number, veto, match.mapping.field)
-								return false
-							}
-							return true
-						})
-					: probe.candidates
+			const usableCandidates = probe.candidates.filter((candidate) => {
+				const number = numbers[candidate.index]
+				if (
+					number === undefined ||
+					(match.mapping.measure !== undefined && this.#superseded.has(number)) ||
+					this.#supersededUnmeasured.has(number)
+				) {
+					return false
+				}
+				if (match.mapping.measure === undefined) return true
+				const veto = this.#measureVeto(number, match.mapping.measure, text, measuredInfo)
+				if (veto !== undefined) {
+					this.#refuse(number, veto, match.mapping.field)
+					return false
+				}
+				return true
+			})
 			const narrowedCandidates =
 				usableCandidates.length > 1 && allMeasured && measuredAnchors.has(match)
 					? this.#narrowMeasuredCandidates(
@@ -488,7 +558,12 @@ export class EntityCompiler {
 			const number = spans[claim.index]
 			if (number === undefined || this.#claimed.has(number)) continue
 			const mapping = claim.match.mapping
-			if (mapping.measure !== undefined && this.#superseded.has(number)) continue
+			if (
+				(mapping.measure !== undefined && this.#superseded.has(number)) ||
+				this.#supersededUnmeasured.has(number)
+			) {
+				continue
+			}
 			const isBoundField = this.#boundShapes.has(mapping)
 			const isMeasured = mapping.measure !== undefined
 			// A number goes to the anchor nearest it, so a farther one cannot take it by coming first.
@@ -780,24 +855,23 @@ export class EntityCompiler {
 		const results: Array<{ readonly index: number; readonly gap: number }> = []
 		const isBoundField = mapping !== undefined && this.#boundShapes.has(mapping)
 		const measure = mapping?.measure
+		const anchorOuter = this.#outerSpan(text, anchor, true)
+		const anchorHasColon =
+			text[anchorOuter.end] === ':' || (anchorOuter.end > anchor.end && text[anchor.end] === ':')
 		for (const [index, number] of numbers.entries()) {
 			if (number.start < clause.start || number.start >= clause.end) continue
-			if (text[anchor.end] === ':' && number.start < anchor.end) continue
-			if (number.end > anchor.start && number.start < anchor.end) continue
-			const wrapper = ['**', '*', '`'].find(
-				(mark) =>
-					text.slice(Math.max(0, number.start - mark.length), number.start) === mark &&
-					text.slice(number.end, number.end + mark.length) === mark,
-			)
-			const effectiveNumStart = number.start - (wrapper?.length ?? 0)
-			const baseNumEnd = number.end + (wrapper?.length ?? 0)
+			if (anchorHasColon && number.start < anchorOuter.end) continue
+			if (number.end > anchorOuter.start && number.start < anchorOuter.end) continue
+			const numOuter = this.#outerSpan(text, number)
+			const effectiveNumStart = numOuter.start
+			const baseNumEnd = numOuter.end
 			const absorbedUnit =
-				measure !== undefined && number.end <= anchor.start
-					? this.#absorbedUnitEnd(text, baseNumEnd, anchor.start, measure)
+				measure !== undefined && number.end <= anchorOuter.start
+					? this.#absorbedUnitEnd(text, baseNumEnd, anchorOuter.start, measure)
 					: undefined
 			const effectiveNumEnd = absorbedUnit ?? baseNumEnd
-			const gapStart = number.start >= anchor.end ? anchor.end : effectiveNumEnd
-			const gapEnd = number.start >= anchor.end ? effectiveNumStart : anchor.start
+			const gapStart = number.start >= anchorOuter.end ? anchorOuter.end : effectiveNumEnd
+			const gapEnd = number.start >= anchorOuter.end ? effectiveNumStart : anchorOuter.start
 			if (gapEnd < gapStart) continue
 			if ((this.#badPrefix[gapEnd] ?? 0) !== (this.#badPrefix[gapStart] ?? 0)) {
 				const slice = text.slice(gapStart, gapEnd)
@@ -808,14 +882,15 @@ export class EntityCompiler {
 				if (!sliceAllowed) continue
 			}
 			if (
-				number.start < anchor.end &&
-				(this.#articlePrefix[anchor.start] ?? 0) !== (this.#articlePrefix[effectiveNumEnd] ?? 0)
+				number.start < anchorOuter.end &&
+				(this.#articlePrefix[anchorOuter.start] ?? 0) !==
+					(this.#articlePrefix[effectiveNumEnd] ?? 0)
 			) {
 				continue
 			}
 			results.push({
 				index,
-				gap: Math.max(number.start - anchor.end, anchor.start - effectiveNumEnd, 0),
+				gap: Math.max(number.start - anchorOuter.end, anchorOuter.start - effectiveNumEnd, 0),
 			})
 		}
 		return results.sort((left, right) => left.gap - right.gap)
@@ -837,6 +912,7 @@ export class EntityCompiler {
 				const number = lookup.numbers[candidate.index]
 				return (
 					number !== undefined &&
+					!this.#supersededUnmeasured.has(number) &&
 					!(
 						mapping?.measure !== undefined &&
 						(this.#superseded.has(number) ||
@@ -996,7 +1072,14 @@ export class EntityCompiler {
 	}
 
 	#finish(numbers: readonly ReadNumber[]): EntityCompilation {
-		const unclaimedNumbers = numbers.filter((number) => !this.#claimed.has(number))
+		const unclaimedNumbers = numbers.filter(
+			(number) =>
+				!this.#claimed.has(number) &&
+				(number.reference === undefined ||
+					number.unreadable !== undefined ||
+					number.value === undefined ||
+					this.#declaredReferences.has(number.reference.toLowerCase())),
+		)
 		const retained = unclaimedNumbers.slice(0, NUMBER_REFUSAL_LIMIT)
 		const omitted = Math.max(0, unclaimedNumbers.length - NUMBER_REFUSAL_LIMIT)
 		const items: NumberRefusal[] = []
@@ -1054,7 +1137,7 @@ export class EntityCompiler {
 		const comma = /^\s*,\s*/.exec(tail)
 		if (!adjacent && comma !== null && !numberStarts.has(scanFrom + comma[0].length))
 			return undefined
-		if (heads.test(tail)) return undefined
+		if (this.#bulletStartsAnchor(tail, heads)) return undefined
 		const linkWord = /^(?:is|are|of|at|to|a|an|the|and|with)(?=\s|$)/i.exec(
 			text.slice(firstNonSpace, Math.min(textLength, firstNonSpace + 8)),
 		)
@@ -1071,21 +1154,19 @@ export class EntityCompiler {
 				afterLinkNonSpace,
 				Math.min(textLength, afterLinkNonSpace + tailWindow),
 			)
-			if (heads.test(afterLink)) return undefined
+			if (this.#bulletStartsAnchor(afterLink, heads)) return undefined
 		}
 		return word
 	}
 
-	#compileValues(
-		valueMappings: readonly EntityRule[],
-		text: string,
-		shape: ContractShape,
-		numbers: readonly ReadNumber[],
-	): void {
-		const clauseMatches = [...text.matchAll(/[^.!?\n;]+/gu)]
-		for (const mapping of valueMappings) {
-			const entries = mapping.values
-			if (entries === undefined || entries.length === 0) continue
+	#getPlan(mappings: readonly EntityRule[]) {
+		const cached = EntityCompiler.#mappingPlans.get(mappings)
+		if (cached !== undefined) return cached
+		const valueMappings = mappings.filter(
+			(mapping) => mapping.values !== undefined && mapping.values.length > 0,
+		)
+		const valuePlans = valueMappings.map((mapping) => {
+			const entries = mapping.values ?? []
 			const exactBoolean =
 				entries.length === 2 &&
 				entries.some((entry) => entry.value === true) &&
@@ -1103,6 +1184,13 @@ export class EntityCompiler {
 					(left, right) =>
 						right.alias.length - left.alias.length || right.words.length - left.words.length,
 				)
+				.map((item) => ({
+					...item,
+					pattern: new RegExp(
+						`(?<![\\p{L}\\p{N}])${escapeRegExp(item.alias).replace(/\s+/g, '[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
+						'giu',
+					),
+				}))
 			const anchorPatterns = [mapping.entity, ...mapping.aliases]
 				.map((phrase) => phrase.trim())
 				.filter((phrase) => phrase !== '')
@@ -1113,6 +1201,226 @@ export class EntityCompiler {
 							'iu',
 						),
 				)
+			return { mapping, exactBoolean, sortedAliases, anchorPatterns }
+		})
+		const numericMappings = mappings.filter((mapping) => mapping.values === undefined)
+		const numericMatchers = numericMappings.map((mapping) => {
+			const entityToken = mapping.entity.toLowerCase()
+			const matchers = [mapping.entity, ...mapping.aliases]
+				.map((token) => ({ token, words: tokenize(token) }))
+				.filter((entry) => entry.words.length > 0)
+				.map((entry) => ({
+					words: entry.words,
+					includesDot: entry.token.includes('.'),
+					hasAnd: entry.words.includes('and'),
+					isExact: entry.token.toLowerCase() === entityToken,
+					pattern: new RegExp(
+						`(?<![\\p{L}\\p{N}])${entry.words.map((word) => escapeRegExp(word)).join("[^\\p{L}\\p{N}./%$\\p{Sc}'-]+")}(?![\\p{L}\\p{N}])`,
+						'giu',
+					),
+				}))
+			return { mapping, entityToken, matchers }
+		})
+		const anchorParts = mappings.flatMap((mapping) =>
+			[mapping.entity, ...mapping.aliases]
+				.map((anchor) => tokenize(anchor))
+				.filter((anchor) => anchor.length > 0),
+		)
+		const maxAnchorLength = Math.max(
+			32,
+			...mappings.flatMap((mapping) =>
+				[mapping.entity, ...mapping.aliases].map((anchor) => anchor.length + 16),
+			),
+		)
+		const heads = new RegExp(
+			`^\\s*(?:${anchorParts
+				.map((anchor) =>
+					anchor.map((word) => escapeRegExp(word)).join("[^\\p{L}\\p{N}./%$\\p{Sc}'-]+"),
+				)
+				.join('|')})[.,!?;:]*\\s*(?=\\s|$|\\)|\\])`,
+			'iu',
+		)
+		const declaredReferences = EntityCompiler.#collectReferences(mappings)
+		const plan = {
+			valuePlans,
+			numericMappings,
+			numericMatchers,
+			hasMeasured: numericMappings.some((mapping) => mapping.measure !== undefined),
+			heads,
+			tailWindow: maxAnchorLength + 48,
+			declaredReferences,
+		}
+		if (matchesFrozenTree(mappings)) EntityCompiler.#mappingPlans.set(mappings, plan)
+		return plan
+	}
+
+	static references(mappings: readonly EntityRule[]): ReadonlySet<string> {
+		return (
+			EntityCompiler.#mappingPlans.get(mappings)?.declaredReferences ??
+			EntityCompiler.#collectReferences(mappings)
+		)
+	}
+
+	static scoped(
+		numbers: readonly ReadNumber[],
+		mappings: readonly EntityRule[],
+	): readonly ReadNumber[] {
+		if (mappings.length === 0 || numbers.length === 0) return numbers
+		const refs = EntityCompiler.references(mappings)
+		if (refs.size === 0) return numbers
+		return numbers.map((number) => {
+			if (number.reference === undefined || !refs.has(number.reference.toLowerCase())) {
+				return number
+			}
+			const { reference: _omittedReference, ...rest } = number
+			return rest
+		})
+	}
+
+	static #collectReferences(mappings: readonly EntityRule[]): ReadonlySet<string> {
+		const declaredReferences = new Set<string>()
+		for (const mapping of mappings) {
+			for (const token of [mapping.entity, ...mapping.aliases]) {
+				for (const word of tokenize(token)) declaredReferences.add(word)
+			}
+		}
+		return declaredReferences
+	}
+
+	#outerSpan(text: string, span: TextSpan, includeColon = false): TextSpan {
+		for (const mark of EntityCompiler.#WRAPPERS) {
+			const len = mark.length
+			if (span.start < len || text.slice(span.start - len, span.start) !== mark) continue
+			if (text.slice(span.end, span.end + len) === mark) {
+				return { start: span.start - len, end: span.end + len }
+			}
+			if (
+				includeColon &&
+				text[span.end] === ':' &&
+				text.slice(span.end + 1, span.end + 1 + len) === mark
+			) {
+				return { start: span.start - len, end: span.end + 1 + len }
+			}
+		}
+		return span
+	}
+
+	#bulletStartsAnchor(tail: string, heads: RegExp): boolean {
+		const bullet = /^\s*[-*•]\s+([\s\S]*)$/.exec(tail)
+		const candidate = (bullet?.[1] ?? tail).trimStart()
+		if (heads.test(candidate)) return true
+		const bare = candidate.replace(EntityCompiler.#LEADING_NEGATION_RE, '').trimStart()
+		if (bare !== candidate && heads.test(bare)) return true
+		for (const mark of EntityCompiler.#WRAPPERS) {
+			for (const probe of [candidate, bare]) {
+				if (!probe.startsWith(mark)) continue
+				const inner = probe.slice(mark.length)
+				const closeAt = inner.indexOf(mark)
+				if (closeAt <= 0) continue
+				const unwrapped = `${inner.slice(0, closeAt)}${inner.slice(closeAt + mark.length)}`
+				if (heads.test(unwrapped)) return true
+				const stripped = unwrapped.replace(EntityCompiler.#LEADING_NEGATION_RE, '').trimStart()
+				if (stripped !== unwrapped && heads.test(stripped)) return true
+			}
+		}
+		return false
+	}
+
+	#markUnmeasuredRevisions(
+		located: readonly EntityAnchor[],
+		lookup: AnchorLookup,
+		numbers: readonly ReadNumber[],
+		text: string,
+		hesitantCorrection: boolean,
+	): void {
+		if (hesitantCorrection || EntityCompiler.#HESITANT_REVISION_BLOCK_RE.test(text)) return
+		const grouped = new Map<string, EntityAnchor[]>()
+		for (const match of located) {
+			if (match.mapping.measure !== undefined || match.anchors.length < 2) continue
+			const fieldKey = formatField(match.mapping.field)
+			const bucket = grouped.get(fieldKey)
+			if (bucket === undefined) grouped.set(fieldKey, [match])
+			else bucket.push(match)
+		}
+		for (const group of grouped.values()) {
+			const pastEntries: Array<{
+				readonly number: ReadNumber
+				readonly field: FieldPath
+				readonly clause: TextSpan
+			}> = []
+			const settledEntries: Array<{
+				readonly number: ReadNumber
+				readonly clause: TextSpan
+			}> = []
+			const neutralValues = new Set<number | undefined>()
+			for (const match of group) {
+				for (const anchor of match.anchors) {
+					const probe = this.#probe(lookup, anchor, match.mapping)
+					if (probe.negated || probe.candidates.length !== 1) continue
+					const candidateIndex = probe.candidates[0]?.index
+					const candidate = candidateIndex === undefined ? undefined : numbers[candidateIndex]
+					if (
+						candidate === undefined ||
+						candidate.value === undefined ||
+						candidate.unreadable !== undefined
+					) {
+						continue
+					}
+					const clauseText = text.slice(probe.clause.start, probe.clause.end)
+					const isPast = EntityCompiler.#PAST_ESTIMATE_RE.test(clauseText)
+					const isSettled = EntityCompiler.#SETTLED_REVISION_RE.test(clauseText)
+					if (isPast && !isSettled) {
+						pastEntries.push({
+							number: candidate,
+							field: match.mapping.field,
+							clause: probe.clause,
+						})
+					} else if (isSettled && !isPast) {
+						settledEntries.push({ number: candidate, clause: probe.clause })
+					} else if (!isPast && !isSettled) {
+						neutralValues.add(candidate.value)
+					}
+				}
+			}
+			if (pastEntries.length === 0 || settledEntries.length === 0) continue
+			const lastSettled = settledEntries.reduce((latest, entry) =>
+				entry.number.start > latest.number.start ? entry : latest,
+			)
+			const settledValues = new Set(settledEntries.map((entry) => entry.number.value))
+			if (settledValues.size !== 1) continue
+			if ([...neutralValues].some((value) => value !== lastSettled.number.value)) continue
+			for (const past of pastEntries) {
+				const hasLaterSettled = settledEntries.some(
+					(settled) =>
+						settled.clause.start >= past.clause.end && settled.number.start > past.number.end,
+				)
+				if (!hasLaterSettled) continue
+				this.#supersededUnmeasured.add(past.number)
+				this.#supersededReasons.set(past.number, 'correction')
+				this.#refuse(past.number, 'correction', past.field)
+			}
+		}
+	}
+
+	#compileValues(
+		valuePlans: ReadonlyArray<{
+			readonly mapping: EntityRule
+			readonly exactBoolean: boolean
+			readonly sortedAliases: ReadonlyArray<{
+				readonly entry: NonNullable<EntityRule['values']>[number]
+				readonly alias: string
+				readonly words: readonly string[]
+				readonly pattern: RegExp
+			}>
+			readonly anchorPatterns: readonly RegExp[]
+		}>,
+		text: string,
+		shape: ContractShape,
+		numbers: readonly ReadNumber[],
+	): void {
+		const clauseMatches = [...text.matchAll(/[^.!?\n;]+/gu)]
+		for (const plan of valuePlans) {
+			const { mapping, exactBoolean, sortedAliases, anchorPatterns } = plan
 			const matchedHits: Array<{
 				readonly value: string | number | boolean
 				readonly span: TextSpan
@@ -1149,11 +1457,7 @@ export class EntityCompiler {
 				})
 				const takenMask = new Uint8Array(rawClause.length)
 				for (const item of sortedAliases) {
-					const pattern = new RegExp(
-						`(?<![\\p{L}\\p{N}])${escapeRegExp(item.alias).replace(/\s+/g, '[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
-						'giu',
-					)
-					for (const hit of rawClause.matchAll(pattern)) {
+					for (const hit of rawClause.matchAll(item.pattern)) {
 						const relStart = hit.index
 						const relEnd = relStart + hit[0].length
 						if (relStart < minRelStart) continue
@@ -1170,7 +1474,7 @@ export class EntityCompiler {
 							lowerAlias === 'no' ||
 							lowerAlias === 'true' ||
 							lowerAlias === 'false'
-						if (genericBool && valueMappings.length > 1 && !sub.hasAnchor) {
+						if (genericBool && valuePlans.length > 1 && !sub.hasAnchor) {
 							continue
 						}
 						const lookbackStart = Math.max(sub.start, relStart - 64)
@@ -1231,12 +1535,7 @@ export class EntityCompiler {
 		const measuredMappings = mappings.filter((mapping) => mapping.measure !== undefined)
 		const textLength = text.length
 		for (const number of numbers) {
-			const wrapper = ['**', '*', '`'].find(
-				(mark) =>
-					text.slice(Math.max(0, number.start - mark.length), number.start) === mark &&
-					text.slice(number.end, number.end + mark.length) === mark,
-			)
-			const baseEnd = number.end + (wrapper?.length ?? 0)
+			const baseEnd = this.#outerSpan(text, number).end
 			const firstPos = nextNonSpace[baseEnd] ?? textLength
 			const after = /^(°[cfk]\b|[a-z\p{L}]+\.?)/iu.exec(
 				text.slice(firstPos, Math.min(textLength, firstPos + 32)),
@@ -1271,19 +1570,16 @@ export class EntityCompiler {
 		}
 
 		if (!hesitantCorrection) {
-			const breaks = [
-				...text.matchAll(new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)),
-			].map((found) => ({ start: found.index, end: found.index + found[0].length }))
+			const breaks = [...text.matchAll(EntityCompiler.#CLAUSE_BREAK_RE)].map((found) => ({
+				start: found.index,
+				end: found.index + found[0].length,
+			}))
 			const sentenceLiveCount = new Map<number, number>()
 			for (const number of numbers) {
 				sentenceLiveCount.set(number.sentence, (sentenceLiveCount.get(number.sentence) ?? 0) + 1)
 			}
 
-			for (const cuePhrase of CORRECTION_CUES) {
-				const cuePattern = new RegExp(
-					`(?<![\\p{L}\\p{N}])${escapeRegExp(cuePhrase).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`,
-					'giu',
-				)
+			for (const cuePattern of EntityCompiler.#CORRECTION_CUE_PATTERNS) {
 				for (const cueHit of text.matchAll(cuePattern)) {
 					const brkIdx = findSpanOffset(breaks, cueHit.index, 'start')
 					const cStart = brkIdx === 0 ? 0 : (breaks[brkIdx - 1]?.end ?? 0)
@@ -1306,11 +1602,7 @@ export class EntityCompiler {
 				}
 			}
 
-			for (const repCue of CONTRAST_CUES.replacement) {
-				const repPattern = new RegExp(
-					`(?<![\\p{L}\\p{N}])${escapeRegExp(repCue).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`,
-					'giu',
-				)
+			for (const repPattern of EntityCompiler.#REPLACEMENT_CUE_PATTERNS) {
 				for (const repHit of text.matchAll(repPattern)) {
 					const repEnd = repHit.index + repHit[0].length
 					const brkIdx = findSpanOffset(breaks, repEnd, 'start')
@@ -1335,11 +1627,7 @@ export class EntityCompiler {
 				}
 			}
 
-			for (const negCue of CONTRAST_CUES.negation) {
-				const negPattern = new RegExp(
-					`(?<![\\p{L}\\p{N}])${escapeRegExp(negCue)}(?![\\p{L}\\p{N}])`,
-					'giu',
-				)
+			for (const negPattern of EntityCompiler.#NEGATION_CUE_PATTERNS) {
 				for (const negHit of text.matchAll(negPattern)) {
 					const negEnd = negHit.index + negHit[0].length
 					const brkIdx = findSpanOffset(breaks, negEnd, 'start')

@@ -79,6 +79,7 @@ import {
 	DEFAULT_LEXICON,
 	FamilyNarrator,
 	Interpret,
+	isAccount,
 	isAccountResult,
 	isFamilyFinding,
 	isFamilyLineResult,
@@ -2509,6 +2510,72 @@ describe('FamilyNarrator', () => {
 				Reflect.construct(FamilyNarrator, [narrator, { units: ['money'] }])
 			})
 			expect(isInterpretError(badUnitsErr) && badUnitsErr.code).toBe('OPTIONS')
+		})
+
+		it('describes and audits a four-mode FamilyQualification carrying logical, quantitative, symbolic, and deductive passes without spurious qualification gaps', () => {
+			const areaPass = buildWorkshopArea()
+			const factsPass = buildWorkshopFacts()
+			const rulePass = createLogicalDefinition('rule-pass', 'Age check', [
+				createRule(
+					'adult',
+					[createAtom('age', 'from', 18)],
+					createAtom('eligible', 'equals', true),
+					{
+						name: 'Minimum age',
+					},
+				),
+			])
+			const quantPass = createQuantitativeDefinition('score-pass', 'Width charge', [
+				createFactorGroup('base', 'sum', [
+					createFieldFactor('width-fee', 'width', { name: 'Width factor' }),
+				]),
+			])
+			const fourModeQual = createQualificationDefinition(
+				'four-mode',
+				'Four mode review',
+				[rulePass, quantPass, areaPass, factsPass],
+				{
+					rulings: [
+						createRuling('elig', 'rule-pass', 'adult', 'restriction', {
+							message: 'Applicant age meets adult threshold.',
+						}),
+					],
+				},
+			)
+			const customGlossary: Glossary = {
+				labels: {
+					age: 'applicant age',
+					eligible: 'eligibility',
+					width: 'width',
+					depth: 'depth',
+					area: 'floor area',
+					room: 'room',
+				},
+				predicates: {
+					booked: 'is booked',
+					staffed: 'is staffed',
+					cleaned: 'is cleaned',
+					closed: 'is closed',
+				},
+			}
+			const family4 = new FamilyNarrator(new Narrator({ glossary: customGlossary }), {
+				glossary: customGlossary,
+				units: UNITS,
+			})
+
+			const described = renderAccount(family4.describe(fourModeQual), { detail: 'full' })
+			expect(described).toContain('Floor area')
+			expect(described).toContain('Booking facts')
+
+			const gaps = family4.audit([fourModeQual])
+			expect(
+				gaps.some((gap) => gap.part === 'rule' && (gap.id?.startsWith('qualification.') ?? false)),
+			).toBe(false)
+
+			const evalResult = QUALIFIER.qualify({ age: 25, width: 4, depth: 5 }, fourModeQual)
+			const narrated = family4.narrate(fourModeQual, evalResult)
+			expect(isAccount(narrated) && narrated.lines.length > 0).toBe(true)
+			expect(renderAccount(narrated, { detail: 'full' })).toContain('applicant age is 25')
 		})
 	})
 })

@@ -1653,7 +1653,7 @@ export const READER_WORDS = Object.freeze({
 	),
 	references: Object.freeze(
 		new Set(
-			'ext extension x no number phone tel telephone fax cell mobile call text order invoice ticket case ref reference account acct id zip zipcode code apt apartment unit flat suite ste room rm building bldg floor page pg version ver model part route hwy highway box po pin step option phase line gate dock bay lot site tier level group batch employee badge form chapter'.split(
+			'ext extension x no number phone tel telephone fax cell mobile call text order invoice ticket case ref reference account acct id zip zipcode code apt apartment unit flat suite ste room rm building bldg floor page pg version ver model part route hwy highway box po pin step option phase line gate dock bay lot site tier level group batch employee badge form chapter section table figure appendix article paragraph'.split(
 				' ',
 			),
 		),
@@ -2188,9 +2188,11 @@ export const BOUND_CUES: Readonly<{
  * ```
  */
 export const CORRECTION_CUES: readonly string[] = Object.freeze([
+	'initially',
 	'originally',
 	'first planned',
 	'previously',
+	'formerly',
 	'used to be',
 	'was going to be',
 	'were going to be',

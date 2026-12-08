@@ -773,6 +773,7 @@ export function collectKeywordDomains(text: string, recipes: readonly Recipe[]):
 			const cleaned = collapseWhitespace(cue).toLowerCase()
 			return (
 				cleaned !== '' &&
+				collapsedText.includes(cleaned) &&
 				new RegExp(`(?<![a-z0-9])${escapeRegExp(cleaned)}(?![a-z0-9])`).test(collapsedText)
 			)
 		})
@@ -4892,7 +4893,14 @@ export function findUnclaimedNumbers(
 		),
 	]
 	return numbers.flatMap<number | string>((number) => {
-		if (number.foreign !== undefined) return []
+		if (
+			number.foreign !== undefined ||
+			(number.reference !== undefined &&
+				number.unreadable === undefined &&
+				number.value !== undefined)
+		) {
+			return []
+		}
 		if (claimedSpans.some((span) => number.start >= span.start && number.end <= span.end)) {
 			return []
 		}
@@ -5966,24 +5974,78 @@ export function scanReadbackMentions(
 	text: string,
 	phrases: readonly ReadbackPhrase[],
 ): readonly ReadbackMention[] {
-	const raw = phrases.flatMap((phrase) =>
-		findPhraseSpans(text, phrase.text).map((span) => ({
-			start: span.start,
-			end: span.end,
-			phrase,
-		})),
-	)
-	const kept = raw
-		.filter(
-			(mention) =>
-				!raw.some(
-					(other) =>
-						other.start <= mention.start &&
-						other.end >= mention.end &&
-						(other.start < mention.start || other.end > mention.end),
-				),
-		)
-		.toSorted((left, right) => left.start - right.start || right.end - left.end)
+	if (text.length === 0 || phrases.length === 0) return []
+	const fastCase = !/[^\u0020-\u007e\r\n\t]/.test(text)
+	const tokenStarts: number[] = []
+	const tokenEnds: number[] = []
+	const tokenLowers: string[] = []
+	const byWord = new Map<string, number[]>()
+	if (fastCase) {
+		for (const found of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+			const index = tokenLowers.length
+			tokenStarts.push(found.index)
+			tokenEnds.push(found.index + found[0].length)
+			const lower = found[0].toLowerCase()
+			tokenLowers.push(lower)
+			const bucket = byWord.get(lower)
+			if (bucket === undefined) byWord.set(lower, [index])
+			else bucket.push(index)
+		}
+	}
+	const raw: ReadbackMention[] = []
+	for (const phrase of phrases) {
+		const trimmed = phrase.text.trim()
+		if (trimmed.length === 0) continue
+		const words = [...trimmed.matchAll(/[\p{L}\p{N}]+/gu)].map((match) => match[0].toLowerCase())
+		if (words.length === 0 || !fastCase || /[^\u0020-\u007e\r\n\t]/.test(trimmed)) {
+			for (const span of findPhraseSpans(text, phrase.text)) {
+				raw.push({ start: span.start, end: span.end, phrase })
+			}
+			continue
+		}
+		const firstWord = words[0]
+		const positions = firstWord === undefined ? undefined : byWord.get(firstWord)
+		if (positions === undefined) continue
+		if (words.length === 1) {
+			for (const pos of positions) {
+				const start = tokenStarts[pos]
+				const end = tokenEnds[pos]
+				if (start !== undefined && end !== undefined) raw.push({ start, end, phrase })
+			}
+			continue
+		}
+		let nextPos = 0
+		for (let idx = 0; idx < positions.length; idx += 1) {
+			const pos = positions[idx]
+			if (pos === undefined || pos < nextPos) continue
+			const limit = words.length
+			const matched = words.every((word, offset) => tokenLowers[pos + offset] === word)
+			if (!matched) continue
+			const start = tokenStarts[pos]
+			const end = tokenEnds[pos + limit - 1]
+			if (start !== undefined && end !== undefined) {
+				raw.push({ start, end, phrase })
+				nextPos = pos + limit
+			}
+		}
+	}
+	const sorted = raw.toSorted((left, right) => left.start - right.start || right.end - left.end)
+	let prevMaxEnd = -1
+	let groupStart = -1
+	let groupMaxEnd = -1
+	const kept: ReadbackMention[] = []
+	for (let idx = 0; idx < sorted.length; idx += 1) {
+		const mention = sorted[idx]
+		if (mention === undefined) continue
+		if (mention.start !== groupStart) {
+			prevMaxEnd = Math.max(prevMaxEnd, groupMaxEnd)
+			groupStart = mention.start
+			groupMaxEnd = mention.end
+		}
+		if (mention.end > prevMaxEnd && mention.end === groupMaxEnd) {
+			kept.push(mention)
+		}
+	}
 	const seen = new Set<string>()
 	const unique: ReadbackMention[] = []
 	for (const mention of kept) {
