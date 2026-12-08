@@ -27,8 +27,10 @@ nested qualification and rating evidence, program determinations, trace, refusal
 status, optional disposition, and the `faults`, `repairs`, and `defaulted` a caller asks and reports from.
 `Program` either receives injected qualifier,
 rater, and engine instances (never destroyed by `Program`) or creates and owns
-one shared quantitative-plus-logical engine (`bail: false`), destroyed in
-`destroy()`. Every `execute` call fires through `Program`'s typed `emitter`.
+a four-reasoner engine (`quantitative`, `logical`, `symbolic`, `deductive`; `bail: false`),
+letting owned qualifier and rater instances use their own compiled fast paths under
+default validated construction, and destroying only what it owns in `destroy()`. Every `execute`
+and `stream` call fires through `Program`'s typed `emitter`.
 A result holds no sentence of this package: it carries typed state, and
 `@orkestrel/interpret` words it.
 Source: [`src/core`](../src/core). Surfaced through the `@src/core` barrel.
@@ -146,12 +148,13 @@ manager.destroy()
 | `Tally`                   | interface | `{ count, sums }`                                                                                                                                                                                                                                                                                                                                                                             | Describes a status tally — a count plus summed aggregate fields.                                       |
 | `ProgramDefinition`       | interface | `{ id, name, description?, qualification, rating?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                                     | Describes a pure authored program definition.                                                          |
 | `ProgramResult`           | interface | `{ id, name, eligibility, status, disposition?, qualification, rating?, determinations, success, trace, refusals, faults, repairs, defaulted }`                                                                                                                                                                                                                                               | Describes one subject's complete program outcome.                                                      |
-| `AggregateResult`         | interface | `{ id, name, subjects, determinations, groups, tallies, count, sums, success, trace, refusals, faults, repairs, defaulted }`                                                                                                                                                                                                                                                                  | Describes a batch program outcome across every subject.                                                |
+| `AggregateSummary`        | interface | `{ id, name, determinations, groups, tallies, count, sums, success, trace, refusals, faults, repairs, defaulted }`                                                                                                                                                                                                                                                                            | Describes a batch program summary across every subject without retaining per-subject results.          |
+| `AggregateResult`         | interface | `{ subjects }`                                                                                                                                                                                                                                                                                                                                                                                | Describes a batch program outcome across every subject.                                                |
 | `ProgramEventMap`         | type      | `{ readonly qualify: readonly [result: QualificationResult]; readonly rate: readonly [result: RatingResult]; readonly determine: readonly [result: Determination]; readonly decide: readonly [disposition: Disposition, result: ProgramResult]; readonly execute: readonly [result: ProgramResult]; readonly aggregate: readonly [result: AggregateResult]; readonly destroy: readonly []; }` | Describes the push observation surface of a `ProgramInterface`.                                        |
-| `ProgramOptions`          | interface | `{ qualifier?, rater?, engine?, validate?, on?, error? }`                                                                                                                                                                                                                                                                                                                                     | Describes the options for `createProgram` / the `Program` constructor.                                 |
-| `ProgramInterface`        | interface | `{ id, name, definition, emitter, execute(), validate(), destroy() }`                                                                                                                                                                                                                                                                                                                         | Defines one compiled program that composes one qualifier and one rater over a shared reason engine.    |
+| `ProgramOptions`          | interface | `{ qualifier?, rater?, engine?, validate?, trace?, on?, error? }`                                                                                                                                                                                                                                                                                                                             | Describes the options for `createProgram` / the `Program` constructor.                                 |
+| `ProgramInterface`        | interface | `{ id, name, definition, emitter, execute(), stream(), validate(), destroy() }`                                                                                                                                                                                                                                                                                                               | Defines one compiled program that composes one qualifier and one rater over a shared reason engine.    |
 | `ProgramManagerEventMap`  | type      | `{ readonly add: readonly [id: string]; readonly remove: readonly [id: string]; readonly destroy: readonly []; }`                                                                                                                                                                                                                                                                             | Describes the push observation surface of a `ProgramManagerInterface`.                                 |
-| `ProgramManagerOptions`   | interface | `{ qualifier?, rater?, engine?, programs?, validate?, on?, error? }`                                                                                                                                                                                                                                                                                                                          | Describes the options for `createProgramManager` / the `ProgramManager` constructor.                   |
+| `ProgramManagerOptions`   | interface | `{ qualifier?, rater?, engine?, programs?, validate?, trace?, on?, error? }`                                                                                                                                                                                                                                                                                                                  | Describes the options for `createProgramManager` / the `ProgramManager` constructor.                   |
 | `ProgramManagerInterface` | interface | `{ emitter, count, has(), program(), programs(), add(), remove(), destroy() }`                                                                                                                                                                                                                                                                                                                | Defines an ordered manager over compiled programs, sharing one qualifier and rater.                    |
 
 Every public data member is `readonly`, every optional key is omitted rather than
@@ -212,7 +215,7 @@ only in authored definitions; result notices are `Determination` values.
 
 Result guards use open posture. They admit unknown members and class instances,
 refuse arrays, and accept an optional member when it is absent or `undefined`.
-Use `isProgramResult` and `isAggregateResult` when a result arrives through a
+Use `isProgramResult`, `isAggregateSummary`, and `isAggregateResult` when a result arrives through a
 borrowed `ProgramInterface`. Each composite guard checks the full nested closure,
 except the string-dictionary leaves (`sums`, `scopes`), which certify own members
 only — a value carrying them on a prototype is admitted unchecked.
@@ -221,21 +224,22 @@ Holding `isProgramResult` therefore also holds qualifier's published
 A `validate` result belongs to `@orkestrel/reason`, so narrow one with the
 `isReasonValidationResult` guard from that package.
 
-| Name                    | Kind     | Signature                                                       | Summary                                                              |
-| ----------------------- | -------- | --------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `isDisposition`         | const    | `Guard<Disposition>`                                            | Determines whether a value is a `Disposition` literal.               |
-| `isStatus`              | const    | `Guard<Status>`                                                 | Determines whether a value is a `Status` literal.                    |
-| `isProgramEffect`       | const    | `Guard<ProgramEffect>`                                          | Determines whether a value is a `ProgramEffect` literal.             |
-| `isNotice`              | function | `(value: unknown) => value is Notice`                           | Determines whether a value is an exact `Notice` record.              |
-| `isAggregateDefinition` | function | `(value: unknown) => value is AggregateDefinition`              | Determines whether a value is an exact `AggregateDefinition` record. |
-| `isProgramDefinition`   | function | `(value: unknown) => value is ProgramDefinition`                | Determines whether a value is an exact `ProgramDefinition` record.   |
-| `isProgramSums`         | function | `(value: unknown) => value is Readonly<Record<string, number>>` | Determines whether a value is an open program sums record.           |
-| `isDetermination`       | const    | `Guard<Determination>`                                          | Determines whether a value is an open result-side `Determination`.   |
-| `isAggregateGroup`      | const    | `Guard<AggregateGroup>`                                         | Determines whether a value is an open result-side `AggregateGroup`.  |
-| `isTally`               | const    | `Guard<Tally>`                                                  | Determines whether a value is an open result-side `Tally`.           |
-| `isTallies`             | function | `(value: unknown) => value is Readonly<Record<Status, Tally>>`  | Determines whether a value is a total open status-tally record.      |
-| `isProgramResult`       | const    | `Guard<ProgramResult>`                                          | Determines whether a value is an open `ProgramResult`.               |
-| `isAggregateResult`     | const    | `Guard<AggregateResult>`                                        | Determines whether a value is an open `AggregateResult`.             |
+| Name                    | Kind  | Signature                                 | Summary                                                              |
+| ----------------------- | ----- | ----------------------------------------- | -------------------------------------------------------------------- |
+| `isDisposition`         | const | `Guard<Disposition>`                      | Determines whether a value is a `Disposition` literal.               |
+| `isStatus`              | const | `Guard<Status>`                           | Determines whether a value is a `Status` literal.                    |
+| `isProgramEffect`       | const | `Guard<ProgramEffect>`                    | Determines whether a value is a `ProgramEffect` literal.             |
+| `isNotice`              | const | `Guard<Notice>`                           | Determines whether a value is an exact `Notice` record.              |
+| `isAggregateDefinition` | const | `Guard<AggregateDefinition>`              | Determines whether a value is an exact `AggregateDefinition` record. |
+| `isProgramDefinition`   | const | `Guard<ProgramDefinition>`                | Determines whether a value is an exact `ProgramDefinition` record.   |
+| `isProgramSums`         | const | `Guard<Readonly<Record<string, number>>>` | Determines whether a value is an open program sums record.           |
+| `isDetermination`       | const | `Guard<Determination>`                    | Determines whether a value is an open result-side `Determination`.   |
+| `isAggregateGroup`      | const | `Guard<AggregateGroup>`                   | Determines whether a value is an open result-side `AggregateGroup`.  |
+| `isTally`               | const | `Guard<Tally>`                            | Determines whether a value is an open result-side `Tally`.           |
+| `isTallies`             | const | `Guard<Readonly<Record<Status, Tally>>>`  | Determines whether a value is a total open status-tally record.      |
+| `isProgramResult`       | const | `Guard<ProgramResult>`                    | Determines whether a value is an open `ProgramResult`.               |
+| `isAggregateSummary`    | const | `Guard<AggregateSummary>`                 | Determines whether a value is an open `AggregateSummary`.            |
+| `isAggregateResult`     | const | `Guard<AggregateResult>`                  | Determines whether a value is an open `AggregateResult`.             |
 
 `isProgramSums` checks every own string-named member, including non-enumerable
 members, as a JavaScript `number`; it ignores inherited and symbol-named members.
@@ -246,6 +250,7 @@ members because `Record<Status, Tally>` does not forbid them.
 import {
 	isAggregateDefinition,
 	isAggregateResult,
+	isAggregateSummary,
 	isDetermination,
 	isDisposition,
 	isNotice,
@@ -279,7 +284,8 @@ that package makes of a pass, and a refusal's path is nested by `nestRefusals` o
 
 | Name                           | Kind     | Signature                                                                                                                                                                                                                                                                                              | Summary                                                                                                                                                                          |
 | ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `projectAggregateResult`       | function | `(result: AggregateResult) => JSONValue \| undefined`                                                                                                                                                                                                                                                  | Projects a batch result to the JSON its contract reads.                                                                                                                          |
+| `projectAggregateSummary`      | function | `(summary: AggregateSummary) => JSONValue \| undefined`                                                                                                                                                                                                                                                | Projects an `AggregateSummary` to JSON so non-finite numbers and cyclic or non-JSON values conform to `aggregateSummaryShape`.                                                   |
+| `projectAggregateResult`       | function | `(result: AggregateResult) => JSONValue \| undefined`                                                                                                                                                                                                                                                  | Projects an `AggregateResult` to JSON so non-finite numbers and cyclic or non-JSON values conform to `aggregateResultShape`.                                                     |
 | `projectProgramResult`         | function | `(result: ProgramResult) => JSONValue \| undefined`                                                                                                                                                                                                                                                    | Projects a result to the JSON its contract reads.                                                                                                                                |
 | `projectDetermination`         | function | `(determination: Determination) => Determination`                                                                                                                                                                                                                                                      | Projects a determination's slots and checks to JSON, each on its own budget.                                                                                                     |
 | `settleVerdict`                | function | `<T extends Pick<QualificationResult, 'success' \| 'refusals' \| 'faults'>>(part: T, contradictions?: readonly ReasonRefusal[]) => T`                                                                                                                                                                  | Holds a part's verdict to what the part names, so its `success` is false exactly when its own `refusals` or `faults` holds an entry.                                             |
@@ -443,24 +449,26 @@ manager.destroy()
 
 The definition and results as `ContractShape` values.
 
-| Name                           | Kind     | Signature             | Summary                                                |
-| ------------------------------ | -------- | --------------------- | ------------------------------------------------------ |
-| `aggregateResultShape`         | const    | `ContractShape`       | Describes an `AggregateResult` in its JSON projection. |
-| `tallyShape`                   | const    | `ContractShape`       | Describes a `Tally` in its JSON projection.            |
-| `programSumsShape`             | const    | `ContractShape`       | Describes a sums record in its JSON projection.        |
-| `programResultShape`           | const    | `ContractShape`       | Describes a `ProgramResult` in its JSON projection.    |
-| `determinationShape`           | const    | `ContractShape`       | Describes a `Determination` in its JSON projection.    |
-| `createProgramDefinitionShape` | function | `() => ContractShape` | Creates the shape of a `ProgramDefinition`.            |
-| `noticeShape`                  | const    | `ContractShape`       | Describes a `Notice`.                                  |
+| Name                           | Kind     | Signature             | Summary                                                 |
+| ------------------------------ | -------- | --------------------- | ------------------------------------------------------- |
+| `aggregateResultShape`         | const    | `ContractShape`       | Describes an `AggregateResult` in its JSON projection.  |
+| `aggregateSummaryShape`        | const    | `ContractShape`       | Describes an `AggregateSummary` in its JSON projection. |
+| `tallyShape`                   | const    | `ContractShape`       | Describes a `Tally` in its JSON projection.             |
+| `programSumsShape`             | const    | `ContractShape`       | Describes a sums record in its JSON projection.         |
+| `programResultShape`           | const    | `ContractShape`       | Describes a `ProgramResult` in its JSON projection.     |
+| `determinationShape`           | const    | `ContractShape`       | Describes a `Determination` in its JSON projection.     |
+| `createProgramDefinitionShape` | function | `() => ContractShape` | Creates the shape of a `ProgramDefinition`.             |
+| `noticeShape`                  | const    | `ContractShape`       | Describes a `Notice`.                                   |
 
 ### Contracts
 
 The compiled contracts of what is flat enough to compile at import.
 
-| Name                      | Kind  | Signature                    | Summary                                                                                                |
-| ------------------------- | ----- | ---------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `aggregateResultContract` | const | `ContractInterface<unknown>` | Publishes an `AggregateResult`'s JSON projection as a contract, read through `projectAggregateResult`. |
-| `programResultContract`   | const | `ContractInterface<unknown>` | Publishes a `ProgramResult`'s JSON projection as a contract, read through `projectProgramResult`.      |
+| Name                       | Kind  | Signature                    | Summary                                                                                                  |
+| -------------------------- | ----- | ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `aggregateResultContract`  | const | `ContractInterface<unknown>` | Publishes an `AggregateResult`'s JSON projection as a contract, read through `projectAggregateResult`.   |
+| `aggregateSummaryContract` | const | `ContractInterface<unknown>` | Publishes an `AggregateSummary`'s JSON projection as a contract, read through `projectAggregateSummary`. |
+| `programResultContract`    | const | `ContractInterface<unknown>` | Publishes a `ProgramResult`'s JSON projection as a contract, read through `projectProgramResult`.        |
 
 ### Classes
 
@@ -480,21 +488,26 @@ batch form and the single-subject form returns one `ProgramResult` through the s
 call. `execute` is the correct verb because it performs a composed workflow rather
 than qualification or rating alone.
 
-| Method     | Returns                              | Summary                                                          |
-| ---------- | ------------------------------------ | ---------------------------------------------------------------- |
-| `execute`  | `AggregateResult` or `ProgramResult` | Executes a subject list as one aggregate-aware batch.            |
-| `validate` | `ReasonValidationResult`             | Validates this program's definition and every nested definition. |
-| `destroy`  | `void`                               | Destroys this program, idempotently.                             |
+| Method     | Returns                                            | Summary                                                                                                     |
+| ---------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `execute`  | `AggregateResult` or `ProgramResult`               | Executes a subject list as one aggregate-aware batch.                                                       |
+| `stream`   | `Generator<ProgramResult, AggregateSummary, void>` | Streams per-subject execution results one by one, returning an `AggregateSummary` when iteration completes. |
+| `validate` | `ReasonValidationResult`                           | Validates this program's definition and every nested definition.                                            |
+| `destroy`  | `void`                                             | Destroys this program, idempotently.                                                                        |
 
 ```ts
 const aggregate = program.execute(subjects)
 const single = program.execute(subject)
+const stream = program.stream([{ id: 'risk-1', licensed: true }])
+const first = stream.next()
+const done = stream.next()
+const summary = done.done ? done.value : undefined
 const validation = program.validate()
 
 program.destroy()
 ```
 
-After destroy, `execute` and `validate` throw `ProgramError('DESTROYED')`.
+After destroy, `execute`, `stream`, and `validate` throw `ProgramError('DESTROYED')`. In `stream()`, `AggregateSummary.trace` holds batch-level aggregate gate trace entries only (`[]` when tracing is disabled or no aggregate gates ran) so streaming under default `trace: true` stays bounded in memory.
 
 #### `ProgramManagerInterface`
 
@@ -841,8 +854,10 @@ A standalone `Program`:
 - refuses a value that structured cloning cannot copy, or a non-empty typed array
   that cannot be frozen, with `ProgramError('DEFINITION')` and the host error as its
   cause
-- borrows an injected reason engine or creates one shared quantitative-plus-logical engine
-- injects that engine into any internally created qualifier and rater
+- borrows an injected reason engine or creates a four-reasoner engine
+  (`quantitative`, `logical`, `symbolic`, `deductive`)
+- runs owned qualifier and rater instances independently under default `validate: true`,
+  or injects that engine into them when `engine` is provided or `validate: false`
 - borrows independently injected qualifier and rater instances
 - destroys only owned dependencies, its emitter last, and is idempotent — `destroy()`
   sets the destroyed flag first, so a listener re-entering `destroy()` is a no-op
@@ -852,8 +867,8 @@ A standalone `Program`:
 
 A `ProgramManager`:
 
-- creates or borrows one shared quantitative-plus-logical reason engine
-- injects the same qualifier, rater, and engine into every compiled program
+- creates or borrows a four-reasoner reason engine (`quantitative`, `logical`, `symbolic`, `deductive`)
+- injects the same qualifier, rater, and engine into every compiled program, forwarding `validate` and `trace`
 - destroys programs first, then owned shared dependencies, then its emitter last —
   reentrancy-safe the same way, the destroyed flag is set first
 - when a seed program fails during construction, tears the manager down — draining
@@ -872,9 +887,10 @@ decide?           only when authority permits
 execute
 ```
 
-Batch execution emits the per-subject events first, then aggregate determinations,
-then `aggregate`. Events are synchronous, and listener failures are isolated by the
-owned emitter.
+Batch execution (`execute(subjects[])`) emits the per-subject events first, then aggregate determinations,
+then `aggregate`. Streaming (`stream(subjects)`) emits per-subject events as items yield and batch gate
+`determine` events at completion, without emitting `aggregate`. Events are synchronous, and listener
+failures are isolated by the owned emitter.
 
 ### Validation
 
@@ -1121,7 +1137,12 @@ Inject caller-owned qualifier, rater, and reason instances into a manager:
 
 ```ts
 const reason = createReason({
-	reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
+	reasoners: [
+		createQuantitativeReasoner(),
+		createLogicalReasoner(),
+		createSymbolicReasoner(),
+		createDeductiveReasoner(),
+	],
 	bail: false,
 })
 const qualifier = createQualifier({ engine: reason })
@@ -1138,7 +1159,7 @@ reason.destroy()
 ```
 
 Build an injected shared engine with `bail: false`, as the preceding example shows — matching the
-engine `Program` creates when none is injected. Ordinary evaluation failures (a failed
+engine `Program` creates when none is injected (and use `createProgram` / `createProgramManager` without an external engine when you want owned qualifier and rater instances to use their own compiled fast paths). Ordinary evaluation failures (a failed
 factor, an unresolvable field) surface as nested result evidence regardless of `bail`;
 `bail` governs only a reasoner's own internal throw, which `bail: true` rethrows
 through `program.execute` as the sibling's error instead of nesting it. An engine

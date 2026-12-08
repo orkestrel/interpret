@@ -66,7 +66,7 @@ per subject.
 | ------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `Eligibility`             | type      | `'eligible' \| 'ineligible' \| 'referral'`                                                                                                                                                        | Represents the eligibility outcome axis.                                                        |
 | `QualificationEffect`     | type      | `'restriction' \| 'referral' \| 'condition'`                                                                                                                                                      | Represents an authored ruling's eligibility impact.                                             |
-| `QualificationPass`       | type      | `QuantitativeDefinition \| LogicalDefinition`                                                                                                                                                     | Represents one ordered derivation or rule pass.                                                 |
+| `QualificationPass`       | type      | `Definition`                                                                                                                                                                                      | Represents one ordered reasoning pass across all supported reasonings.                          |
 | `QualificationProjection` | type      | `number \| boolean \| Readonly<Record<string, unknown>>`                                                                                                                                          | Represents one pass's internal working projection.                                              |
 | `QualificationContext`    | type      | `Readonly<Record<string, QualificationProjection>>`                                                                                                                                               | Represents the internal projection record stored under `QUALIFICATION_KEY`.                     |
 | `RulingInput`             | interface | `{ scope?, message? }`                                                                                                                                                                            | Carries the optional fields `createRuling` accepts.                                             |
@@ -80,13 +80,13 @@ per subject.
 | `QualifierErrorCode`      | type      | `'DEFINITION' \| 'MISMATCH' \| 'DESTROYED' \| 'ENGINE'`                                                                                                                                           | Represents a coded `QualifierError` programmer-error code.                                      |
 | `QualifierErrorContext`   | interface | `{ pass?, definition?, cause? }`                                                                                                                                                                  | Represents the structured payload a `QualifierError` carries.                                   |
 | `QualifierEventMap`       | type      | `{ readonly derive: readonly [derivation: Derivation]; readonly finding: readonly [finding: Finding]; readonly qualify: readonly [result: QualificationResult]; readonly destroy: readonly []; }` | Represents the push observation surface of a `QualifierInterface`.                              |
-| `QualifierOptions`        | interface | `{ engine?, validate?, on?, error? }`                                                                                                                                                             | Carries the options for `createQualifier` and the `Qualifier` constructor.                      |
+| `QualifierOptions`        | interface | `{ engine?, validate?, trace?, on?, error? }`                                                                                                                                                     | Carries the options for `createQualifier` and the `Qualifier` constructor.                      |
 | `QualifierInterface`      | interface | `{ emitter, qualify(), validate(), destroy() }`                                                                                                                                                   | Owns or borrows one reason engine and returns eligibility.                                      |
 
 Every public data member is `readonly`, every optional key is omitted rather than
 `undefined`, and each name is single-word within its entity. Reason
 supplies the pass primitives (`QuantitativeDefinition`, `LogicalDefinition`,
-`Subject`), the `CheckResult` and `ReasonRefusal` types a result carries, and the `ReasonValidationResult` type `validate` returns;
+`SymbolicDefinition`, `DeductiveDefinition`, `Subject`), the `CheckResult` and `ReasonRefusal` types a result carries, and the `ReasonValidationResult` type `validate` returns;
 contract supplies `FieldPath` and `JSONValue`; the emitter supplies the observation
 types.
 
@@ -150,19 +150,18 @@ arrays where a record is required, returns `false` for hostile reads, and never 
 result belongs to `@orkestrel/reason`, so narrow one with the `isReasonValidationResult` guard from
 that package.
 
-| Name                        | Kind     | Signature                                                                         | Summary                                                                                     |
-| --------------------------- | -------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `isDefinitionMetadata`      | const    | `import("@orkestrel/contract").Guard<Record<string, unknown>>`                    | Determines whether a value is a definition's `metadata`: a record of JSON values.           |
-| `isEligibility`             | const    | `import("@orkestrel/contract").Guard<"eligible" \| "ineligible" \| "referral">`   | Determines whether a value is an `Eligibility` literal.                                     |
-| `isQualificationEffect`     | const    | `import("@orkestrel/contract").Guard<"condition" \| "referral" \| "restriction">` | Determines whether a value is a `QualificationEffect` literal.                              |
-| `isEligibilityRecord`       | function | `(value: unknown) => value is Readonly<Record<string, Eligibility>>`              | Determines whether a value is an open string-keyed record of `Eligibility` values.          |
-| `isMessageSlot`             | function | `(value: unknown) => value is MessageSlot`                                        | Determines whether a value is an open result-side `MessageSlot`.                            |
-| `isFinding`                 | function | `(value: unknown) => value is Finding`                                            | Determines whether a value is an open result-side `Finding`.                                |
-| `isDerivation`              | function | `(value: unknown) => value is Derivation`                                         | Determines whether a value is an open result-side `Derivation`.                             |
-| `isQualificationResult`     | function | `(value: unknown) => value is QualificationResult`                                | Determines whether a value is an open `QualificationResult` returned by a qualifier.        |
-| `isRuling`                  | function | `(value: unknown) => value is Ruling`                                             | Determines whether a value is an exact `Ruling` record.                                     |
-| `isQualificationPass`       | function | `(value: unknown) => value is QualificationPass`                                  | Determines whether a value is a `QualificationPass` (a quantitative or logical definition). |
-| `isQualificationDefinition` | function | `(value: unknown) => value is QualificationDefinition`                            | Determines whether a value is an exact `QualificationDefinition` record.                    |
+| Name                        | Kind  | Signature                                      | Summary                                                                              |
+| --------------------------- | ----- | ---------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `isDefinitionMetadata`      | const | `Guard<Readonly<Record<string, JSONValue>>>`   | Determines whether a value is a definition's `metadata`: a record of JSON values.    |
+| `isEligibility`             | const | `Guard<Eligibility>`                           | Determines whether a value is an `Eligibility` literal.                              |
+| `isQualificationEffect`     | const | `Guard<QualificationEffect>`                   | Determines whether a value is a `QualificationEffect` literal.                       |
+| `isEligibilityRecord`       | const | `Guard<Readonly<Record<string, Eligibility>>>` | Determines whether a value is an open string-keyed record of `Eligibility` values.   |
+| `isMessageSlot`             | const | `Guard<MessageSlot>`                           | Determines whether a value is an open result-side `MessageSlot`.                     |
+| `isFinding`                 | const | `Guard<Finding>`                               | Determines whether a value is an open result-side `Finding`.                         |
+| `isDerivation`              | const | `Guard<Derivation>`                            | Determines whether a value is an open result-side `Derivation`.                      |
+| `isQualificationResult`     | const | `Guard<QualificationResult>`                   | Determines whether a value is an open `QualificationResult` returned by a qualifier. |
+| `isRuling`                  | const | `Guard<Ruling>`                                | Determines whether a value is an exact `Ruling` record.                              |
+| `isQualificationDefinition` | const | `Guard<QualificationDefinition>`               | Determines whether a value is an exact `QualificationDefinition` record.             |
 
 ```ts
 import {
@@ -173,7 +172,6 @@ import {
 	isMessageSlot,
 	isQualificationDefinition,
 	isQualificationEffect,
-	isQualificationPass,
 	isQualificationResult,
 	isRuling,
 } from '@orkestrel/qualifier'
@@ -206,7 +204,6 @@ isQualificationResult({
 	trace: [],
 	refusals: [],
 }) // true
-isQualificationPass(createLogicalDefinition('gates', 'Gates', [])) // true
 isRuling({ id: 'r', pass: 'gates', rule: 'licensed', effect: 'restriction' }) // true
 isQualificationDefinition({
 	id: 'd',
@@ -622,7 +619,7 @@ Structural validation and semantic validation remain separate.
 
 - non-empty definition id and name
 - at least one pass (`passes` must not be empty)
-- each pass is a valid quantitative or logical definition
+- each pass is a valid quantitative, logical, symbolic, or deductive definition
 - each ruling is a well-formed ruling record
 - unique pass ids
 - unique ruling ids
@@ -636,7 +633,9 @@ Structural validation and semantic validation remain separate.
 - a `shape` on the definition can stand, does not declare `qualification`, declares every field a pass reads outside `qualification`, and declares every token a ruling's message reads
 - `metadata` is a record of JSON values
 - warnings for logical passes with no rulings
-- warnings for quantitative derivations never read by a later pass
+- warnings for quantitative, symbolic, or deductive derivations never read by a later pass
+
+`QualifierOptions.trace` defaults to `true`; setting `{ trace: false }` disables trace collection across owned reasoners and clears `QualificationResult.trace` and `Derivation.trace` to `[]` across injected engines after validation. Owned engines compile deeply frozen definitions into reusable plans that prune unreferenced pass projections and drop expired pass projections immediately after their final downstream reader.
 
 `qualify` throws `QualifierError('DEFINITION')` for a semantically invalid authored
 definition when `validate` is enabled, and remembers a valid definition by identity, so one
