@@ -301,7 +301,7 @@ export class Narrator implements NarratorInterface {
 	readonly #partOutcomeShapes: ReadonlyArray<readonly [prefix: string, joiner: string]>
 	readonly #comparisonCandidates: ReadonlyArray<{
 		readonly phrase: string
-		readonly family: 'upper' | 'lower' | 'inside' | 'outside'
+		readonly family: 'upper' | 'lower' | 'inside' | 'outside' | 'member' | 'nonmember'
 	}>
 	readonly #phraseWords = new Map<
 		string,
@@ -4966,9 +4966,11 @@ export class Narrator implements NarratorInterface {
 	}
 
 	#comparisonFamily(
-		comparison: 'above' | 'below' | 'from' | 'to' | 'between' | 'outside',
+		comparison: 'above' | 'below' | 'from' | 'to' | 'between' | 'outside' | 'any' | 'none',
 		holds: boolean,
-	): 'upper' | 'lower' | 'inside' | 'outside' {
+	): 'upper' | 'lower' | 'inside' | 'outside' | 'member' | 'nonmember' {
+		if (comparison === 'any') return holds ? 'member' : 'nonmember'
+		if (comparison === 'none') return holds ? 'nonmember' : 'member'
 		if (comparison === 'between') return holds ? 'inside' : 'outside'
 		if (comparison === 'outside') return holds ? 'outside' : 'inside'
 		if (comparison === 'above' || comparison === 'from') return holds ? 'upper' : 'lower'
@@ -4976,8 +4978,10 @@ export class Narrator implements NarratorInterface {
 	}
 
 	#invertComparisonFamily(
-		family: 'upper' | 'lower' | 'inside' | 'outside',
-	): 'upper' | 'lower' | 'inside' | 'outside' {
+		family: 'upper' | 'lower' | 'inside' | 'outside' | 'member' | 'nonmember',
+	): 'upper' | 'lower' | 'inside' | 'outside' | 'member' | 'nonmember' {
+		if (family === 'member') return 'nonmember'
+		if (family === 'nonmember') return 'member'
 		if (family === 'upper') return 'lower'
 		if (family === 'lower') return 'upper'
 		if (family === 'inside') return 'outside'
@@ -4986,9 +4990,18 @@ export class Narrator implements NarratorInterface {
 
 	#collectComparisonCandidates(): ReadonlyArray<{
 		readonly phrase: string
-		readonly family: 'upper' | 'lower' | 'inside' | 'outside'
+		readonly family: 'upper' | 'lower' | 'inside' | 'outside' | 'member' | 'nonmember'
 	}> {
-		const directional = ['above', 'below', 'from', 'to', 'between', 'outside'] as const
+		const directional = [
+			'above',
+			'below',
+			'from',
+			'to',
+			'between',
+			'outside',
+			'any',
+			'none',
+		] as const
 		const tables = [
 			this.#lexicon.comparisons,
 			DEFAULT_LEXICON.comparisons,
@@ -4998,7 +5011,7 @@ export class Narrator implements NarratorInterface {
 		]
 		const candidates: Array<{
 			readonly phrase: string
-			readonly family: 'upper' | 'lower' | 'inside' | 'outside'
+			readonly family: 'upper' | 'lower' | 'inside' | 'outside' | 'member' | 'nonmember'
 		}> = []
 		const seen = new Set<string>()
 		for (const table of tables) {
@@ -5087,7 +5100,15 @@ export class Narrator implements NarratorInterface {
 					claim,
 				): claim is AccountClaim & {
 					readonly field: FieldPath
-					readonly comparison: 'above' | 'below' | 'from' | 'to' | 'between' | 'outside'
+					readonly comparison:
+						| 'above'
+						| 'below'
+						| 'from'
+						| 'to'
+						| 'between'
+						| 'outside'
+						| 'any'
+						| 'none'
 					readonly state: 'met' | 'unmet'
 				} =>
 					claim.field !== undefined &&
@@ -5097,7 +5118,9 @@ export class Narrator implements NarratorInterface {
 						claim.comparison === 'from' ||
 						claim.comparison === 'to' ||
 						claim.comparison === 'between' ||
-						claim.comparison === 'outside') &&
+						claim.comparison === 'outside' ||
+						claim.comparison === 'any' ||
+						claim.comparison === 'none') &&
 					(claim.state === 'met' || claim.state === 'unmet'),
 			),
 		]
@@ -5123,13 +5146,19 @@ export class Narrator implements NarratorInterface {
 				if (unit === undefined) return false
 				const unitText = this.#maskUnitText(normalized, unit, ownerIndex, ownerOf)
 				const masked = this.#collectMaskedVerdictSpans(unitText, fields, scanCache)
-				const rawHits = candidates.flatMap((candidate) =>
-					this.#findPhraseSpans(unitText, candidate.phrase, scanCache)
-						.filter(
-							(span) => !masked.some((mask) => mask.start <= span.start && mask.end >= span.end),
-						)
-						.map((span) => ({ start: span.start, end: span.end, family: candidate.family })),
-				)
+				const membership = claim.comparison === 'any' || claim.comparison === 'none'
+				const rawHits = candidates
+					.filter(
+						(candidate) =>
+							(candidate.family === 'member' || candidate.family === 'nonmember') === membership,
+					)
+					.flatMap((candidate) =>
+						this.#findPhraseSpans(unitText, candidate.phrase, scanCache)
+							.filter(
+								(span) => !masked.some((mask) => mask.start <= span.start && mask.end >= span.end),
+							)
+							.map((span) => ({ start: span.start, end: span.end, family: candidate.family })),
+					)
 				const kept = Narrator.#filterOuterSpans(rawHits)
 				if (kept.length === 0) return false
 				const scopeNumbers = numbers.filter(
@@ -5165,6 +5194,33 @@ export class Narrator implements NarratorInterface {
 						kept[hitIndex + 1] === undefined
 							? unit.end
 							: unit.start + (kept[hitIndex + 1]?.start ?? unit.end)
+					if (membership) {
+						// A membership phrase counts only when the claim's own listed values follow it.
+						const tail = normalized.slice(absEnd, nextCmpStart).trimStart()
+						const listed =
+							/^the\s+\d+\s+listed\b/i.test(tail) ||
+							(isArray(claim.expected) &&
+								claim.expected.some((item) =>
+									this.#startsWithPhrase(tail, this.value(claim.field, item), scanCache),
+								))
+						if (!listed) return false
+						const clausePrefix =
+							unitText
+								.slice(0, hit.start)
+								.split(/(?:[,;]|\b(?:and|but)\b)/i)
+								.at(-1) ?? ''
+						const required = /\b(?:must\s+be|required|requires|expected|needs)\b[^.!?;\n]*$/i.test(
+							clausePrefix,
+						)
+						const wanted = this.#comparisonFamily(
+							claim.comparison,
+							required ? true : claim.state === 'met',
+						)
+						const seen = hasNegationBefore(clausePrefix, clausePrefix.length)
+							? this.#invertComparisonFamily(hit.family)
+							: hit.family
+						return seen !== wanted
+					}
 					const afterNumber = scopeNumbers.find(
 						(entry) => entry.start >= absEnd && entry.start < nextCmpStart,
 					)

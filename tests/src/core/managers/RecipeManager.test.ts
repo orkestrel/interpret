@@ -18,7 +18,7 @@ describe('RecipeManager', () => {
 		expect(record.hash.length).toBeGreaterThan(0)
 		expect(manager.count).toBe(1)
 		expect(manager.has('recipe-1')).toBe(true)
-		expect(manager.recipe('recipe-1')).toBe(record)
+		expect(manager.recipe('recipe-1')).toEqual(record)
 	})
 
 	it('seeds from options and lists records in insertion order', () => {
@@ -245,6 +245,32 @@ describe('RecipeManager', () => {
 		expect(restored.locate(first.hash)).toEqual([first, second])
 		expect(restored.recipe('r1')).toEqual(first)
 		restored.destroy()
+		manager.destroy()
+	})
+
+	it('keeps a held recipe true to its hash when a caller changes the one it was handed', () => {
+		const manager = new RecipeManager()
+		const record = manager.add(buildInterpretRecipe({ id: 'r1' }))
+		Reflect.set(record.recipe, 'name', 'tampered')
+		Reflect.set(manager.recipe('r1')?.recipe ?? {}, 'name', 'tampered')
+		expect(manager.recipe('r1')?.recipe.name).toBe('Arithmetic')
+		expect(manager.locate(record.hash)).toEqual([
+			{ ...record, recipe: buildInterpretRecipe({ id: 'r1' }) },
+		])
+		manager.destroy()
+	})
+
+	it('refuses a seed that is no recipe, and a snapshot record whose hash is not its recipe', () => {
+		const seed = captureError(() => Reflect.construct(RecipeManager, [{ recipes: [{ id: 'x' }] }]))
+		expect(isInterpretError(seed) && seed.code).toBe('OPTIONS')
+		const manager = new RecipeManager({ recipes: [buildInterpretRecipe({ id: 'r1' })] })
+		const snap = manager.snapshot()
+		const forged = {
+			...snap,
+			records: snap.records.map((record) => ({ ...record, hash: 'forged00' })),
+		}
+		const hydrated = captureError(() => Reflect.construct(RecipeManager, [{ snapshot: forged }]))
+		expect(isInterpretError(hydrated) && hydrated.code).toBe('OPTIONS')
 		manager.destroy()
 	})
 })

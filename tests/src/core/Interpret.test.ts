@@ -5,6 +5,7 @@ import type {
 	GeneratorInterface,
 	InterpretEventMap,
 	NormalizerInterface,
+	NumberScanOptions,
 } from '@src/core'
 import {
 	arrayShape,
@@ -50,7 +51,7 @@ import {
 	quantityBoundShape,
 	renderAccount,
 } from '@src/core'
-import { captureError, createRecorders, invokeUnchecked } from '@orkestrel/test'
+import { captureError, createRecorders, invokeUnchecked, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	buildInsuranceRecipe,
@@ -1504,7 +1505,7 @@ describe('T28: a turn continued from one earlier interpretation', () => {
 		expect(interpret.interpret('calculate insurance', {}).subject?.age).toBe(40)
 		const continued = interpret.interpret('calculate insurance', { previous: first })
 		expect(continued.subject?.age).toBe(25)
-		expect(context.previous().at(-1)).toBe(continued)
+		expect(context.previous().at(-1)).toEqual(continued)
 		expect(context.previous()).toHaveLength(4)
 		interpret.destroy()
 		context.destroy()
@@ -2616,5 +2617,214 @@ describe('T30: batch interpret and Wave 4 unclaimed reference settlement', () =>
 		const zeroError = captureError(() => destroyZeroEngine.interpret(getterInputs))
 		expect(isInterpretError(zeroError) && zeroError.code === 'DESTROYED').toBe(true)
 		expect(normalizeCalls).toEqual([])
+	})
+})
+
+// The scan options chain `turn > recipe > orchestrator > extractor > none`: the first tier that
+// sets `numbers` scans the text whole, and the result records it unless the extractor's or the
+// default scan applied.
+describe('Interpret — the numbers a text is scanned with', () => {
+	interface NumbersTier {
+		readonly tier: string
+		readonly orchestrator?: NumberScanOptions
+		readonly extractor?: NumberScanOptions
+		readonly recipe?: NumberScanOptions
+		readonly turn?: NumberScanOptions
+		readonly admitted: boolean
+		readonly recorded: NumberScanOptions | undefined
+	}
+	const SIGNED: NumberScanOptions = { units: ['m'], signed: true }
+	const UNSIGNED: NumberScanOptions = { units: ['m'] }
+	const TEXT = 'calculate drift -0.8 m'
+	const vocabulary = { actions: { calculate: 'calculate' }, domains: { drift: ['drift'] } }
+	const drift = buildInterpretRecipe({
+		id: 'drift',
+		domain: 'drift',
+		mappings: [{ entity: 'drift', aliases: [], field: 'drift' }],
+		shape: objectShape({ drift: numberShape() }),
+		definition: createLogicalDefinition('drift', 'Drift', []),
+	})
+
+	it.each<NumbersTier>([
+		{ tier: 'none', admitted: false, recorded: undefined },
+		{ tier: 'orchestrator', orchestrator: SIGNED, admitted: true, recorded: SIGNED },
+		{ tier: 'recipe', recipe: SIGNED, admitted: true, recorded: SIGNED },
+		{ tier: 'turn', turn: SIGNED, admitted: true, recorded: SIGNED },
+		{ tier: 'extractor', extractor: SIGNED, admitted: true, recorded: undefined },
+		{
+			tier: 'recipe over orchestrator and extractor',
+			orchestrator: UNSIGNED,
+			extractor: UNSIGNED,
+			recipe: SIGNED,
+			admitted: true,
+			recorded: SIGNED,
+		},
+		{
+			tier: 'turn over recipe, orchestrator, and extractor',
+			orchestrator: UNSIGNED,
+			extractor: UNSIGNED,
+			recipe: UNSIGNED,
+			turn: SIGNED,
+			admitted: true,
+			recorded: SIGNED,
+		},
+		{
+			tier: 'orchestrator over extractor',
+			orchestrator: UNSIGNED,
+			extractor: SIGNED,
+			admitted: false,
+			recorded: UNSIGNED,
+		},
+		{
+			tier: 'recipe over orchestrator, replacing it whole',
+			orchestrator: SIGNED,
+			recipe: UNSIGNED,
+			admitted: false,
+			recorded: UNSIGNED,
+		},
+		{
+			tier: 'turn over recipe, replacing it whole',
+			recipe: SIGNED,
+			turn: UNSIGNED,
+			admitted: false,
+			recorded: UNSIGNED,
+		},
+	])('reads $tier', ({ orchestrator, extractor, recipe, turn, admitted, recorded }) => {
+		const interpret = new Interpret({
+			recipes: [{ ...drift, ...(recipe === undefined ? {} : { numbers: recipe }) }],
+			extractor: new Extractor({
+				...vocabulary,
+				...(extractor === undefined ? {} : { numbers: extractor }),
+			}),
+			...(orchestrator === undefined ? {} : { numbers: orchestrator }),
+		})
+		const result = interpret.interpret(TEXT, turn === undefined ? undefined : { numbers: turn })
+		interpret.destroy()
+		expect(result.subject).toEqual(admitted ? { drift: -0.8 } : undefined)
+		expect(result.numbers).toEqual(recorded)
+		expect(Object.hasOwn(result, 'numbers')).toBe(recorded !== undefined)
+		expect(isInterpretation(result)).toBe(true)
+	})
+
+	it('builds the same extractor from the orchestrator numbers when it supplies none', () => {
+		const interpret = new Interpret({
+			recipes: [drift],
+			numbers: SIGNED,
+		})
+		const result = interpret.interpret('drift -0.8 m')
+		interpret.destroy()
+		expect(result.recipe).toBeUndefined()
+		const matched = new Interpret({
+			recipes: [drift],
+			extractor: createExtractor(vocabulary),
+			numbers: SIGNED,
+		})
+		expect(matched.interpret(TEXT).subject).toEqual({ drift: -0.8 })
+		matched.destroy()
+	})
+
+	it('records numbers outside the digest, so the same reading digests the same', () => {
+		const recorded = new Interpret({ recipes: [drift], extractor: createExtractor(vocabulary) })
+		const withTurn = recorded.interpret(TEXT, { numbers: SIGNED })
+		const withRecipe = new Interpret({
+			recipes: [{ ...drift, numbers: UNSIGNED }],
+			extractor: createExtractor(vocabulary),
+		}).interpret(TEXT, { numbers: SIGNED })
+		recorded.destroy()
+		expect(withTurn.digest).toBe(withRecipe.digest)
+		expect(withTurn.digest).toBe(
+			digestValue({
+				text: withTurn.text,
+				recipeId: withTurn.recipe,
+				version: withTurn.version,
+				subject: withTurn.subject,
+				definition: withTurn.definition,
+			}),
+		)
+	})
+
+	it.each([
+		{ source: 'a turn', turn: SIGNED, recipe: undefined, orchestrator: undefined },
+		{ source: 'a recipe', turn: undefined, recipe: SIGNED, orchestrator: undefined },
+		{ source: 'the orchestrator', turn: undefined, recipe: undefined, orchestrator: SIGNED },
+	])('amends a text scanned by $source with the same scan', ({ turn, recipe, orchestrator }) => {
+		const interpret = new Interpret({
+			recipes: [{ ...drift, ...(recipe === undefined ? {} : { numbers: recipe }) }],
+			extractor: createExtractor(vocabulary),
+			...(orchestrator === undefined ? {} : { numbers: orchestrator }),
+		})
+		const read = interpret.interpret(TEXT, turn === undefined ? undefined : { numbers: turn })
+		expect(read.subject).toEqual({ drift: -0.8 })
+		const amended = interpret.amend(read, {})
+		expect(amended.subject).toEqual({ drift: -0.8 })
+		expect(amended.numbers).toEqual(SIGNED)
+		expect(amended).toEqual(read)
+		const stored: unknown = JSON.parse(JSON.stringify(projectInterpretation(read)))
+		expect(isInterpretation(stored) && interpret.amend(stored, {})).toEqual(read)
+		interpret.destroy()
+	})
+
+	it('holds its own copy of the orchestrator numbers, so neither the options nor a result changes a later scan', () => {
+		const options: NumberScanOptions = { units: ['m'], signed: true }
+		const interpret = new Interpret({
+			recipes: [drift],
+			extractor: createExtractor(vocabulary),
+			numbers: options,
+		})
+		Reflect.apply(Array.prototype.push, options.units ?? [], ['kg'])
+		expect(interpret.interpret('calculate drift -0.8kg').subject).toBeUndefined()
+		const first = interpret.interpret(TEXT)
+		expect(first.numbers).toEqual(SIGNED)
+		Reflect.apply(Array.prototype.push, requireValue(first.numbers).units, ['kg'])
+		expect(interpret.interpret('calculate drift -0.8kg').subject).toBeUndefined()
+		const second = interpret.interpret(TEXT)
+		expect(second.numbers).toEqual(SIGNED)
+		expect(interpret.amend(second, {}).numbers).toEqual(SIGNED)
+		Reflect.apply(Array.prototype.push, requireValue(second.numbers).units, ['kg'])
+		expect(interpret.amend(interpret.interpret(TEXT), {}).numbers).toEqual(SIGNED)
+		interpret.destroy()
+	})
+
+	it('holds its own copy of a turn numbers, so neither the options nor a result changes the amend replay', () => {
+		const options: NumberScanOptions = { units: ['m'], signed: true }
+		const interpret = new Interpret({
+			recipes: [drift],
+			extractor: createExtractor(vocabulary),
+		})
+		const read = interpret.interpret(TEXT, { numbers: options })
+		Reflect.apply(Array.prototype.push, options.units ?? [], ['kg'])
+		expect(read.numbers).toEqual(SIGNED)
+		expect(interpret.amend(read, {}).numbers).toEqual(SIGNED)
+		Reflect.apply(Array.prototype.push, requireValue(read.numbers).units, ['kg'])
+		expect(options.units).toEqual(['m', 'kg'])
+		expect(interpret.interpret(TEXT, { numbers: options }).numbers).toEqual({
+			units: ['m', 'kg'],
+			signed: true,
+		})
+		interpret.destroy()
+	})
+
+	it('amends a text the extractor scanned without recording numbers', () => {
+		const interpret = new Interpret({
+			recipes: [drift],
+			extractor: new Extractor({ ...vocabulary, numbers: SIGNED }),
+		})
+		const read = interpret.interpret(TEXT)
+		expect(read.subject).toEqual({ drift: -0.8 })
+		const amended = interpret.amend(read, {})
+		expect(amended.subject).toEqual({ drift: -0.8 })
+		expect(Object.hasOwn(amended, 'numbers')).toBe(false)
+		interpret.destroy()
+	})
+
+	it('refuses numbers no scan accepts, on the orchestrator and on a turn', () => {
+		const orchestrator = captureError(() => new Interpret({ numbers: { units: ['m2'] } }))
+		expect(isInterpretError(orchestrator) && orchestrator.code).toBe('OPTIONS')
+		const interpret = new Interpret()
+		const turn = captureError(() =>
+			invokeUnchecked(interpret, interpret.interpret, ['text', { numbers: { signed: 1 } }]),
+		)
+		expect(isInterpretError(turn) && turn.code).toBe('OPTIONS')
+		interpret.destroy()
 	})
 })

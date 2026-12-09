@@ -30,7 +30,8 @@ import { digestValue, resolveRecordManagerOptions } from '../helpers.js'
  * is all-or-nothing — any id absent from the registry leaves the collection
  * untouched and returns `false`. `destroy()` is idempotent, and every method
  * afterwards throws `InterpretError('DESTROYED', …)` naming the configured
- * `entity`.
+ * `entity`. `add` and snapshot load copy values in, and `record`, `records`, `locate`, and
+ * `snapshot` return copies, so a caller never shares a mutable record with the registry.
  *
  * @example
  * ```ts
@@ -101,17 +102,18 @@ export class RecordManager<TValue, TRecord extends RecordStamp> implements Recor
 
 	record(id: string): TRecord | undefined {
 		this.#ensureAlive()
-		return this.#records.get(id)
+		const held = this.#records.get(id)
+		return held === undefined ? undefined : structuredClone(held)
 	}
 
 	records(): readonly TRecord[] {
 		this.#ensureAlive()
-		return [...this.#records.values()]
+		return structuredClone([...this.#records.values()])
 	}
 
 	locate(hash: string): readonly TRecord[] {
 		this.#ensureAlive()
-		return [...(this.#hashes.get(hash)?.values() ?? [])]
+		return structuredClone([...(this.#hashes.get(hash)?.values() ?? [])])
 	}
 
 	snapshot(): RecordSnapshot<TRecord> {
@@ -129,11 +131,11 @@ export class RecordManager<TValue, TRecord extends RecordStamp> implements Recor
 		const version =
 			existing === undefined ? 1 : existing.hash === hash ? existing.version : existing.version + 1
 		if (existing !== undefined && existing.hash !== hash) this.#unindex(existing)
-		const record = build({ id, version, hash }, value)
-		this.#records.set(id, record)
-		this.#index(record)
+		const held = structuredClone(build({ id, version, hash }, value))
+		this.#records.set(id, held)
+		this.#index(held)
 		this.#emitter.emit('add', id)
-		return record
+		return structuredClone(held)
 	}
 
 	// Array overload first; the batch form is all-or-nothing.

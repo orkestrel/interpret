@@ -1,4 +1,9 @@
-import type { ExtractorInterface, ExtractorOptions, ExtractResult } from '../types.js'
+import type {
+	ExtractorInterface,
+	ExtractorOptions,
+	ExtractResult,
+	NumberScanOptions,
+} from '../types.js'
 import { DEFAULT_ACTIONS } from '../constants.js'
 import { classifyIntent, resolveExtractorOptions } from '../helpers.js'
 import { scanNumbers } from '../compilers.js'
@@ -15,6 +20,8 @@ import { scanNumbers } from '../compilers.js'
  * extraction stays recipe-agnostic.
  * Unreadable occurrences contribute no numeric fragments. Word forms contribute their
  * exact values. Direct stage callers receive the same numbers recorded by `Interpret`.
+ * `numbers` scans `extract` text with those {@link NumberScanOptions}; `Interpret` reuses the
+ * occurrences only when no higher tier of its scan precedence applies.
  *
  * @example
  * ```ts
@@ -33,6 +40,7 @@ import { scanNumbers } from '../compilers.js'
 export class Extractor implements ExtractorInterface {
 	readonly #actions: Readonly<Record<string, string>>
 	readonly #domains: Readonly<Record<string, readonly string[]>>
+	readonly #numbers: NumberScanOptions | undefined
 
 	constructor(options?: ExtractorOptions) {
 		const resolved = resolveExtractorOptions(options)
@@ -46,10 +54,11 @@ export class Extractor implements ExtractorInterface {
 			: {}
 		this.#actions = { ...defaultActions, ...resolved.actions }
 		this.#domains = { ...resolved.domains }
+		this.#numbers = resolved.numbers === undefined ? undefined : structuredClone(resolved.numbers)
 	}
 
 	extract(text: string): ExtractResult {
-		const occurrences = scanNumbers(text)
+		const occurrences = scanNumbers(text, this.#numbers)
 		const numbers = occurrences.flatMap((number) =>
 			number.value === undefined ? [] : [number.value],
 		)

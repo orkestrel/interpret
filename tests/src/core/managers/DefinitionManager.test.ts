@@ -14,7 +14,7 @@ describe('DefinitionManager', () => {
 		const record = manager.add(createSymbolicDefinition('rate', 'Rate', []))
 		expect(record.id).toBe('rate')
 		expect(record.version).toBe(1)
-		expect(manager.definition('rate')).toBe(record)
+		expect(manager.definition('rate')).toEqual(record)
 	})
 
 	it('keeps the version on an identical re-add — bumps only on a content change', () => {

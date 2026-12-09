@@ -88,6 +88,7 @@ import {
 	isRuleSense,
 	isStageFailure,
 	isStageRecord,
+	isNumberScanOptions,
 	isRecipe,
 	isTextSpan,
 	NARRATOR_REGISTERS,
@@ -100,6 +101,7 @@ import { describe, expect, it } from 'vitest'
 import {
 	buildFamilyProgram,
 	buildInsuranceRecipe,
+	buildInterpretation,
 	buildInterpretRecipe,
 	buildProposedEntity,
 	createCorpusExtractor,
@@ -1788,5 +1790,31 @@ describe('Checkpoint A structural invariants', () => {
 		expect(isInterpretContextSnapshot(context.snapshot())).toBe(true)
 		expect(isInterpretContextSnapshot({ ...context.snapshot(), extra: true })).toBe(false)
 		context.destroy()
+	})
+})
+
+describe('isNumberScanOptions', () => {
+	it.each([
+		[{}, true],
+		[{ signed: true }, true],
+		[{ units: ['m', 'kg'], signed: false }, true],
+		[{ units: ['m2'] }, false],
+		[{ units: [''] }, false],
+		[{ units: 'm' }, false],
+		[{ signed: 'yes' }, false],
+		[{ signed: true, other: 1 }, false],
+		[undefined, false],
+		[[], false],
+		['m', false],
+	])('judges %j as %s', (value, expected) => {
+		expect(isNumberScanOptions(value)).toBe(expected)
+	})
+
+	it('lets a recipe and an interpretation hold numbers and refuses a malformed one', () => {
+		expect(isRecipe(buildInterpretRecipe({ numbers: { units: ['m'], signed: true } }))).toBe(true)
+		expect(isRecipe({ ...buildInterpretRecipe(), numbers: { signed: 1 } })).toBe(false)
+		const held = { ...buildInterpretation(), numbers: { signed: true } }
+		expect(isInterpretation(held)).toBe(true)
+		expect(isInterpretation({ ...held, numbers: { units: [1] } })).toBe(false)
 	})
 })

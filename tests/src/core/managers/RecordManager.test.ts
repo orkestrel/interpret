@@ -2,7 +2,7 @@ import type { RecordEventMap } from '@src/core'
 import { isInterpretError, RecordManager } from '@src/core'
 import { addInterpretNote, createInterpretNotes } from '../../../setup.js'
 import { describe, expect, it } from 'vitest'
-import { captureError, createRecorders } from '@orkestrel/test'
+import { captureError, createRecorders, requireValue } from '@orkestrel/test'
 
 // The shared registry engine every record manager composes — content-hashed
 // records, content-derived version bumps, all-or-nothing batch remove, and a
@@ -16,7 +16,7 @@ describe('RecordManager', () => {
 		expect(record.hash.length).toBeGreaterThan(0)
 		expect(notes.count).toBe(1)
 		expect(notes.has('n1')).toBe(true)
-		expect(notes.record('n1')).toBe(record)
+		expect(notes.record('n1')).toEqual(record)
 		expect(notes.records()).toEqual([record])
 	})
 
@@ -178,6 +178,22 @@ describe('RecordManager', () => {
 		expect(isInterpretError(wrongEntity) && wrongEntity.code === 'OPTIONS').toBe(true)
 
 		restored.destroy()
+		notes.destroy()
+	})
+
+	it('keeps locate() true to the content after a caller changes a record it was handed', () => {
+		const notes = createInterpretNotes()
+		const added = addInterpretNote(notes, 'n1', 'first')
+		const { hash } = added
+		for (const handed of [added, requireValue(notes.record('n1')), ...notes.records()]) {
+			Reflect.set(handed, 'note', 'tampered')
+			Reflect.set(handed, 'hash', 'forged00')
+		}
+		for (const handed of notes.locate(hash)) Reflect.set(handed, 'note', 'tampered')
+		expect(notes.record('n1')).toEqual({ id: 'n1', note: 'first', version: 1, hash })
+		expect(notes.locate(hash)).toEqual([{ id: 'n1', note: 'first', version: 1, hash }])
+		expect(notes.locate('forged00')).toEqual([])
+		expect(notes.snapshot().records).toEqual([{ id: 'n1', note: 'first', version: 1, hash }])
 		notes.destroy()
 	})
 })

@@ -219,6 +219,7 @@ import {
 	isLexiconInput,
 	isNarrator,
 	isNarratorRegister,
+	isNumberScanOptions,
 	isRecipe,
 	isRecordSnapshot,
 	isRuleSense,
@@ -598,7 +599,9 @@ export function classifyIntent(
  * The recursive leaf behind {@link canonicalize} and {@link digestValue}, and
  * the one place `ancestors` is a real parameter rather than a seeded default.
  * Record keys sort before serialization, so a re-ordered object canonicalizes
- * identically; arrays keep position order, because position is meaningful.
+ * identically; arrays keep position order, because position is meaningful. A record key whose
+ * value is `undefined` is omitted, as `JSON.stringify` omits it, so absence and an
+ * `undefined` value digest alike; an array slot holding `undefined` stays `null`.
  * `ancestors` tracks the objects along the current recursion path rather than
  * a global "seen" set, so the same object reachable twice through non-cyclic
  * sibling branches still canonicalizes normally; a node already on the path
@@ -631,7 +634,9 @@ export function canonicalizeNode(value: unknown, ancestors: ReadonlySet<object>)
 		if (ancestors.has(value)) return JSON.stringify('[cycle]')
 		const nested = new Set(ancestors)
 		nested.add(value)
-		const keys = Object.keys(value).sort()
+		const keys = Object.keys(value)
+			.filter((key) => value[key] !== undefined)
+			.sort()
 		return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalizeNode(value[key], nested)}`).join(',')}}`
 	}
 	if (typeof value === 'bigint') return JSON.stringify(`${String(value)}n`)
@@ -2075,6 +2080,7 @@ export function resolveInterpretOptions(options?: InterpretOptions) {
 				DEFAULT_INTERPRET_FLOOR,
 			),
 			history: optionalOption(isNonNegativeInteger),
+			numbers: optionalOption(isNumberScanOptions),
 			narrator: optionalOption((value): value is NarratorOptions => isRecord(value)),
 			on: optionalOption((value): value is EmitterHooks<InterpretEventMap> => isRecord(value)),
 			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
@@ -2109,7 +2115,10 @@ export function resolveInterpretOptions(options?: InterpretOptions) {
 export function resolveInterpretTurnOptions(options?: InterpretTurnOptions) {
 	return resolveOptionFields(
 		options,
-		{ previous: optionalOption((_value): _value is unknown => true) },
+		{
+			previous: optionalOption((_value): _value is unknown => true),
+			numbers: optionalOption(isNumberScanOptions),
+		},
 		{ door: 'Interpret.interpret', refuse: (fault) => buildOptionError(fault) },
 	)
 }
@@ -2216,6 +2225,7 @@ export function resolveExtractorOptions(options?: ExtractorOptions) {
 					Object.values(value).every((items) => isArray(items) && items.every(isString)),
 			),
 			defaults: defaultOption(isBoolean, true),
+			numbers: optionalOption(isNumberScanOptions),
 		},
 		{ door: 'Extractor', refuse: (fault) => buildOptionError(fault) },
 	)
@@ -2277,12 +2287,14 @@ export function resolveRecipeManagerOptions(options?: RecipeManagerOptions) {
 	return resolveOptionFields(
 		options,
 		{
-			recipes: optionalOption((value): value is readonly Recipe[] => isArray(value)),
+			recipes: optionalOption(arrayOf(isRecipe)),
 			snapshot: optionalOption((value): value is RecordSnapshot<RecipeRecord> =>
 				isRecordSnapshot(
 					value,
 					(record): record is RecipeRecord =>
-						isRecord(record) && isRecipe(Reflect.get(record, 'recipe')),
+						isRecord(record) &&
+						isRecipe(Reflect.get(record, 'recipe')) &&
+						Reflect.get(record, 'hash') === digestValue(Reflect.get(record, 'recipe')),
 				),
 			),
 			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
@@ -2297,12 +2309,14 @@ export function resolveSubjectManagerOptions(options?: SubjectManagerOptions) {
 	return resolveOptionFields(
 		options,
 		{
-			subjects: optionalOption((value): value is readonly Subject[] => isArray(value)),
+			subjects: optionalOption(arrayOf(isRecord)),
 			snapshot: optionalOption((value): value is RecordSnapshot<SubjectRecord> =>
 				isRecordSnapshot(
 					value,
 					(record): record is SubjectRecord =>
-						isRecord(record) && isRecord(Reflect.get(record, 'subject')),
+						isRecord(record) &&
+						isRecord(Reflect.get(record, 'subject')) &&
+						Reflect.get(record, 'hash') === digestValue(Reflect.get(record, 'subject')),
 				),
 			),
 			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
@@ -2317,12 +2331,14 @@ export function resolveDefinitionManagerOptions(options?: DefinitionManagerOptio
 	return resolveOptionFields(
 		options,
 		{
-			definitions: optionalOption((value): value is readonly Definition[] => isArray(value)),
+			definitions: optionalOption(arrayOf(isDefinition)),
 			snapshot: optionalOption((value): value is RecordSnapshot<DefinitionRecord> =>
 				isRecordSnapshot(
 					value,
 					(record): record is DefinitionRecord =>
-						isRecord(record) && isDefinition(Reflect.get(record, 'definition')),
+						isRecord(record) &&
+						isDefinition(Reflect.get(record, 'definition')) &&
+						Reflect.get(record, 'hash') === digestValue(Reflect.get(record, 'definition')),
 				),
 			),
 			on: optionalOption((value): value is EmitterHooks<RecordEventMap> => isRecord(value)),
@@ -4923,6 +4939,68 @@ export function matchesArrayField(shape: ContractShape, field: FieldPath): boole
 	return read?.category === 'nullable'
 		? read.inner.category === 'array'
 		: read?.category === 'array'
+}
+
+/**
+ * Collects the words the entity names and aliases of `mappings` declare.
+ *
+ * @remarks
+ * Each name and alias is tokenized, and every word it holds is collected. A number the reader
+ * tied to one of these words as a reference names a field of the recipe, not a foreign value.
+ *
+ * @param mappings - The entity rules to read the declared names from
+ * @returns The declared words, lowercased, in first-seen order
+ *
+ * @example
+ * ```ts
+ * import { collectReferences } from '@orkestrel/interpret'
+ *
+ * collectReferences([{ entity: 'Age', aliases: ['years old'], field: 'age' }]) // Set { 'age', 'years', 'old' }
+ * ```
+ */
+export function collectReferences(mappings: readonly EntityRule[]): ReadonlySet<string> {
+	const declared = new Set<string>()
+	for (const mapping of mappings) {
+		for (const token of [mapping.entity, ...mapping.aliases]) {
+			for (const word of tokenize(token)) declared.add(word)
+		}
+	}
+	return declared
+}
+
+/**
+ * Drops the `reference` of each number whose reference one of `mappings` declares.
+ *
+ * @remarks
+ * A reference the recipe's own names or aliases declare is not foreign to it, so the number is
+ * returned without it; every other number is returned as read. The numbers are never mutated, and
+ * the input is returned as is when no mapping declares a word.
+ *
+ * @param numbers - The numbers read from the text
+ * @param mappings - The entity rules whose declared words are not foreign
+ * @returns The numbers, without a reference the mappings declare
+ *
+ * @example
+ * ```ts
+ * import { scanNumbers, scopeNumbers } from '@orkestrel/interpret'
+ *
+ * scopeNumbers(scanNumbers('25 700'), [{ entity: 'age', aliases: [], field: 'age' }]).length // 2
+ * ```
+ */
+export function scopeNumbers(
+	numbers: readonly ReadNumber[],
+	mappings: readonly EntityRule[],
+): readonly ReadNumber[] {
+	if (mappings.length === 0 || numbers.length === 0) return numbers
+	const declared = collectReferences(mappings)
+	if (declared.size === 0) return numbers
+	return numbers.map((number) => {
+		if (number.reference === undefined || !declared.has(number.reference.toLowerCase())) {
+			return number
+		}
+		const { reference: _omittedReference, ...rest } = number
+		return rest
+	})
 }
 
 /**
@@ -7943,7 +8021,11 @@ export function extendRecipe(base: Recipe, changes: RecipeExtension): Recipe {
 			: base.keywords === undefined
 				? undefined
 				: [...base.keywords]
-	const optionals = pickDefined({ keywords })
+	const numbers = changes.numbers ?? base.numbers
+	const optionals = pickDefined({
+		keywords,
+		numbers: numbers === undefined ? undefined : structuredClone(numbers),
+	})
 	return {
 		id: changes.id ?? base.id,
 		name: changes.name ?? base.name,

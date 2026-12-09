@@ -5,6 +5,7 @@ import type {
 	EntityAnchor,
 	Entity,
 	EntityCompilation,
+	EntityCompilerInterface,
 	EntityMeasure,
 	EntityRule,
 	QuantityBound,
@@ -34,6 +35,7 @@ import {
 } from './constants.js'
 import {
 	canonicalize,
+	collectReferences,
 	computeQuantitySum,
 	computeQuantityValue,
 	findSpanOffset,
@@ -67,8 +69,22 @@ import { quantityBoundShape } from './shapers.js'
  * marked suspect or changed without substituting a rival value.
  * Decisions are captured where they occur, retained once per occurrence, and discarded for
  * claimed occurrences. Only the bounded public records render text through `preview`.
+ * One instance serves any number of sequential `execute` calls: each call starts from empty
+ * state, and each result holds copies, so a later call never reads or changes an earlier result.
+ *
+ * @example
+ * ```ts
+ * import { EntityCompiler, scanNumbers } from '@orkestrel/interpret'
+ * import { numberShape, objectShape } from '@orkestrel/contract'
+ *
+ * const compiler = new EntityCompiler()
+ * const mappings = [{ entity: 'age', aliases: [], field: 'age' }]
+ * const shape = objectShape({ age: numberShape() })
+ * compiler.execute(scanNumbers('age 25'), mappings, 'age 25', shape).entities[0]?.value // 25
+ * compiler.execute(scanNumbers('age 30'), mappings, 'age 30', shape).entities[0]?.value // 30
+ * ```
  */
-export class EntityCompiler {
+export class EntityCompiler implements EntityCompilerInterface {
 	static readonly #WRAPPERS: readonly string[] = Object.freeze(['**', '__', '*', '_', '`'])
 	static readonly #HESITANT_CORRECTION_RE =
 		/\b(?:wait(?!\s+to\b)|sorry(?!\s+(?:to|for)\b)|hang\s+on|actually|i\s+mean|make\s+that)\b/i
@@ -172,6 +188,7 @@ export class EntityCompiler {
 		text: string,
 		shape: ContractShape,
 	): EntityCompilation {
+		this.#reset()
 		if (mappings.length === 0) return this.#finish(numbers)
 		const plan = this.#getPlan(mappings)
 		this.#declaredReferences = plan.declaredReferences
@@ -1102,9 +1119,32 @@ export class EntityCompiler {
 			})
 		}
 		return {
-			entities: this.#entities,
+			entities: [...this.#entities],
 			...(items.length === 0 ? {} : { refusals: { items, omitted } }),
 		}
+	}
+
+	// Empties every per-call collection and cursor, so a call never reads an earlier call's state.
+	#reset(): void {
+		this.#boundary = Infinity
+		this.#owner = undefined
+		this.#badPrefix = new Int32Array(0)
+		this.#articlePrefix = new Int32Array(0)
+		this.#nextNonSpace = new Int32Array(0)
+		this.#numberStarts = new Set()
+		this.#heads = /^$/iu
+		this.#tailWindow = 80
+		this.#declaredReferences = new Set()
+		this.#followingWords = new Map()
+		this.#probes.clear()
+		this.#entities.length = 0
+		this.#claimed.clear()
+		this.#superseded.clear()
+		this.#supersededUnmeasured.clear()
+		this.#supersededReasons.clear()
+		this.#decisions.clear()
+		this.#extraUnreadable.clear()
+		this.#boundShapes.clear()
 	}
 
 	// === Wave 3C discrete value extraction, bounded repair islands, measurement & bounds
@@ -1240,7 +1280,7 @@ export class EntityCompiler {
 				.join('|')})[.,!?;:]*\\s*(?=\\s|$|\\)|\\])`,
 			'iu',
 		)
-		const declaredReferences = EntityCompiler.#collectReferences(mappings)
+		const declaredReferences = collectReferences(mappings)
 		const plan = {
 			valuePlans,
 			numericMappings,
@@ -1252,39 +1292,6 @@ export class EntityCompiler {
 		}
 		if (matchesFrozenTree(mappings)) EntityCompiler.#mappingPlans.set(mappings, plan)
 		return plan
-	}
-
-	static references(mappings: readonly EntityRule[]): ReadonlySet<string> {
-		return (
-			EntityCompiler.#mappingPlans.get(mappings)?.declaredReferences ??
-			EntityCompiler.#collectReferences(mappings)
-		)
-	}
-
-	static scoped(
-		numbers: readonly ReadNumber[],
-		mappings: readonly EntityRule[],
-	): readonly ReadNumber[] {
-		if (mappings.length === 0 || numbers.length === 0) return numbers
-		const refs = EntityCompiler.references(mappings)
-		if (refs.size === 0) return numbers
-		return numbers.map((number) => {
-			if (number.reference === undefined || !refs.has(number.reference.toLowerCase())) {
-				return number
-			}
-			const { reference: _omittedReference, ...rest } = number
-			return rest
-		})
-	}
-
-	static #collectReferences(mappings: readonly EntityRule[]): ReadonlySet<string> {
-		const declaredReferences = new Set<string>()
-		for (const mapping of mappings) {
-			for (const token of [mapping.entity, ...mapping.aliases]) {
-				for (const word of tokenize(token)) declaredReferences.add(word)
-			}
-		}
-		return declaredReferences
 	}
 
 	#outerSpan(text: string, span: TextSpan, includeColon = false): TextSpan {

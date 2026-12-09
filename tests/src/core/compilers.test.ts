@@ -37,6 +37,7 @@ import {
 	buildReadbackLabelMutations,
 	buildReadbackPolarityMutations,
 	buildReadbackSwapMutations,
+	buildInterpretRecipe,
 	NEIGHBOR_FORMS,
 	PRECEDING_NEIGHBORS,
 	OPEN_SHAPE,
@@ -2309,5 +2310,20 @@ describe('compileEntities — Wave 4 model-prose markdown, unmeasured revisions,
 			['age', 25],
 			['limit', 50],
 		])
+	})
+})
+
+describe('matchesCleanSubject and the recipe numbers option', () => {
+	const drift = buildInterpretRecipe({
+		id: 'drift',
+		mappings: [{ entity: 'drift', aliases: [], field: 'drift' }],
+		shape: objectShape({ drift: numberShape() }),
+		definition: createLogicalDefinition('drift', 'Drift', []),
+	})
+
+	it('scans with the recipe numbers, and admits a signed literal only when the recipe says so', () => {
+		expect(matchesCleanSubject('drift: -0.8', drift)).toBe(false)
+		expect(matchesCleanSubject('drift: -0.8', { ...drift, numbers: { signed: true } })).toBe(true)
+		expect(matchesCleanSubject('drift: 0.8', drift)).toBe(true)
 	})
 })

@@ -1,5 +1,6 @@
 import type {
 	CardinalResult,
+	NumberReaderInterface,
 	NumberScanOptions,
 	QuantityBound,
 	QuantityDimension,
@@ -35,8 +36,17 @@ import { ReaderToken } from './ReaderToken.js'
  * Spans index the text as given: every normalization replaces one character with one.
  * A fraction joins only a plain number; a scaled cardinal or literal with a fraction refuses.
  * Input beyond `INTERPRET_TEXT_LIMIT` UTF-16 units throws `InterpretError('TEXT_LIMIT')`.
+ *
+ * @example
+ * ```ts
+ * import { NumberReader } from '@orkestrel/interpret'
+ *
+ * const reader = new NumberReader()
+ * reader.read('$75k at 6%').map((number) => number.value) // [75000, 6]
+ * reader.read('drift -0.8 m', { units: ['m'], signed: true })[0]?.value // -0.8
+ * ```
  */
-export class NumberReader {
+export class NumberReader implements NumberReaderInterface {
 	// A scanner's cursors: pass, checked nonspace boundary, closing wrapper, unit absorption, and cardinal.
 	#at = 0
 	#boundary = 0
@@ -126,13 +136,31 @@ export class NumberReader {
 			const mark = source.slice(index, end)
 			this.#close = 0
 			this.#closeLen = 0
-			tokens.push(new ReaderToken('mark', mark, mark, mark, index, end))
+			tokens.push(
+				new ReaderToken({
+					form: 'mark',
+					raw: mark,
+					lower: mark,
+					canon: mark,
+					start: index,
+					end,
+				}),
+			)
 			return end
 		}
 		const char = source.charAt(index)
 		if (index >= this.#boundary) {
 			if (this.#close === 0 && (char === '(' || char === '[') && this.#matchedOpen.has(index)) {
-				tokens.push(new ReaderToken('mark', char, char, char, index, index + 1))
+				tokens.push(
+					new ReaderToken({
+						form: 'mark',
+						raw: char,
+						lower: char,
+						canon: char,
+						start: index,
+						end: index + 1,
+					}),
+				)
 				return index + 1
 			}
 			const rawRun = /^\S+/.exec(source.slice(index))?.[0] ?? ''
@@ -146,7 +174,16 @@ export class NumberReader {
 					)
 					if (allClosersBalanced) {
 						const openLen = md[1].length
-						tokens.push(new ReaderToken('mark', md[1], md[1], md[1], index, index + openLen))
+						tokens.push(
+							new ReaderToken({
+								form: 'mark',
+								raw: md[1],
+								lower: md[1],
+								canon: md[1],
+								start: index,
+								end: index + openLen,
+							}),
+						)
 						this.#close = index + openLen + md[2].length
 						this.#closeLen = openLen
 						return index + openLen
@@ -160,7 +197,16 @@ export class NumberReader {
 				if (kv?.[1] !== undefined && kv[2] !== undefined) {
 					const prefixEnd = index + kv[1].length
 					tokens.push(this.#wordToken(kv[1], index, prefixEnd))
-					tokens.push(new ReaderToken('mark', kv[2], kv[2], kv[2], prefixEnd, prefixEnd + 1))
+					tokens.push(
+						new ReaderToken({
+							form: 'mark',
+							raw: kv[2],
+							lower: kv[2],
+							canon: kv[2],
+							start: prefixEnd,
+							end: prefixEnd + 1,
+						}),
+					)
 					this.#boundary = prefixEnd + 1
 					return prefixEnd + 1
 				}
@@ -187,7 +233,16 @@ export class NumberReader {
 			}
 		}
 		if (char === '\n') {
-			tokens.push(new ReaderToken('mark', char, '\n', '\n', index, index + 1))
+			tokens.push(
+				new ReaderToken({
+					form: 'mark',
+					raw: char,
+					lower: '\n',
+					canon: '\n',
+					start: index,
+					end: index + 1,
+				}),
+			)
 			return index + 1
 		}
 		if (/\s/.test(char) || char === "'" || char === '"') return index + 1
@@ -201,7 +256,16 @@ export class NumberReader {
 		if (word !== undefined) return this.#scanWord(source, index, word, tokens)
 		if (char === '-') return this.#scanHyphen(source, index, tokens)
 		const reading = char === '@' ? 'at' : char
-		tokens.push(new ReaderToken('mark', char, reading, reading, index, index + 1))
+		tokens.push(
+			new ReaderToken({
+				form: 'mark',
+				raw: char,
+				lower: reading,
+				canon: reading,
+				start: index,
+				end: index + 1,
+			}),
+		)
 		return index + 1
 	}
 
@@ -232,7 +296,16 @@ export class NumberReader {
 			return at + 1 + next.length
 		}
 		const lower = glued ? 'range' : '-'
-		tokens.push(new ReaderToken('mark', '-', lower, lower, at, at + 1))
+		tokens.push(
+			new ReaderToken({
+				form: 'mark',
+				raw: '-',
+				lower,
+				canon: lower,
+				start: at,
+				end: at + 1,
+			}),
+		)
 		return at + 1
 	}
 
@@ -1170,11 +1243,18 @@ export class NumberReader {
 
 	#numberToken(raw: string, start: number, end: number): ReaderTokenInterface {
 		const lower = raw.toLowerCase()
-		return new ReaderToken('number', raw, lower, lower, start, end)
+		return new ReaderToken({ form: 'number', raw, lower, canon: lower, start, end })
 	}
 
 	#wordToken(raw: string, start: number, end: number): ReaderTokenInterface {
-		return new ReaderToken('word', raw, raw.toLowerCase(), this.#canon(raw), start, end)
+		return new ReaderToken({
+			form: 'word',
+			raw,
+			lower: raw.toLowerCase(),
+			canon: this.#canon(raw),
+			start,
+			end,
+		})
 	}
 
 	// Lowercases, maps a spelling variant to its canonical unit, and folds a regular plural.

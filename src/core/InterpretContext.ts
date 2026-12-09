@@ -33,7 +33,8 @@ import { SubjectManager } from './managers/SubjectManager.js'
  * one result and trims to the cap; `clear` resets the history, the subject
  * registry, and the definition registry without tearing the context down;
  * `destroy()` is idempotent and every method afterwards throws
- * `InterpretError('DESTROYED', …)`.
+ * `InterpretError('DESTROYED', …)`. `add` copies the result in and `previous`, `entities`, and
+ * `snapshot` return copies, so a caller never shares a mutable record with the context.
  *
  * @example
  * ```ts
@@ -100,19 +101,20 @@ export class InterpretContext implements InterpretContextInterface {
 
 	previous(): readonly Interpretation[] {
 		this.#ensureAlive()
-		return [...this.#previous]
+		return structuredClone(this.#previous)
 	}
 
 	entities(): readonly Entity[] {
 		this.#ensureAlive()
-		return this.#previous.flatMap((result) => [...result.entities])
+		return structuredClone(this.#previous.flatMap((result) => [...result.entities]))
 	}
 
 	add(result: Interpretation): void {
 		this.#ensureAlive()
-		this.#previous.push(result)
+		const stored = structuredClone(result)
+		this.#previous.push(stored)
 		while (this.#previous.length > this.#history) this.#previous.shift()
-		if (this.#history > 0) this.#ledger.record(result)
+		if (this.#history > 0) this.#ledger.record(stored)
 		this.#emitter.emit('add', result.digest)
 	}
 

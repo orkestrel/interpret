@@ -11,8 +11,9 @@ import {
 	isInterpretError,
 	parseInterpretLedgerSnapshot,
 } from '@src/core'
-import { captureError } from '@orkestrel/test'
+import { captureError, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
+import { buildInterpretation, buildInterpretRecipe } from '../../setup.js'
 
 describe('InterpretLedger', () => {
 	it('retains keyed (domain, recipe) facts beyond the ring buffer cap and contracts contested nested paths', () => {
@@ -168,5 +169,48 @@ describe('InterpretLedger', () => {
 			Reflect.construct(InterpretLedger, [{ snapshot: { sequence: 'bad', entries: [] } }])
 		})
 		expect(isInterpretError(bad) && bad.code === 'OPTIONS').toBe(true)
+	})
+
+	it('holds its own copy of a carried value, so a caller changing the one it was handed changes nothing', () => {
+		const ledger = createInterpretLedger()
+		const recipe = buildInterpretRecipe({
+			id: 'tags',
+			domain: 'tagging',
+			mappings: [{ entity: 'tags', aliases: [], field: 'tags' }],
+		})
+		const tags = ['a', 'b']
+		ledger.record(
+			buildInterpretation({
+				recipe: 'tags',
+				intent: { action: 'calculate', domain: 'tagging', confidence: 1 },
+				entities: [
+					{ name: 'tags', value: tags, provenance: { category: 'extracted' }, confidence: 1 },
+				],
+			}),
+		)
+		tags.push('c')
+		const [first] = ledger.select(recipe)
+		Reflect.apply(Array.prototype.push, requireValue(first).value, ['d'])
+		expect(ledger.select(recipe).map((entity) => entity.value)).toEqual([['a', 'b']])
+	})
+
+	it('holds its own copy of a proposed entity field path, so a caller changing either one changes nothing', () => {
+		const ledger = createInterpretLedger()
+		const recipe = buildInterpretRecipe({ id: 'tagging', domain: 'tagging', mappings: [] })
+		const field = ['tags']
+		ledger.record(
+			buildInterpretation({
+				recipe: 'tagging',
+				intent: { action: 'calculate', domain: 'tagging', confidence: 1 },
+				entities: [
+					{ name: 'tags', field, value: 1, provenance: { category: 'proposed' }, confidence: 1 },
+				],
+			}),
+		)
+		field.push('x')
+		const [first] = ledger.select(recipe)
+		expect(requireValue(first).field).toEqual(['tags'])
+		Reflect.apply(Array.prototype.push, requireValue(requireValue(first).field), ['y'])
+		expect(ledger.select(recipe).map((entity) => entity.field)).toEqual([['tags']])
 	})
 })

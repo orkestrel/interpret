@@ -49,6 +49,7 @@ import type {
 	NarratorRegister,
 	NumberRefusal,
 	NumberRefusals,
+	NumberScanOptions,
 	ProseKey,
 	ProseLayout,
 	ProseOptions,
@@ -133,7 +134,13 @@ import {
 	NUMBER_REFUSAL_REASONS,
 	NUMBER_UNREADABLE_REASONS,
 } from './constants.js'
-import { matchesAccountLines, scanGlossary, scanLexicon, scanVariants } from './helpers.js'
+import {
+	matchesAccountLines,
+	resolveNumberScanOptions,
+	scanGlossary,
+	scanLexicon,
+	scanVariants,
+} from './helpers.js'
 
 // Every guard here is a total function — untrusted input (junk, custom
 // prototypes, cyclic/deep nesting) returns `false`, never throws.
@@ -404,6 +411,29 @@ export const isComputedField: Guard<ComputedField> = recordOf({
 })
 
 /**
+ * Determines whether a value is exact {@link NumberScanOptions}: only `units` and `signed`,
+ * each of the form `scanNumbers` accepts.
+ *
+ * @remarks
+ * It asks `resolveNumberScanOptions`, so it shares that resolver's unit rule: each unit is one
+ * trimmed word that holds no digit and is more than dots. It never throws.
+ *
+ * @param value - The value to test
+ * @returns True if `scanNumbers` accepts `value` as options; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isNumberScanOptions } from '@orkestrel/interpret'
+ *
+ * isNumberScanOptions({ units: ['m'], signed: true }) // true
+ * isNumberScanOptions({ units: ['m2'] }) // false — a unit holds no digit
+ * ```
+ */
+export function isNumberScanOptions(value: unknown): value is NumberScanOptions {
+	return isRecord(value) && attempt(() => resolveNumberScanOptions(value)).success
+}
+
+/**
  * Determines whether a value is an exact {@link Recipe} input record — a
  * named, versionable interpretation recipe.
  *
@@ -450,8 +480,9 @@ export const isRecipe: Guard<Recipe> = recordOf(
 		computations: arrayOf(isComputedField),
 		definition: isDefinition,
 		shape: isContractShape,
+		numbers: isNumberScanOptions,
 	},
-	['keywords'],
+	['keywords', 'numbers'],
 )
 
 /**
@@ -792,6 +823,7 @@ export const isInterpretation: Guard<Interpretation> = objectOf(
 	{
 		text: isString,
 		refusals: isNumberRefusals,
+		numbers: isNumberScanOptions,
 		normalized: isString,
 		intent: isIntent,
 		recipe: isString,
@@ -809,7 +841,7 @@ export const isInterpretation: Guard<Interpretation> = objectOf(
 		confidence: isNumber,
 		digest: isString,
 	},
-	['recipe', 'version', 'subject', 'definition', 'refusals'],
+	['recipe', 'version', 'subject', 'definition', 'refusals', 'numbers'],
 )
 
 /**

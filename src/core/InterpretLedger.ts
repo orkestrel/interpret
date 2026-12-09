@@ -25,6 +25,10 @@ import { isInterpretLedgerSnapshot } from './validators.js'
  * for an {@link InterpretContext}, preventing unrelated domains or recipes from evicting settled
  * facts past the `history` ring-buffer cap while keeping `previous()` and `entities()` unchanged.
  *
+ * @remarks
+ * `record` copies the entities it keeps and `select` returns copies, so a caller never shares a
+ * mutable `value` or `field` with the ledger.
+ *
  * @example
  * ```ts
  * import { createInterpretLedger } from '@orkestrel/interpret'
@@ -79,7 +83,7 @@ export class InterpretLedger implements InterpretLedgerInterface {
 			const record = {
 				seq: entry.sequence,
 				fieldKey: entry.field ?? '',
-				entity: entry.entity,
+				entity: entry.entity === undefined ? undefined : structuredClone(entry.entity),
 				turnContested: entry.contested === undefined ? undefined : new Set(entry.contested),
 			}
 			const store = scope === 'd' ? this.#byDomain : scope === 'r' ? this.#byRecipe : undefined
@@ -152,8 +156,10 @@ export class InterpretLedger implements InterpretLedgerInterface {
 				turnContested: category === 'carried' ? turnContested : undefined,
 				entity: {
 					name: entity.name,
-					...(entity.field === undefined ? {} : { field: entity.field }),
-					value: entity.value,
+					...(entity.field === undefined
+						? {}
+						: { field: typeof entity.field === 'string' ? entity.field : [...entity.field] }),
+					value: structuredClone(entity.value),
 					provenance: { category: 'carried', ...(supplied ? { detail: 'proposed' } : {}) },
 					confidence: CONFIDENCE_CARRIED,
 				},
@@ -201,8 +207,10 @@ export class InterpretLedger implements InterpretLedgerInterface {
 			if (turnContested !== undefined && turnContested.has(key)) continue
 			carriedByField.set(key, {
 				name: entity.name,
-				...(mapping === undefined && entity.field !== undefined ? { field: entity.field } : {}),
-				value: entity.value,
+				...(mapping === undefined && entity.field !== undefined
+					? { field: typeof entity.field === 'string' ? entity.field : [...entity.field] }
+					: {}),
+				value: structuredClone(entity.value),
 				provenance: { category: 'carried', ...(supplied ? { detail: 'proposed' } : {}) },
 				confidence: CONFIDENCE_CARRIED,
 			})

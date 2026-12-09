@@ -2,7 +2,7 @@ import type { InterpretContextEventMap } from '@src/core'
 import { InterpretContext, isInterpretError, parseInterpretContextSnapshot } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { captureError, createRecorders } from '@orkestrel/test'
-import { buildInterpretation } from '../../setup.js'
+import { buildInterpretation, buildInterpretRecipe } from '../../setup.js'
 
 // The `InterpretContext` — capped ring-buffer history (newest-last), flattened
 // entity carry-over source, own subject/definition registries, clear vs.
@@ -235,6 +235,44 @@ describe('InterpretContext', () => {
 
 		trimmed.destroy()
 		restored.destroy()
+		context.destroy()
+	})
+
+	it('holds its own copy of a result, so a caller changing either one changes neither', () => {
+		const context = new InterpretContext({ history: 4 })
+		const result = buildInterpretation({ text: 'first' })
+		context.add(result)
+		Reflect.set(result, 'text', 'tampered')
+		expect(context.previous().map((entry) => entry.text)).toEqual(['first'])
+		for (const handed of context.previous()) Reflect.set(handed, 'text', 'tampered')
+		for (const handed of context.entities()) Reflect.set(handed, 'name', 'tampered')
+		expect(context.previous().map((entry) => entry.text)).toEqual(['first'])
+		expect(context.entities().map((entity) => entity.name)).toEqual(['age'])
+		context.destroy()
+	})
+
+	it('holds its own copy of an entity field path, so a caller changing it changes neither the history nor the carry', () => {
+		const context = new InterpretContext({ history: 4 })
+		const recipe = buildInterpretRecipe({ id: 'tagging', domain: 'tagging', mappings: [] })
+		const field = ['tags']
+		context.add(
+			buildInterpretation({
+				recipe: 'tagging',
+				intent: { action: 'calculate', domain: 'tagging', confidence: 1 },
+				entities: [
+					{
+						name: 'tags',
+						field,
+						value: 1,
+						provenance: { category: 'proposed' },
+						confidence: 1,
+					},
+				],
+			}),
+		)
+		field.push('x')
+		expect(context.entities().map((entity) => entity.field)).toEqual([['tags']])
+		expect(context.ledger.select(recipe).map((entity) => entity.field)).toEqual([['tags']])
 		context.destroy()
 	})
 })

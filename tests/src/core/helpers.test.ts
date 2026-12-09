@@ -126,6 +126,8 @@ import {
 	buildAccountLine,
 	buildSubject,
 	canonicalize,
+	collectReferences,
+	scopeNumbers,
 	canonicalizeNode,
 	classifyIntent,
 	cloneAccountSource,
@@ -252,7 +254,7 @@ import {
 	variablesOf,
 	WORD_SLOTS,
 } from '@src/core'
-import { captureError, createHostileValues, invokeUnchecked } from '@orkestrel/test'
+import { captureError, createHostileValues, invokeUnchecked, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	ABSENT_OPERAND_READINGS,
@@ -5385,5 +5387,51 @@ describe('natural-language U2b helpers', () => {
 			{ entity: 'score', aliases: ['score'], field: 'score' },
 		])
 		expect(extended.computations.map((entry) => entry.field)).toEqual(['doubleAge', 'total'])
+	})
+
+	it('carries a recipe numbers option, and lets an extension replace it whole', () => {
+		const base = buildInterpretRecipe({ numbers: { units: ['m'], signed: true } })
+		expect(extendRecipe(base, { name: 'Renamed' }).numbers).toEqual({ units: ['m'], signed: true })
+		expect(extendRecipe(base, { numbers: { signed: false } }).numbers).toEqual({ signed: false })
+		expect(Object.hasOwn(extendRecipe(buildInterpretRecipe(), {}), 'numbers')).toBe(false)
+	})
+
+	it('holds its own copy of the numbers option it carries or replaces', () => {
+		const base = buildInterpretRecipe({ numbers: { units: ['m'], signed: true } })
+		const carried = extendRecipe(base, {})
+		Reflect.apply(Array.prototype.push, requireValue(carried.numbers?.units), ['kg'])
+		expect(base.numbers?.units).toEqual(['m'])
+		const replacement = { units: ['m'] }
+		const replaced = extendRecipe(base, { numbers: replacement })
+		Reflect.apply(Array.prototype.push, requireValue(replaced.numbers?.units), ['kg'])
+		expect(replacement.units).toEqual(['m'])
+	})
+})
+
+describe('canonicalizeNode and undefined values', () => {
+	it('omits a record key holding undefined, as JSON does, and keeps an array slot', () => {
+		expect(canonicalize({ b: 1, a: undefined })).toBe('{"b":1}')
+		expect(canonicalize({ b: 1, a: undefined })).toBe(canonicalize({ b: 1 }))
+		expect(digestValue({ subject: undefined, text: 'x' })).toBe(digestValue({ text: 'x' }))
+		expect(canonicalize([undefined, 1])).toBe('[null,1]')
+		expect(canonicalize({ list: [undefined] })).toBe('{"list":[null]}')
+		expect(canonicalize({ a: null })).toBe('{"a":null}')
+		expect(canonicalize(-0)).toBe('0')
+		expect(canonicalize(Number.NaN)).toBe('null')
+	})
+})
+
+describe('collectReferences and scopeNumbers', () => {
+	it('drops a reference a mapping declares and keeps every other', () => {
+		const mappings = [{ entity: 'Age', aliases: ['years old'], field: 'age' }]
+		expect([...collectReferences(mappings)].toSorted()).toEqual(['age', 'old', 'years'])
+		const numbers = [
+			{ raw: '25', start: 0, end: 2, value: 25, sentence: 0, segment: 0, reference: 'age' },
+			{ raw: '7', start: 3, end: 4, value: 7, sentence: 0, segment: 0, reference: 'room' },
+		]
+		const scoped = scopeNumbers(numbers, mappings)
+		expect(scoped.map((number) => number.reference)).toEqual([undefined, 'room'])
+		expect(numbers[0]?.reference).toBe('age')
+		expect(scopeNumbers(numbers, [])).toBe(numbers)
 	})
 })

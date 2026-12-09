@@ -13,6 +13,24 @@ describe('Extractor', () => {
 			new InterpretError('TEXT_LIMIT', `Text exceeds ${INTERPRET_TEXT_LIMIT} UTF-16 units`),
 		)
 	})
+	it('scans with its own numbers option, and with none admits no signed literal', () => {
+		expect(new Extractor().extract('drift -0.8 m').numbers).not.toContain(-0.8)
+		const signed = new Extractor({ numbers: { signed: true, units: ['m'] } })
+		expect(signed.extract('drift -0.8 m').numbers).toEqual([-0.8])
+		expect(signed.extract('drift -0.8 m').occurrences?.[0]?.unit).toBe('m')
+		const refused = captureError(() => new Extractor({ numbers: { units: ['m2'] } }))
+		expect(isInterpretError(refused) && refused.code).toBe('OPTIONS')
+	})
+	it('holds its own copy of the numbers option, so a caller changing the one it was handed changes nothing', () => {
+		const options = { signed: true, units: ['m'] }
+		const extractor = new Extractor({ numbers: options })
+		const text = 'drift -0.8kg and 3 kg'
+		const expected = new Extractor({ numbers: { signed: true, units: ['m'] } }).extract(text)
+		const widened = new Extractor({ numbers: { signed: true, units: ['m', 'kg'] } }).extract(text)
+		expect(widened).not.toEqual(expected)
+		Reflect.apply(Array.prototype.push, options.units, ['kg'])
+		expect(extractor.extract(text)).toEqual(expected)
+	})
 	it('records no fragments from unreadable grouping', () => {
 		expect(new Extractor().extract('amount 3 000 000').numbers).toEqual([])
 	})

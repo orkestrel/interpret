@@ -345,7 +345,11 @@ export interface ComputedField {
  * `intents` lists the `Intent.action` values this recipe answers, and `keywords` lists optional
  * domain terms used when resolving an incomplete intent. `shape` is the generated
  * subject's shape, read at the door after clarify and computations: it says which fields are
- * required, which are optional, and what an optional one defaults to.
+ * required, which are optional, and what an optional one defaults to. `numbers` opts this
+ * recipe into attached units and signed literals when its text is scanned. It is the second tier
+ * of the scan precedence `turn > recipe > orchestrator > extractor > none`: the turn's `numbers`
+ * overrides it, and it overrides the orchestrator's and the extractor's. Omitted through all four
+ * tiers, neither attached units nor signed literals are admitted.
  */
 export interface Recipe {
 	readonly id: string
@@ -357,6 +361,7 @@ export interface Recipe {
 	readonly computations: readonly ComputedField[]
 	readonly definition: Definition
 	readonly shape: ContractShape
+	readonly numbers?: NumberScanOptions
 }
 
 /** Carries optional overrides merged over a {@link Recipe}. */
@@ -370,6 +375,7 @@ export interface RecipeExtension {
 	readonly computations?: readonly ComputedField[]
 	readonly definition?: Definition
 	readonly shape?: ContractShape
+	readonly numbers?: NumberScanOptions
 }
 
 /** Represents one default a {@link Recipe}'s `shape` holds, by the field it fills. */
@@ -563,6 +569,26 @@ export interface EntityCompilation {
 	readonly refusals?: NumberRefusals
 }
 
+/** Declares the entity compiler: numbers and mappings in, assigned entities and refusals out. */
+export interface EntityCompilerInterface {
+	/**
+	 * Assigns each number to the mapping whose anchor claims it, and records a bounded refusal for
+	 * each numeric occurrence a mapping's anchor check refuses.
+	 *
+	 * @param numbers - The occurrences read from `text`, with their spans and flags
+	 * @param mappings - The entity rules to assign numbers and values by
+	 * @param text - The text the numbers were read from
+	 * @param shape - The recipe's shape, which says whether a field is a quantity bound
+	 * @returns The assigned entities plus any bounded refusal evidence
+	 */
+	execute(
+		numbers: readonly ReadNumber[],
+		mappings: readonly EntityRule[],
+		text: string,
+		shape: ContractShape,
+	): EntityCompilation
+}
+
 /** Represents the first refusal decision retained before bounded record construction. */
 export interface NumberRefusalDecision {
 	readonly reason: NumberRefusalReason
@@ -715,6 +741,22 @@ export interface WordNumberResult {
 	readonly next: number
 }
 
+/**
+ * Represents the fields a {@link ReaderTokenInterface} is constructed from.
+ *
+ * @remarks
+ * `index`, `sentence`, and `segment` are not input: each initializes to `0` on construction, and
+ * the number reader's passes set them as they walk.
+ */
+export interface ReaderTokenInput {
+	readonly form: ReaderTokenForm
+	readonly raw: string
+	readonly lower: string
+	readonly canon: string
+	readonly start: number
+	readonly end: number
+}
+
 /** Declares one scanned token the number reader's passes mark as they walk a sentence. */
 export interface ReaderTokenInterface {
 	readonly form: ReaderTokenForm
@@ -729,6 +771,20 @@ export interface ReaderTokenInterface {
 	 * @param marks - The marks to add, each replacing any it names
 	 */
 	mark(marks: Partial<ReaderMarks>): void
+}
+
+/** Declares the number reader: one text in, every number it holds out, exactly or not at all. */
+export interface NumberReaderInterface {
+	/**
+	 * Reads every number in one text with its span, its exact value when one reads, and what the
+	 * words around it say.
+	 *
+	 * @param text - The text to read, at most `INTERPRET_TEXT_LIMIT` UTF-16 units
+	 * @param options - The attached units and signed literals to admit. Default: none of either
+	 * @returns Every number read, in text order
+	 * @throws {@link InterpretError} with `TEXT_LIMIT` when `text` exceeds `INTERPRET_TEXT_LIMIT` UTF-16 units
+	 */
+	read(text: string, options?: NumberScanOptions): readonly ReadNumber[]
 }
 
 /** Represents one normalization substitution applied to the raw text. */
@@ -840,9 +896,13 @@ export interface GenerateResult {
  * `NUMBER_REFUSAL_LIMIT`, with additional occurrences counted in `omitted`.
  * These records do not enter the digest: two results can share a digest while their
  * refusal records differ. Positions address `normalized`, not the original `text`.
+ * `numbers` is the {@link NumberScanOptions} this interpretation's text was scanned with, so
+ * `amend` replays the same scan. It is absent when no scan tier applied (the turn, the matched
+ * recipe, and the orchestrator all omitted `numbers`), and it does not enter the digest either.
  */
 export interface Interpretation {
 	readonly refusals?: NumberRefusals
+	readonly numbers?: NumberScanOptions
 	readonly text: string
 	readonly normalized: string
 	readonly intent: Intent
@@ -869,10 +929,15 @@ export interface Interpretation {
  *
  * @remarks
  * `previous` is the turn this one continues: carry-over and open-turn continuation read it alone,
- * in place of the context's history and whatever the `history` option says.
+ * in place of the context's history and whatever the `history` option says. `numbers` is the first
+ * tier of the scan precedence `turn > recipe > orchestrator > extractor > none`: it scans this
+ * turn ahead of the matched recipe's `numbers`, the orchestrator's `numbers`, and the extractor's
+ * `numbers`. Omitted through all four tiers, neither attached units nor signed literals are
+ * admitted.
  */
 export interface InterpretTurnOptions {
 	readonly previous?: Interpretation
+	readonly numbers?: NumberScanOptions
 }
 
 /**
@@ -1983,12 +2048,18 @@ export interface NormalizerOptions {
  * @remarks
  * `actions` and `domains` extend shipped defaults (`DEFAULT_ACTIONS`) when `defaults` is not
  * `false`. Passing `defaults: false` disables built-in action verbs. The confidence floor gate is
- * the orchestrator's `matchRecipe` step, never the classifier itself.
+ * the orchestrator's `matchRecipe` step, never the classifier itself. `numbers` is the fourth tier
+ * of the scan precedence `turn > recipe > orchestrator > extractor > none`: the stage scans
+ * `extract` text with these {@link NumberScanOptions}. A supplied `Extractor({ numbers })`
+ * supplies this tier whenever the turn, the recipe, and the orchestrator omit `numbers`, while
+ * `Interpret` rescans whenever a higher tier overrides the extractor's occurrences. Omitted
+ * through all four tiers, neither attached units nor signed literals are admitted.
  */
 export interface ExtractorOptions {
 	readonly actions?: Readonly<Record<string, string>>
 	readonly domains?: Readonly<Record<string, readonly string[]>>
 	readonly defaults?: boolean
+	readonly numbers?: NumberScanOptions
 }
 
 /**
@@ -2130,20 +2201,20 @@ export interface RecordManagerInterface<TValue, TRecord extends RecordStamp> {
 	 * Looks up one held record by id — the singular accessor.
 	 *
 	 * @param id - The record id to look up
-	 * @returns The held record, or `undefined` when none carries that id
+	 * @returns A copy of the held record, or `undefined` when none carries that id
 	 */
 	record(id: string): TRecord | undefined
 	/**
 	 * Lists every held record — the plural accessor.
 	 *
-	 * @returns Every held record, in insertion order
+	 * @returns A copy of every held record, in insertion order
 	 */
 	records(): readonly TRecord[]
 	/**
 	 * Returns every held record matching the given content hash.
 	 *
 	 * @param hash - The content hash to match
-	 * @returns Every held record carrying `hash`, in insertion order
+	 * @returns A copy of every held record carrying `hash`, in insertion order
 	 */
 	locate(hash: string): readonly TRecord[]
 	/**
@@ -2159,7 +2230,7 @@ export interface RecordManagerInterface<TValue, TRecord extends RecordStamp> {
 	 * @param id - The record id to hold the value under
 	 * @param value - The value the record holds
 	 * @param build - The function building the concrete record from its stamp and its value
-	 * @returns The stamped record the registry holds
+	 * @returns A copy of the stamped record the registry holds
 	 */
 	add(id: string, value: TValue, build: RecordFunction<TValue, TRecord>): TRecord
 	/**
@@ -2225,7 +2296,7 @@ export interface InterpretLedgerInterface {
 	 * Selects carried entities applicable to `recipe` in deterministic mapping-first order.
 	 *
 	 * @param recipe - The target recipe governing domain, id, and mapping rules
-	 * @returns Ordered carried entities ready for `Clarifier` settlement
+	 * @returns Copies of the ordered carried entities ready for `Clarifier` settlement
 	 */
 	select(recipe: Recipe): readonly Entity[]
 	/**
@@ -2276,7 +2347,13 @@ export interface InterpretContextOptions {
  * no carry from it). Configure a supplied context's history on that context. `narrator` groups the
  * wording settings the orchestrator builds its own {@link NarratorInterface}
  * from, keeping them clear of the `formatter` stage slot beside them. `on` —
- * initial event listeners. `error` — the emitter's listener-error handler.
+ * initial event listeners. `error` — the emitter's listener-error handler. `numbers` is the
+ * {@link NumberScanOptions} the orchestrator scans with when neither the turn nor the matched
+ * recipe sets `numbers`. It is the third tier of the scan precedence
+ * `turn > recipe > orchestrator > extractor > none`. A supplied `Extractor({ numbers })` supplies
+ * the fourth tier whenever the turn, the recipe, and the orchestrator omit `numbers`, while
+ * `Interpret` rescans whenever a higher tier overrides the extractor's occurrences. Omitted
+ * through all four tiers, neither attached units nor signed literals are admitted.
  */
 export interface InterpretOptions {
 	readonly recipes?: readonly Recipe[]
@@ -2288,6 +2365,7 @@ export interface InterpretOptions {
 	readonly generator?: GeneratorInterface
 	readonly floor?: number
 	readonly history?: number
+	readonly numbers?: NumberScanOptions
 	readonly narrator?: NarratorOptions
 	readonly on?: EmitterHooks<InterpretEventMap>
 	readonly error?: EmitterErrorHandler
@@ -2623,20 +2701,20 @@ export interface RecipeManagerInterface {
 	 * Looks up one added recipe record by id — the singular accessor.
 	 *
 	 * @param id - The record id to look up
-	 * @returns The added recipe record, or `undefined` when none carries that id
+	 * @returns A copy of the added recipe record, or `undefined` when none carries that id
 	 */
 	recipe(id: string): RecipeRecord | undefined
 	/**
 	 * Lists every added recipe record — the plural accessor.
 	 *
-	 * @returns Every added recipe record, in insertion order
+	 * @returns Copies of every added recipe record, in insertion order
 	 */
 	recipes(): readonly RecipeRecord[]
 	/**
 	 * Returns every added recipe record matching the given content hash.
 	 *
 	 * @param hash - The content hash to match
-	 * @returns Every held recipe record carrying `hash`, in insertion order
+	 * @returns Copies of every held recipe record carrying `hash`, in insertion order
 	 */
 	locate(hash: string): readonly RecipeRecord[]
 	/**
@@ -2650,7 +2728,7 @@ export interface RecipeManagerInterface {
 	 *
 	 * @param recipe - The recipe data to hold
 	 * @param options - The record id overriding `recipe.id`. Default: `recipe.id`
-	 * @returns The versioned, content-hashed record the registry holds
+	 * @returns A copy of the versioned, content-hashed record the registry holds
 	 */
 	add(recipe: Recipe, options?: RecordOptions): RecipeRecord
 	/**
@@ -2688,20 +2766,20 @@ export interface SubjectManagerInterface {
 	 * Looks up one added subject record by id — the singular accessor.
 	 *
 	 * @param id - The record id to look up
-	 * @returns The added subject record, or `undefined` when none carries that id
+	 * @returns A copy of the added subject record, or `undefined` when none carries that id
 	 */
 	subject(id: string): SubjectRecord | undefined
 	/**
 	 * Lists every added subject record — the plural accessor.
 	 *
-	 * @returns Every added subject record, in insertion order
+	 * @returns Copies of every added subject record, in insertion order
 	 */
 	subjects(): readonly SubjectRecord[]
 	/**
 	 * Returns every added subject record matching the given content hash.
 	 *
 	 * @param hash - The content hash to match
-	 * @returns Every held subject record carrying `hash`, in insertion order
+	 * @returns Copies of every held subject record carrying `hash`, in insertion order
 	 */
 	locate(hash: string): readonly SubjectRecord[]
 	/**
@@ -2716,7 +2794,7 @@ export interface SubjectManagerInterface {
 	 *
 	 * @param subject - The subject to hold
 	 * @param options - The record id overriding the minted one. Default: a freshly minted id
-	 * @returns The versioned, content-hashed record the registry holds
+	 * @returns A copy of the versioned, content-hashed record the registry holds
 	 */
 	add(subject: Subject, options?: RecordOptions): SubjectRecord
 	/**
@@ -2751,20 +2829,20 @@ export interface DefinitionManagerInterface {
 	 * Looks up one added definition record by id — the singular accessor.
 	 *
 	 * @param id - The record id to look up
-	 * @returns The added definition record, or `undefined` when none carries that id
+	 * @returns A copy of the added definition record, or `undefined` when none carries that id
 	 */
 	definition(id: string): DefinitionRecord | undefined
 	/**
 	 * Lists every added definition record — the plural accessor.
 	 *
-	 * @returns Every added definition record, in insertion order
+	 * @returns Copies of every added definition record, in insertion order
 	 */
 	definitions(): readonly DefinitionRecord[]
 	/**
 	 * Returns every added definition record matching the given content hash.
 	 *
 	 * @param hash - The content hash to match
-	 * @returns Every held definition record carrying `hash`, in insertion order
+	 * @returns Copies of every held definition record carrying `hash`, in insertion order
 	 */
 	locate(hash: string): readonly DefinitionRecord[]
 	/**
@@ -2778,7 +2856,7 @@ export interface DefinitionManagerInterface {
 	 *
 	 * @param definition - The definition to hold
 	 * @param options - The record id overriding `definition.id`. Default: `definition.id`
-	 * @returns The versioned, content-hashed record the registry holds
+	 * @returns A copy of the versioned, content-hashed record the registry holds
 	 */
 	add(definition: Definition, options?: RecordOptions): DefinitionRecord
 	/**
@@ -2818,13 +2896,13 @@ export interface InterpretContextInterface {
 	/**
 	 * Lists the buffered history, most recent last, capped at `history`.
 	 *
-	 * @returns Every buffered interpretation, most recent last
+	 * @returns Copies of every buffered interpretation, most recent last
 	 */
 	previous(): readonly Interpretation[]
 	/**
 	 * Flattens every entity recorded across the buffered history, most recent last.
 	 *
-	 * @returns Every entity across the buffered history, most recent last
+	 * @returns Copies of every entity across the buffered history, most recent last
 	 */
 	entities(): readonly Entity[]
 	/**
@@ -2880,7 +2958,7 @@ export interface InterpretInterface {
 	 * of raw texts, returning one full or visibly incomplete result per element.
 	 *
 	 * @param texts - The raw texts to interpret in order
-	 * @param options - Optional `previous`, the turn this batch continues from
+	 * @param options - Optional `previous`, the turn this batch continues from, and optional `numbers`, the scan options for every text
 	 * @returns Fresh interpretations in input order
 	 * @throws {@link InterpretError} `'DESTROYED'` when destroyed, `'OPTIONS'` when `texts` or `options` is malformed, or `'INTERPRETATION'` when `previous` is no interpretation
 	 */
@@ -2890,7 +2968,7 @@ export interface InterpretInterface {
 	 * returning a complete or a visibly incomplete result.
 	 *
 	 * @param text - The raw text to interpret
-	 * @param options - Optional `previous`, the turn this one continues
+	 * @param options - Optional `previous`, the turn this one continues, and optional `numbers`, the scan options for this turn
 	 * @returns The full, replayable outcome of the run
 	 * @throws {@link InterpretError} `'INTERPRETATION'` when `previous` is no interpretation
 	 */
@@ -2908,6 +2986,10 @@ export interface InterpretInterface {
 	 * stays withdrawn in a later amendment, and its default or its computation is worked out again.
 	 * Every supplied entity is `proposed`. `refusals` stay what the text's anchors refused, and a
 	 * number is left unclaimed when no standing entity's anchor claimed it and no proposed value is it.
+	 * The text is scanned with `interpretation.numbers ?? recipe.numbers ?? orchestrator.numbers`,
+	 * and with the extractor's or the default scan when none of those is set. The returned
+	 * interpretation carries the turn, recipe, or orchestrator {@link NumberScanOptions} that scan
+	 * used as its `numbers`, and its `numbers` is absent when the extractor's or the default scan applied.
 	 *
 	 * @param interpretation - The interpretation to build on
 	 * @param amendment - The entities to supply and the names to withdraw

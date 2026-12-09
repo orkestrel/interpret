@@ -36,6 +36,7 @@ import type {
 	NarratorInterface,
 	NormalizeResult,
 	NumberRefusals,
+	NumberScanOptions,
 	NormalizerInterface,
 	QuantityBound,
 	ReadNumber,
@@ -84,8 +85,8 @@ import {
 	resolveIntent,
 	resolveInterpretOptions,
 	resolveInterpretTurnOptions,
+	scopeNumbers,
 } from './helpers.js'
-import { EntityCompiler } from './EntityCompiler.js'
 import { InterpretContext } from './InterpretContext.js'
 import { parseQuantityUnit } from './parsers.js'
 import { quantityBoundShape } from './shapers.js'
@@ -164,6 +165,8 @@ export class Interpret implements InterpretInterface {
 	readonly #formatter: FormatterInterface
 	readonly #generator: GeneratorInterface
 	readonly #floor: number
+	readonly #numbers: NumberScanOptions | undefined
+	readonly #ownsExtractor: boolean
 	readonly #narrator: NarratorInterface
 	readonly #emitter: Emitter<InterpretEventMap>
 	#destroyed = false
@@ -178,7 +181,9 @@ export class Interpret implements InterpretInterface {
 			resolved.context ?? new InterpretContext(pickDefined({ history: resolved.history }))
 		this.#narrator = new Narrator(resolved.narrator)
 		this.#normalizer = resolved.normalizer ?? new Normalizer()
-		this.#extractor = resolved.extractor ?? new Extractor()
+		this.#numbers = resolved.numbers === undefined ? undefined : structuredClone(resolved.numbers)
+		this.#ownsExtractor = resolved.extractor === undefined
+		this.#extractor = resolved.extractor ?? new Extractor(pickDefined({ numbers: this.#numbers }))
 		this.#clarifier =
 			resolved.clarifier ?? new Clarifier({ floor: this.#floor, narrator: this.#narrator })
 		this.#formatter = resolved.formatter ?? new Formatter({ narrator: this.#narrator })
@@ -229,7 +234,7 @@ export class Interpret implements InterpretInterface {
 				this.#ensureAlive()
 				const entry = texts[index]
 				if (entry === undefined) continue
-				const result = this.#read(entry, batchContext ?? this.#context)
+				const result = this.#read(entry, batchContext ?? this.#context, resolved.numbers)
 				if (result.subject !== undefined) this.#context.subjects.add(result.subject)
 				if (result.definition !== undefined) {
 					this.#context.definitions.add(result.definition, { id: result.definition.id })
@@ -242,7 +247,11 @@ export class Interpret implements InterpretInterface {
 			return results
 		}
 		this.#ensureAlive()
-		const result = this.#read(input, previous === undefined ? this.#context : this.#seed(previous))
+		const result = this.#read(
+			input,
+			previous === undefined ? this.#context : this.#seed(previous),
+			resolved.numbers,
+		)
 		if (result.subject !== undefined) this.#context.subjects.add(result.subject)
 		if (result.definition !== undefined) {
 			this.#context.definitions.add(result.definition, { id: result.definition.id })
@@ -274,7 +283,8 @@ export class Interpret implements InterpretInterface {
 			revisedBody.trim() !== '' &&
 			ownIntent !== undefined &&
 			matchRecipe(ownIntent, allRecipes, 0) === undefined
-		const numbers = activeRevision ? scanNumbers(revisedBody) : scanNumbers(normalized)
+		const scanned = interpretation.numbers ?? record.recipe.numbers ?? this.#numbers
+		const numbers = this.#replay(activeRevision ? revisedBody : normalized, scanned)
 		const rawCompiled = compileEntities(
 			numbers,
 			mappings,
@@ -358,25 +368,28 @@ export class Interpret implements InterpretInterface {
 						mappings,
 						amendedRefusals,
 					)
-		const result = this.#settle(
-			interpretation.text,
-			normalized,
-			interpretation.intent,
-			record,
-			stated,
-			unclaimed,
-			this.#seed({ ...interpretation, entities: carried }),
-			// A phase before clarify keeps its record, and one the interpretation holds none of did not run.
-			INTERPRET_STAGES.slice(0, INTERPRET_STAGES.indexOf('clarify')).map(
-				(stage) =>
-					interpretation.stages.find((held) => held.stage === stage) ?? {
-						stage,
-						input: undefined,
-						output: undefined,
-						failed: false,
-					},
+		const result = this.#record(
+			this.#settle(
+				interpretation.text,
+				normalized,
+				interpretation.intent,
+				record,
+				stated,
+				unclaimed,
+				this.#seed({ ...interpretation, entities: carried }),
+				// A phase before clarify keeps its record, and one the interpretation holds none of did not run.
+				INTERPRET_STAGES.slice(0, INTERPRET_STAGES.indexOf('clarify')).map(
+					(stage) =>
+						interpretation.stages.find((held) => held.stage === stage) ?? {
+							stage,
+							input: undefined,
+							output: undefined,
+							failed: false,
+						},
+				),
+				amendedRefusals,
 			),
-			amendedRefusals,
+			scanned,
 		)
 		this.#emitter.emit('interpret', result)
 		return result
@@ -492,7 +505,11 @@ export class Interpret implements InterpretInterface {
 	}
 
 	// Reads a text to a result that is not recorded yet.
-	#read(text: string, context: InterpretContextInterface): Interpretation {
+	#read(
+		text: string,
+		context: InterpretContextInterface,
+		turn: NumberScanOptions | undefined,
+	): Interpretation {
 		const stages: StageRecord[] = []
 
 		const normalizedResult = attempt(() => this.#normalizer.normalize(text))
@@ -545,19 +562,28 @@ export class Interpret implements InterpretInterface {
 		const primary = matched === undefined ? undefined : this.#recipes.recipe(matched.id)
 
 		if (primary !== undefined) {
-			const numbers = extract.occurrences ?? scanNumbers(normalized.text)
+			const scanned = turn ?? primary.recipe.numbers ?? this.#numbers
+			const numbers = this.#scan(normalized.text, scanned, extract.occurrences)
 			const { mappings, shape } = primary.recipe
 			const compiled = compileEntities(numbers, mappings, normalized.text, shape)
-			return this.#settle(
-				text,
-				normalized.text,
-				resolved,
-				primary,
-				compiled.entities,
-				this.#findUnclaimedAfterSettlement(numbers, compiled.entities, mappings, compiled.refusals),
-				context,
-				stages,
-				compiled.refusals,
+			return this.#record(
+				this.#settle(
+					text,
+					normalized.text,
+					resolved,
+					primary,
+					compiled.entities,
+					this.#findUnclaimedAfterSettlement(
+						numbers,
+						compiled.entities,
+						mappings,
+						compiled.refusals,
+					),
+					context,
+					stages,
+					compiled.refusals,
+				),
+				scanned,
 			)
 		}
 
@@ -566,6 +592,7 @@ export class Interpret implements InterpretInterface {
 			resolved,
 			recipes,
 			context,
+			turn,
 			extract.occurrences,
 		)
 		if (continued === undefined) {
@@ -581,17 +608,46 @@ export class Interpret implements InterpretInterface {
 			)
 		}
 
-		return this.#settle(
-			text,
-			normalized.text,
-			continued.intent,
-			continued.record,
-			continued.entities,
-			continued.unclaimed,
-			context,
-			stages,
-			continued.refusals,
+		return this.#record(
+			this.#settle(
+				text,
+				normalized.text,
+				continued.intent,
+				continued.record,
+				continued.entities,
+				continued.unclaimed,
+				context,
+				stages,
+				continued.refusals,
+			),
+			continued.numbers,
 		)
+	}
+
+	// The numbers one text reads as under the scan options in force: a scan with them when a tier
+	// set them, else the extractor's own occurrences, else the default scan. The extractor's
+	// occurrences stand for a scan with them when this orchestrator built that extractor itself.
+	#scan(
+		text: string,
+		numbers: NumberScanOptions | undefined,
+		occurrences: readonly ReadNumber[] | undefined,
+	): readonly ReadNumber[] {
+		if (numbers === undefined) return occurrences ?? scanNumbers(text)
+		if (occurrences !== undefined && this.#ownsExtractor && numbers === this.#numbers) {
+			return occurrences
+		}
+		return scanNumbers(text, numbers)
+	}
+
+	// The same scan an earlier interpretation read under, run again over one text.
+	#replay(text: string, numbers: NumberScanOptions | undefined): readonly ReadNumber[] {
+		if (numbers !== undefined) return scanNumbers(text, numbers)
+		return this.#extractor.extract(text).occurrences ?? scanNumbers(text)
+	}
+
+	// A result carrying the scan options it was read under, left as it is when no tier set any.
+	#record(result: Interpretation, numbers: NumberScanOptions | undefined): Interpretation {
+		return numbers === undefined ? result : { ...result, numbers: structuredClone(numbers) }
 	}
 
 	// Continuation when no fresh domain matched: handles open single-slot compatible replies,
@@ -601,6 +657,7 @@ export class Interpret implements InterpretInterface {
 		resolved: Intent,
 		recipes: readonly Recipe[],
 		context: InterpretContextInterface,
+		turn: NumberScanOptions | undefined,
 		occurrences?: readonly ReadNumber[],
 	):
 		| {
@@ -609,6 +666,7 @@ export class Interpret implements InterpretInterface {
 				readonly entities: readonly Entity[]
 				readonly unclaimed: ReadonlyArray<number | string>
 				readonly refusals: NumberRefusals | undefined
+				readonly numbers: NumberScanOptions | undefined
 		  }
 		| undefined {
 		if (resolved.domain !== undefined) return undefined
@@ -631,6 +689,7 @@ export class Interpret implements InterpretInterface {
 			return undefined
 		}
 		const { mappings, shape } = candidate.recipe
+		const scanned = turn ?? candidate.recipe.numbers ?? this.#numbers
 
 		// Explicit-cue anchored verbal revision on an already settled prior turn (`continuation-13` / `14`).
 		if (latest.subject !== undefined) {
@@ -649,7 +708,7 @@ export class Interpret implements InterpretInterface {
 			if (!actionCompatible) return undefined
 			const revisedBody = normalized.slice(offset)
 			if (revisedBody.trim() === '') return undefined
-			const revisedNumbers = scanNumbers(revisedBody)
+			const revisedNumbers = this.#replay(revisedBody, scanned)
 			const revisedCompiled = compileEntities(revisedNumbers, mappings, revisedBody, shape)
 			if (revisedCompiled.entities.length === 0) return undefined
 			const intentForRevision: Intent =
@@ -698,6 +757,7 @@ export class Interpret implements InterpretInterface {
 									end: item.end + offset,
 								})),
 							},
+				numbers: scanned,
 			}
 		}
 
@@ -710,7 +770,7 @@ export class Interpret implements InterpretInterface {
 		) {
 			return undefined
 		}
-		const numbers = occurrences ?? scanNumbers(normalized)
+		const numbers = this.#scan(normalized, scanned, occurrences)
 		const compiled = compileEntities(numbers, mappings, normalized, shape)
 		const inherited = inheritIntent(resolved, latest)
 		if (matchRecipe(inherited, recipes, 0)?.id !== candidate.recipe.id) return undefined
@@ -726,6 +786,7 @@ export class Interpret implements InterpretInterface {
 					compiled.refusals,
 				),
 				refusals: compiled.refusals,
+				numbers: scanned,
 			}
 		}
 
@@ -745,6 +806,7 @@ export class Interpret implements InterpretInterface {
 					entities: [replyMatches[0]],
 					unclaimed: [],
 					refusals: undefined,
+					numbers: scanned,
 				}
 			}
 		}
@@ -770,6 +832,7 @@ export class Interpret implements InterpretInterface {
 				compiled.refusals,
 			),
 			refusals: compiled.refusals,
+			numbers: scanned,
 		}
 	}
 
@@ -779,7 +842,7 @@ export class Interpret implements InterpretInterface {
 		mappings: readonly EntityRule[],
 		refusals: NumberRefusals | undefined,
 	): ReadonlyArray<number | string> {
-		const scoped = EntityCompiler.scoped(numbers, mappings)
+		const scoped = scopeNumbers(numbers, mappings)
 		if (refusals === undefined || refusals.items.length === 0 || entities.length === 0) {
 			return findUnclaimedNumbers(scoped, entities)
 		}
