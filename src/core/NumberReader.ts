@@ -152,7 +152,11 @@ export class NumberReader {
 						return index + openLen
 					}
 				}
-				const kv = /^([\p{L}][\p{L}_'-]*)([:=])(\d[^:=]*|\.\d[^:=]*)$/u.exec(rawRun)
+				const kv = (
+					this.#signed
+						? /^([\p{L}][\p{L}_'-]*)([:=])([+-]?(?:\d|\.\d)[^:=]*)$/u
+						: /^([\p{L}][\p{L}_'-]*)([:=])(\d[^:=]*|\.\d[^:=]*)$/u
+				).exec(rawRun)
 				if (kv?.[1] !== undefined && kv[2] !== undefined) {
 					const prefixEnd = index + kv[1].length
 					tokens.push(this.#wordToken(kv[1], index, prefixEnd))
@@ -312,6 +316,24 @@ export class NumberReader {
 	#readSuffix(source: string, token: ReaderTokenInterface): void {
 		const start = token.marks.end
 		const tail = this.#close > start ? source.slice(start, this.#close) : source.slice(start)
+		if (token.marks.money !== true && this.#units.size > 0) {
+			const hyphenated = /^-([\p{L}]+)/u.exec(tail)
+			if (hyphenated?.[1] !== undefined) {
+				const unit = this.#matchesDeclaredUnit(hyphenated[1])
+				if (unit !== undefined) {
+					token.mark({ end: start + hyphenated[0].length, unit })
+					return
+				}
+			}
+			const attached = /^([^\d\s.,!?;()[\]:=/]+)/u.exec(tail)
+			if (attached?.[1] !== undefined) {
+				const unit = this.#matchesDeclaredUnit(attached[1])
+				if (unit !== undefined) {
+					token.mark({ end: start + attached[0].length, unit })
+					return
+				}
+			}
+		}
 		const letters = /^[a-z]+/i.exec(tail)?.[0]
 		if (letters !== undefined) {
 			const suffix = letters.toLowerCase()
@@ -331,24 +353,6 @@ export class NumberReader {
 				token.mark({ end: start + letters.length })
 				this.#scale(token, suffix === 'b' || suffix === 'bn' ? 1e9 : 1e6)
 				return
-			}
-		}
-		if (token.marks.money !== true && this.#units.size > 0) {
-			const hyphenated = /^-([\p{L}]+)/u.exec(tail)
-			if (hyphenated?.[1] !== undefined) {
-				const unit = this.#matchesDeclaredUnit(hyphenated[1])
-				if (unit !== undefined) {
-					token.mark({ end: start + hyphenated[0].length, unit })
-					return
-				}
-			}
-			const attached = /^([^\d\s.,!?;()[\]:=/]+)/u.exec(tail)
-			if (attached?.[1] !== undefined) {
-				const unit = this.#matchesDeclaredUnit(attached[1])
-				if (unit !== undefined) {
-					token.mark({ end: start + attached[0].length, unit })
-					return
-				}
 			}
 		}
 		if (letters !== undefined) {

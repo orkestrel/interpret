@@ -602,6 +602,44 @@ describe('scanNumbers — declared attached units and signed literals', () => {
 		expect(readNumbersContract.is(temp)).toBe(true)
 	})
 
+	it('prefers declared units over glued scales when non-money and admits signed key-value pairs', () => {
+		expect(scanNumbers('300k', { units: ['k'] })[0]).toMatchObject({
+			raw: '300k',
+			value: 300,
+			unit: 'k',
+		})
+		expect(scanNumbers('300k', { units: ['k'] })[0]?.scaled).toBeUndefined()
+		expect(scanNumbers('$300k', { units: ['k'] })[0]).toMatchObject({
+			raw: '$300k',
+			value: 300_000,
+			money: true,
+			scaled: true,
+		})
+		expect(scanNumbers('$300k', { units: ['k'] })[0]?.unit).toBeUndefined()
+		expect(scanNumbers('300k')[0]).toMatchObject({
+			value: 300_000,
+			scaled: true,
+		})
+
+		expect(scanNumbers('temp:-4.5°C', { signed: true, units: ['°c'] })[0]).toMatchObject({
+			raw: '-4.5°C',
+			value: -4.5,
+			unit: '°c',
+			dimension: 'temperature',
+		})
+		expect(scanNumbers('delta=-0.8', { signed: true })[0]).toMatchObject({
+			raw: '-0.8',
+			value: -0.8,
+		})
+		expect(scanNumbers('delta=+5', { signed: true })[0]).toMatchObject({
+			raw: '+5',
+			value: 5,
+		})
+		expect(scanNumbers('delta=-0.8')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('delta:--5', { signed: true })[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('temp:-$5', { signed: true })[0]?.unreadable).toBe('undeclared')
+	})
+
 	it('leaves singular "figure" readable while marking "six figures" as shorthand', () => {
 		expect(scanNumbers('610 figure')[0]).toMatchObject({
 			raw: '610',
