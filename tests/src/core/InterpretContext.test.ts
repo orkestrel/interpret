@@ -8,7 +8,13 @@ import {
 import { describe, expect, it } from 'vitest'
 import { isArray, isRecord } from '@orkestrel/contract'
 import { captureError, createRecorders } from '@orkestrel/test'
-import { buildInterpretation, buildInterpretRecipe } from '../../setup.js'
+import {
+	buildInterpretation,
+	buildInterpretRecipe,
+	buildUncloneableInterpretation,
+	readEntityValue,
+	UNCLONEABLE_TOKEN,
+} from '../../setup.js'
 
 // The `InterpretContext` — capped ring-buffer history (newest-last), flattened
 // entity carry-over source, own subject/definition registries, clear vs.
@@ -111,6 +117,58 @@ describe('InterpretContext', () => {
 		context.destroy()
 		const error = captureError(() => context.previous())
 		expect(isInterpretError(error) && error.code === 'DESTROYED').toBe(true)
+	})
+
+	describe('values the host cannot clone', () => {
+		it('adds, lists, and flattens a result whose entity values hold a function or a symbol', () => {
+			const context = new InterpretContext({ history: 4 })
+			context.add(buildUncloneableInterpretation())
+			const entities = context.entities()
+			expect(readEntityValue(entities, 'handler')).toBe(Number)
+			expect(readEntityValue(entities, 'token')).toBe(UNCLONEABLE_TOKEN)
+			const nested = readEntityValue(entities, 'nested')
+			expect(isRecord(nested) && nested.callback).toBe(Number)
+			expect(isRecord(nested) && nested.list).toEqual(['a'])
+			expect(context.previous()[0]?.entities).toHaveLength(3)
+			expect(context.previous()[0]?.subject).toEqual({
+				age: 25,
+				pick: Number,
+				inner: { token: UNCLONEABLE_TOKEN, list: ['s'] },
+			})
+		})
+
+		it('isolates the stored result from a write to the input or to a returned copy', () => {
+			const input = buildUncloneableInterpretation()
+			const context = new InterpretContext({ history: 4 })
+			context.add(input)
+			const inputNested = readEntityValue(input.entities, 'nested')
+			if (!isRecord(inputNested)) throw new Error('Expected the input entity value to be a record')
+			Reflect.set(inputNested, 'extra', true)
+			const returned = readEntityValue(context.entities(), 'nested')
+			expect(isRecord(returned) && returned.extra).toBeUndefined()
+			if (!isRecord(returned)) throw new Error('Expected the returned entity value to be a record')
+			Reflect.set(returned, 'extra', true)
+			const again = readEntityValue(context.entities(), 'nested')
+			expect(isRecord(again) && again.extra).toBeUndefined()
+			const inner = context.previous()[0]?.subject?.inner
+			if (!isRecord(inner)) throw new Error('Expected the subject member to be a record')
+			Reflect.set(inner, 'extra', true)
+			const reread = context.previous()[0]?.subject?.inner
+			expect(isRecord(reread) && reread.extra).toBeUndefined()
+		})
+
+		it('snapshots to JSON and rebuilds a context that keeps the function and the symbol', () => {
+			const context = new InterpretContext({ history: 4 })
+			context.add(buildUncloneableInterpretation())
+			const snapshot = context.snapshot()
+			expect(() => JSON.stringify(snapshot)).not.toThrow()
+			expect(JSON.stringify(context.snapshot())).toBe(JSON.stringify(snapshot))
+			const restored = new InterpretContext({ snapshot })
+			const entities = restored.entities()
+			expect(readEntityValue(entities, 'handler')).toBe(Number)
+			expect(readEntityValue(entities, 'token')).toBe(UNCLONEABLE_TOKEN)
+			expect(restored.previous()).toHaveLength(1)
+		})
 	})
 
 	describe('emitter events', () => {

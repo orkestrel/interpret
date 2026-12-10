@@ -17,7 +17,7 @@ import {
 } from '@orkestrel/contract'
 import { formatField } from '@orkestrel/reason'
 import { CONFIDENCE_CARRIED, CONTESTED_REFUSAL_REASONS } from './constants.js'
-import { buildOptionError, findEntityField } from './helpers.js'
+import { buildOptionError, cloneEntity, cloneUnknown, findEntityField } from './helpers.js'
 import { isInterpretLedgerSnapshot } from './validators.js'
 
 /**
@@ -83,7 +83,7 @@ export class InterpretLedger implements InterpretLedgerInterface {
 			const record = {
 				seq: entry.sequence,
 				fieldKey: entry.field ?? '',
-				entity: entry.entity === undefined ? undefined : structuredClone(entry.entity),
+				entity: entry.entity === undefined ? undefined : cloneEntity(entry.entity),
 				turnContested: entry.contested === undefined ? undefined : new Set(entry.contested),
 			}
 			const store = scope === 'd' ? this.#byDomain : scope === 'r' ? this.#byRecipe : undefined
@@ -159,7 +159,7 @@ export class InterpretLedger implements InterpretLedgerInterface {
 					...(entity.field === undefined
 						? {}
 						: { field: typeof entity.field === 'string' ? entity.field : [...entity.field] }),
-					value: structuredClone(entity.value),
+					value: cloneUnknown(entity.value),
 					provenance: { category: 'carried', ...(supplied ? { detail: 'proposed' } : {}) },
 					confidence: CONFIDENCE_CARRIED,
 				},
@@ -210,7 +210,7 @@ export class InterpretLedger implements InterpretLedgerInterface {
 				...(mapping === undefined && entity.field !== undefined
 					? { field: typeof entity.field === 'string' ? entity.field : [...entity.field] }
 					: {}),
-				value: structuredClone(entity.value),
+				value: cloneUnknown(entity.value),
 				provenance: { category: 'carried', ...(supplied ? { detail: 'proposed' } : {}) },
 				confidence: CONFIDENCE_CARRIED,
 			})
@@ -246,7 +246,7 @@ export class InterpretLedger implements InterpretLedgerInterface {
 					key: JSON.stringify(['d', bucketKey, innerKey]),
 					...pickDefined({
 						field: item.fieldKey === '' ? undefined : item.fieldKey,
-						entity: item.entity === undefined ? undefined : structuredClone(item.entity),
+						entity: item.entity === undefined ? undefined : cloneEntity(item.entity),
 						contested: item.turnContested === undefined ? undefined : [...item.turnContested],
 					}),
 				})
@@ -259,7 +259,7 @@ export class InterpretLedger implements InterpretLedgerInterface {
 					key: JSON.stringify(['r', bucketKey, innerKey]),
 					...pickDefined({
 						field: item.fieldKey === '' ? undefined : item.fieldKey,
-						entity: item.entity === undefined ? undefined : structuredClone(item.entity),
+						entity: item.entity === undefined ? undefined : cloneEntity(item.entity),
 						contested: item.turnContested === undefined ? undefined : [...item.turnContested],
 					}),
 				})

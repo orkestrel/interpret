@@ -1,4 +1,4 @@
-import type { RecordEventMap } from '@src/core'
+import type { RecordEventMap, RecordStamp } from '@src/core'
 import { isInterpretError, RecordManager } from '@src/core'
 import { addInterpretNote, createInterpretNotes } from '../../../setup.js'
 import { describe, expect, it } from 'vitest'
@@ -82,6 +82,68 @@ describe('RecordManager', () => {
 		notes.destroy()
 		notes.destroy()
 		expect(events.destroy.calls).toEqual([[]])
+	})
+
+	describe('records the host cannot clone', () => {
+		it('holds, returns, and snapshots a record carrying a function, a symbol, and mutable lists', () => {
+			const token = Symbol('k')
+			const tags = ['a']
+			const manager = new RecordManager<
+				string,
+				RecordStamp & {
+					readonly note: string
+					readonly handler: unknown
+					readonly token: symbol
+					readonly tags: string[]
+				}
+			>({ entity: 'Wide' })
+			const added = manager.add('w1', 'first', (stamp, value) => ({
+				id: stamp.id,
+				note: value,
+				version: stamp.version,
+				hash: stamp.hash,
+				handler: Number,
+				token,
+				tags,
+			}))
+			expect(added.handler).toBe(Number)
+			expect(added.token).toBe(token)
+			expect(added.tags).toEqual(['a'])
+			expect(added.tags).not.toBe(tags)
+			tags.push('b')
+			added.tags.push('c')
+			const held = requireValue(manager.record('w1'))
+			expect(held.tags).toEqual(['a'])
+			expect(held.handler).toBe(Number)
+			expect(held.token).toBe(token)
+			held.tags.push('d')
+			expect(requireValue(manager.records()[0]).tags).toEqual(['a'])
+			expect(manager.locate(held.hash).map((record) => record.tags)).toEqual([['a']])
+			const snapshot = manager.snapshot()
+			expect(() => JSON.stringify(snapshot)).not.toThrow()
+			requireValue(snapshot.records[0]).tags.push('e')
+			expect(requireValue(manager.record('w1')).tags).toEqual(['a'])
+		})
+
+		it('rebuilds a manager from a snapshot that carries a function', () => {
+			const source = new RecordManager<
+				string,
+				RecordStamp & { readonly note: string; readonly handler: unknown }
+			>({ entity: 'Wide' })
+			source.add('w1', 'first', (stamp, value) => ({
+				id: stamp.id,
+				note: value,
+				version: stamp.version,
+				hash: stamp.hash,
+				handler: Number,
+			}))
+			const restored = new RecordManager<
+				string,
+				RecordStamp & { readonly note: string; readonly handler: unknown }
+			>({ entity: 'Wide', snapshot: source.snapshot() })
+			expect(restored.count).toBe(1)
+			expect(requireValue(restored.record('w1')).handler).toBe(Number)
+		})
 	})
 
 	describe('option hygiene', () => {

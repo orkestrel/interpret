@@ -14,7 +14,7 @@ import { pickDefined } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
 import { DEFAULT_INTERPRET_HISTORY } from './constants.js'
 import { InterpretError } from './errors.js'
-import { resolveInterpretContextOptions } from './helpers.js'
+import { cloneEntity, cloneInterpretation, resolveInterpretContextOptions } from './helpers.js'
 import { DefinitionManager } from './managers/DefinitionManager.js'
 import { InterpretLedger } from './InterpretLedger.js'
 import { SubjectManager } from './managers/SubjectManager.js'
@@ -66,7 +66,7 @@ export class InterpretContext implements InterpretContextInterface {
 		this.#ledger = new InterpretLedger(pickDefined({ snapshot: resolved.snapshot?.ledger }))
 		if (resolved.snapshot !== undefined) {
 			for (const entry of resolved.snapshot.previous) {
-				this.#previous.push(structuredClone(entry))
+				this.#previous.push(cloneInterpretation(entry))
 			}
 			while (this.#previous.length > this.#history) this.#previous.shift()
 		}
@@ -101,17 +101,17 @@ export class InterpretContext implements InterpretContextInterface {
 
 	previous(): readonly Interpretation[] {
 		this.#ensureAlive()
-		return structuredClone(this.#previous)
+		return this.#previous.map(cloneInterpretation)
 	}
 
 	entities(): readonly Entity[] {
 		this.#ensureAlive()
-		return structuredClone(this.#previous.flatMap((result) => [...result.entities]))
+		return this.#previous.flatMap((result) => result.entities.map(cloneEntity))
 	}
 
 	add(result: Interpretation): void {
 		this.#ensureAlive()
-		const stored = structuredClone(result)
+		const stored = cloneInterpretation(result)
 		this.#previous.push(stored)
 		while (this.#previous.length > this.#history) this.#previous.shift()
 		if (this.#history > 0) this.#ledger.record(stored)
@@ -132,7 +132,7 @@ export class InterpretContext implements InterpretContextInterface {
 		return {
 			...pickDefined({ session: this.#session }),
 			history: this.#history,
-			previous: structuredClone(this.#previous),
+			previous: this.#previous.map(cloneInterpretation),
 			subjects: this.#subjects.snapshot(),
 			definitions: this.#definitions.snapshot(),
 			ledger: this.#ledger.snapshot(),

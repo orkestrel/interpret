@@ -4,6 +4,7 @@ import type {
 	FormatterInterface,
 	GeneratorInterface,
 	InterpretEventMap,
+	Interpretation,
 	NormalizerInterface,
 	NumberScanOptions,
 } from '@src/core'
@@ -1509,6 +1510,28 @@ describe('T28: a turn continued from one earlier interpretation', () => {
 		expect(context.previous()).toHaveLength(4)
 		interpret.destroy()
 		context.destroy()
+	})
+
+	it('continues from a previous turn whose entity value is a function, without a clone error', () => {
+		const interpret = buildCorpusInterpret()
+		const first = interpret.interpret('calculate insurance age 25')
+		const previous: Interpretation = {
+			...first,
+			entities: [
+				...first.entities,
+				{ name: 'handler', value: Number, provenance: { category: 'extracted' }, confidence: 1 },
+				{
+					name: 'nested',
+					value: { callback: Number, list: ['a'] },
+					provenance: { category: 'extracted' },
+					confidence: 1,
+				},
+			],
+		}
+		const continued = interpret.interpret('calculate insurance', { previous })
+		expect(continued.subject?.age).toBe(25)
+		expect(previous.entities.find((entity) => entity.name === 'handler')?.value).toBe(Number)
+		interpret.destroy()
 	})
 
 	it('refuses a previous turn that is no interpretation, and reads nothing', () => {

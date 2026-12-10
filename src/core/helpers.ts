@@ -48,6 +48,7 @@ import type {
 	FamilyFinding,
 	FamilyNarratorOptions,
 	FamilyResult,
+	FieldRecord,
 	FieldStanding,
 	FieldStatus,
 	FormatterInterface,
@@ -104,6 +105,7 @@ import type {
 	RuleReason,
 	ShapeDefault,
 	SubjectManagerOptions,
+	StageRecord,
 	SubjectRecord,
 	TextEdit,
 	TextSpan,
@@ -120,13 +122,17 @@ import {
 	GUARD_DEPTH_LIMIT,
 	isArray,
 	isBoolean,
+	isDate,
 	isError,
 	isFiniteNumber,
 	isFunction,
+	isMap,
 	isNonNegativeInteger,
 	isNumber,
 	isObject,
 	isRecord,
+	isRegExp,
+	isSet,
 	isString,
 	isSuccess,
 	literalOf,
@@ -2579,6 +2585,254 @@ export function cloneEvidence(value: unknown): unknown {
 	if (!isObject(value) && !isFunction(value)) return value
 	const copy = attempt((): unknown => structuredClone(value))
 	return isSuccess(copy) ? copy.value : projectValue(value)
+}
+
+/**
+ * Clones any value, deeply and safely, so that no write to the copy reaches the original.
+ *
+ * @remarks
+ * The host clone runs first. A value it refuses (a function, a symbol, or a container holding
+ * one) is copied by hand: an array, a `Date`, a `RegExp`, a `Map`, a `Set`, and a plain record
+ * are rebuilt member by member, a cycle is tracked through `seen`, and a primitive, a function, a
+ * symbol, or any other opaque object is kept by reference.
+ *
+ * @param value - The value
+ * @param seen - The copies already made in this walk, by original. Default: a fresh map
+ * @returns The copy of the value, or the value itself when it has no copy
+ *
+ * @example
+ * ```ts
+ * import { cloneUnknown } from '@orkestrel/interpret'
+ *
+ * const handler = (): number => 1
+ * const copy = cloneUnknown({ handler, list: [1, 2] })
+ * // { handler, list: [1, 2] }, with `handler` the same function and `list` a new array
+ * ```
+ */
+export function cloneUnknown(
+	value: unknown,
+	seen: WeakMap<object, unknown> = new WeakMap(),
+): unknown {
+	if (!isObject(value)) return value
+	const held = seen.get(value)
+	if (held !== undefined) return held
+	const copy = attempt((): unknown => structuredClone(value))
+	if (isSuccess(copy)) return copy.value
+	if (isArray(value)) {
+		const items: unknown[] = []
+		seen.set(value, items)
+		for (const item of value) items.push(cloneUnknown(item, seen))
+		return items
+	}
+	if (isDate(value)) return new Date(value.getTime())
+	if (isRegExp(value)) return new RegExp(value.source, value.flags)
+	if (isMap(value)) {
+		const entries = new Map<unknown, unknown>()
+		seen.set(value, entries)
+		for (const [key, item] of value) entries.set(cloneUnknown(key, seen), cloneUnknown(item, seen))
+		return entries
+	}
+	if (isSet(value)) {
+		const members = new Set<unknown>()
+		seen.set(value, members)
+		for (const item of value) members.add(cloneUnknown(item, seen))
+		return members
+	}
+	if (isRecord(value)) {
+		const record: Record<string, unknown> = {}
+		seen.set(value, record)
+		for (const [key, item] of Object.entries(value)) {
+			Object.defineProperty(record, key, {
+				value: cloneUnknown(item, seen),
+				enumerable: true,
+				writable: true,
+				configurable: true,
+			})
+		}
+		return record
+	}
+	return value
+}
+
+/**
+ * Clones an entity, keeping a value the host cannot clone by reference.
+ *
+ * @param entity - The entity
+ * @returns A copy that shares no mutable object with it
+ *
+ * @example
+ * ```ts
+ * import { cloneEntity } from '@orkestrel/interpret'
+ *
+ * const handler = (): number => 1
+ * cloneEntity({
+ * 	name: 'seat',
+ * 	value: handler,
+ * 	provenance: { category: 'extracted' },
+ * 	confidence: 1,
+ * }).value === handler // true
+ * ```
+ */
+export function cloneEntity(entity: Entity): Entity {
+	const copy = attempt((): Entity => structuredClone(entity))
+	if (isSuccess(copy)) return copy.value
+	const { name, field, value, provenance, confidence, span } = entity
+	return {
+		name,
+		...(field === undefined ? {} : { field: cloneFieldPath(field) }),
+		value: cloneUnknown(value),
+		provenance: { ...provenance },
+		confidence,
+		...(span === undefined ? {} : { span: { ...span } }),
+	}
+}
+
+/**
+ * Clones one audited field, keeping a value the host cannot clone by reference.
+ *
+ * @param record - The audited field
+ * @returns A copy that shares no mutable object with it
+ *
+ * @example
+ * ```ts
+ * import { cloneFieldRecord } from '@orkestrel/interpret'
+ *
+ * const handler = (): number => 1
+ * cloneFieldRecord({
+ * 	field: 'seat',
+ * 	value: handler,
+ * 	provenance: { category: 'extracted' },
+ * 	confidence: 1,
+ * }).value === handler // true
+ * ```
+ */
+export function cloneFieldRecord(record: FieldRecord): FieldRecord {
+	const copy = attempt((): FieldRecord => structuredClone(record))
+	if (isSuccess(copy)) return copy.value
+	const { field, entity, value, provenance, confidence } = record
+	return {
+		field: cloneFieldPath(field),
+		...(entity === undefined ? {} : { entity }),
+		value: cloneUnknown(value),
+		provenance: { ...provenance },
+		confidence,
+	}
+}
+
+/**
+ * Clones a subject, keeping a value the host cannot clone by reference.
+ *
+ * @param subject - The subject
+ * @returns A copy that shares no mutable object with it
+ *
+ * @example
+ * ```ts
+ * import { cloneSubject } from '@orkestrel/interpret'
+ *
+ * const handler = (): number => 1
+ * cloneSubject({ seat: { pick: handler } }).seat // { pick: handler }, in a new record
+ * ```
+ */
+export function cloneSubject(subject: Subject): Subject {
+	const copy = attempt((): Subject => structuredClone(subject))
+	if (isSuccess(copy)) return copy.value
+	const seen = new WeakMap<object, unknown>()
+	const held: Record<string, unknown> = {}
+	for (const [key, value] of Object.entries(subject)) {
+		Object.defineProperty(held, key, {
+			value: cloneUnknown(value, seen),
+			enumerable: true,
+			writable: true,
+			configurable: true,
+		})
+	}
+	return held
+}
+
+/**
+ * Clones one stage record, keeping a value the host cannot clone by reference.
+ *
+ * @param record - The stage record
+ * @returns A copy that shares no mutable object with it
+ *
+ * @example
+ * ```ts
+ * import { cloneStageRecord } from '@orkestrel/interpret'
+ *
+ * cloneStageRecord({ stage: 'extract', input: 'text', output: [1], failed: false })
+ * // { stage: 'extract', input: 'text', output: [1], failed: false }
+ * ```
+ */
+export function cloneStageRecord(record: StageRecord): StageRecord {
+	const copy = attempt((): StageRecord => structuredClone(record))
+	if (isSuccess(copy)) return copy.value
+	const { stage, input, output, failed, error } = record
+	return {
+		stage,
+		input: cloneUnknown(input),
+		output: cloneUnknown(output),
+		failed,
+		...(error === undefined ? {} : { error }),
+	}
+}
+
+/**
+ * Clones an interpretation, keeping a value the host cannot clone by reference.
+ *
+ * @remarks
+ * Every field that holds a value of any type (an entity, an audited field, the subject, and a
+ * stage's input and output) is cloned through its own helper, and every other field through
+ * `cloneUnknown`.
+ *
+ * @param interpretation - The interpretation
+ * @returns A copy that shares no mutable object with it
+ *
+ * @example
+ * ```ts
+ * import { cloneInterpretation } from '@orkestrel/interpret'
+ * import type { Interpretation } from '@orkestrel/interpret'
+ *
+ * declare const result: Interpretation
+ * cloneInterpretation(result).digest === result.digest // true
+ * ```
+ */
+export function cloneInterpretation(interpretation: Interpretation): Interpretation {
+	const copy = attempt((): Interpretation => structuredClone(interpretation))
+	if (isSuccess(copy)) return copy.value
+	const { entities, mappings, subject, stages, ...plain } = interpretation
+	const seen = new WeakMap<object, unknown>()
+	const held: Interpretation = {
+		...interpretation,
+		entities: entities.map(cloneEntity),
+		mappings: mappings.map(cloneFieldRecord),
+		stages: stages.map(cloneStageRecord),
+		...(subject === undefined ? {} : { subject: cloneSubject(subject) }),
+	}
+	for (const [key, value] of Object.entries(plain)) {
+		Reflect.set(held, key, cloneUnknown(value, seen))
+	}
+	return held
+}
+
+/**
+ * Clones a versioned record, keeping a value the host cannot clone by reference.
+ *
+ * @param record - The record
+ * @returns A copy that shares no mutable object with it
+ *
+ * @example
+ * ```ts
+ * import { cloneRecordStamp } from '@orkestrel/interpret'
+ *
+ * cloneRecordStamp({ id: 'a', version: 1, hash: 'h' }) // { id: 'a', version: 1, hash: 'h' }
+ * ```
+ */
+export function cloneRecordStamp<TRecord extends RecordStamp>(record: TRecord): TRecord {
+	const copy = attempt((): TRecord => structuredClone(record))
+	if (isSuccess(copy)) return copy.value
+	const held: TRecord = { ...record }
+	for (const [key, value] of Object.entries(record)) Reflect.set(held, key, cloneUnknown(value))
+	return held
 }
 
 /**

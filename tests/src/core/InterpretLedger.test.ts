@@ -1,4 +1,4 @@
-import { numberShape, objectShape } from '@orkestrel/contract'
+import { isRecord, numberShape, objectShape } from '@orkestrel/contract'
 import {
 	createQuantitativeDefinition,
 	createFactorGroup,
@@ -192,6 +192,69 @@ describe('InterpretLedger', () => {
 		const [first] = ledger.select(recipe)
 		Reflect.apply(Array.prototype.push, requireValue(first).value, ['d'])
 		expect(ledger.select(recipe).map((entity) => entity.value)).toEqual([['a', 'b']])
+	})
+
+	it('carries a function by identity and copies the container that holds it', () => {
+		const ledger = createInterpretLedger()
+		const recipe = buildInterpretRecipe({
+			id: 'handlers',
+			domain: 'handling',
+			mappings: [
+				{ entity: 'handler', aliases: [], field: 'handler' },
+				{ entity: 'bundle', aliases: [], field: 'bundle' },
+			],
+		})
+		const bundle = { callback: Number, tags: ['x'] }
+		ledger.record(
+			buildInterpretation({
+				recipe: 'handlers',
+				intent: { action: 'calculate', domain: 'handling', confidence: 1 },
+				entities: [
+					{ name: 'handler', value: Number, provenance: { category: 'extracted' }, confidence: 1 },
+					{ name: 'bundle', value: bundle, provenance: { category: 'extracted' }, confidence: 1 },
+				],
+			}),
+		)
+		bundle.tags.push('y')
+		const selected = ledger.select(recipe)
+		expect(selected.map((entity) => entity.name)).toEqual(['handler', 'bundle'])
+		expect(requireValue(selected[0]).value).toBe(Number)
+		const carried = requireValue(selected[1]).value
+		expect(isRecord(carried) && carried.callback).toBe(Number)
+		expect(isRecord(carried) && carried.tags).toEqual(['x'])
+		expect(carried).not.toBe(bundle)
+		if (!isRecord(carried)) throw new Error('Expected carried record')
+		Reflect.set(carried, 'extra', true)
+		const again = requireValue(ledger.select(recipe)[1]).value
+		expect(isRecord(again) && again.extra).toBeUndefined()
+	})
+
+	it('snapshots a function-valued entity to JSON and restores it by identity', () => {
+		const ledger = createInterpretLedger()
+		const recipe = buildInterpretRecipe({
+			id: 'handlers',
+			domain: 'handling',
+			mappings: [{ entity: 'handler', aliases: [], field: 'handler' }],
+		})
+		const token = Symbol('k')
+		ledger.record(
+			buildInterpretation({
+				recipe: 'handlers',
+				intent: { action: 'calculate', domain: 'handling', confidence: 1 },
+				entities: [
+					{ name: 'handler', value: Number, provenance: { category: 'extracted' }, confidence: 1 },
+					{ name: 'token', value: token, provenance: { category: 'proposed' }, confidence: 1 },
+				],
+			}),
+		)
+		const snapshot = ledger.snapshot()
+		expect(() => JSON.stringify(snapshot)).not.toThrow()
+		const restored = createInterpretLedger({ snapshot })
+		expect(restored.count).toBe(ledger.count)
+		const selected = restored.select(recipe)
+		expect(selected.map((entity) => entity.value)).toEqual([Number, token])
+		expect(requireValue(selected[0]).value).toBe(Number)
+		expect(requireValue(selected[1]).value).toBe(token)
 	})
 
 	it('holds its own copy of a proposed entity field path, so a caller changing either one changes nothing', () => {

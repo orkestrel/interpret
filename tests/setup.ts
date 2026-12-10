@@ -1316,6 +1316,47 @@ export function buildInterpretation(overrides?: Partial<Interpretation>): Interp
 	}
 }
 
+/** Names the symbol the uncloneable-interpretation fixture holds as an entity and a subject value. */
+export const UNCLONEABLE_TOKEN: unique symbol = Symbol('k')
+
+/**
+ * Builds an {@link Interpretation} whose entity and subject values the host clone refuses: a
+ * function, a symbol, and a container holding both.
+ *
+ * @returns The built interpretation
+ */
+export function buildUncloneableInterpretation(): Interpretation {
+	return buildInterpretation({
+		entities: [
+			{ name: 'handler', value: Number, provenance: { category: 'extracted' }, confidence: 1 },
+			{
+				name: 'token',
+				value: UNCLONEABLE_TOKEN,
+				provenance: { category: 'extracted' },
+				confidence: 1,
+			},
+			{
+				name: 'nested',
+				value: { callback: Number, list: ['a'] },
+				provenance: { category: 'extracted' },
+				confidence: 1,
+			},
+		],
+		subject: { age: 25, pick: Number, inner: { token: UNCLONEABLE_TOKEN, list: ['s'] } },
+	})
+}
+
+/**
+ * Reads the value of the entity a name picks out.
+ *
+ * @param entities - The entities to search
+ * @param name - The entity's name
+ * @returns The value, or `undefined` when no entity bears the name
+ */
+export function readEntityValue(entities: readonly Entity[], name: string): unknown {
+	return entities.find((entity) => entity.name === name)?.value
+}
+
 /**
  * Seeds a REAL {@link InterpretContext} with `previous` — one `.add(...)` call per
  * given {@link Interpretation}, through the class's own public API — the canonical

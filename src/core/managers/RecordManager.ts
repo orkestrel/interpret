@@ -11,7 +11,7 @@ import type {
 import { isString, pickDefined } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
 import { InterpretError } from '../errors.js'
-import { digestValue, resolveRecordManagerOptions } from '../helpers.js'
+import { cloneRecordStamp, digestValue, resolveRecordManagerOptions } from '../helpers.js'
 
 /**
  * Implements the shared registry engine behind every record manager in this module — it
@@ -79,7 +79,7 @@ export class RecordManager<TValue, TRecord extends RecordStamp> implements Recor
 				)
 			}
 			for (const record of resolved.snapshot.records) {
-				const cloned = structuredClone(record)
+				const cloned = cloneRecordStamp(record)
 				this.#records.set(cloned.id, cloned)
 				this.#index(cloned)
 			}
@@ -103,24 +103,24 @@ export class RecordManager<TValue, TRecord extends RecordStamp> implements Recor
 	record(id: string): TRecord | undefined {
 		this.#ensureAlive()
 		const held = this.#records.get(id)
-		return held === undefined ? undefined : structuredClone(held)
+		return held === undefined ? undefined : cloneRecordStamp(held)
 	}
 
 	records(): readonly TRecord[] {
 		this.#ensureAlive()
-		return structuredClone([...this.#records.values()])
+		return [...this.#records.values()].map(cloneRecordStamp)
 	}
 
 	locate(hash: string): readonly TRecord[] {
 		this.#ensureAlive()
-		return structuredClone([...(this.#hashes.get(hash)?.values() ?? [])])
+		return [...(this.#hashes.get(hash)?.values() ?? [])].map(cloneRecordStamp)
 	}
 
 	snapshot(): RecordSnapshot<TRecord> {
 		this.#ensureAlive()
 		return {
 			entity: this.#entity,
-			records: structuredClone([...this.#records.values()]),
+			records: [...this.#records.values()].map(cloneRecordStamp),
 		}
 	}
 
@@ -131,11 +131,11 @@ export class RecordManager<TValue, TRecord extends RecordStamp> implements Recor
 		const version =
 			existing === undefined ? 1 : existing.hash === hash ? existing.version : existing.version + 1
 		if (existing !== undefined && existing.hash !== hash) this.#unindex(existing)
-		const held = structuredClone(build({ id, version, hash }, value))
+		const held = cloneRecordStamp(build({ id, version, hash }, value))
 		this.#records.set(id, held)
 		this.#index(held)
 		this.#emitter.emit('add', id)
-		return structuredClone(held)
+		return cloneRecordStamp(held)
 	}
 
 	// Array overload first; the batch form is all-or-nothing.
