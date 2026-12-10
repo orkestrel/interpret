@@ -46,7 +46,7 @@ export class Normalizer implements NormalizerInterface {
 			readonly from: string
 			readonly to: string
 			readonly singlePattern: RegExp
-			readonly globalSource: string
+			readonly globalPattern: RegExp
 		}>
 		readonly byKey: ReadonlyMap<
 			string,
@@ -65,7 +65,7 @@ export class Normalizer implements NormalizerInterface {
 			readonly from: string
 			readonly to: string
 			readonly singlePattern: RegExp
-			readonly globalSource: string
+			readonly globalPattern: RegExp
 		}>
 		readonly byKey: ReadonlyMap<
 			string,
@@ -84,7 +84,7 @@ export class Normalizer implements NormalizerInterface {
 			readonly from: string
 			readonly to: string
 			readonly singlePattern: RegExp
-			readonly globalSource: string
+			readonly globalPattern: RegExp
 		}>
 		readonly byKey: ReadonlyMap<
 			string,
@@ -136,7 +136,7 @@ export class Normalizer implements NormalizerInterface {
 			readonly from: string
 			readonly to: string
 			readonly singlePattern: RegExp
-			readonly globalSource: string
+			readonly globalPattern: RegExp
 		}>
 		readonly byKey: ReadonlyMap<
 			string,
@@ -155,7 +155,7 @@ export class Normalizer implements NormalizerInterface {
 			readonly from: string
 			readonly to: string
 			readonly singlePattern: RegExp
-			readonly globalSource: string
+			readonly globalPattern: RegExp
 		}> = []
 		const partGroups: Array<readonly string[]> = []
 		const byKey = new Map<
@@ -174,7 +174,8 @@ export class Normalizer implements NormalizerInterface {
 			const to = pair[1]
 			const source = `\\b${escapeRegExp(from).replace(/['\u2019]/g, "['\\u2019]")}\\b`
 			const singlePattern = new RegExp(source, 'i')
-			entries.push({ index, from, to, singlePattern, globalSource: source })
+			// `globalPattern` is global-flagged and shared by every call: read it only through `matchAll`, which copies it.
+			entries.push({ index, from, to, singlePattern, globalPattern: new RegExp(source, 'gi') })
 			sources.push(source)
 			const canonical = from.replace(/\u2019/g, "'").toLowerCase()
 			partGroups.push(canonical.split("'"))
@@ -254,7 +255,7 @@ export class Normalizer implements NormalizerInterface {
 				readonly from: string
 				readonly to: string
 				readonly singlePattern: RegExp
-				readonly globalSource: string
+				readonly globalPattern: RegExp
 			}>
 			readonly byKey: ReadonlyMap<
 				string,
@@ -321,13 +322,12 @@ export class Normalizer implements NormalizerInterface {
 			(state, entry) => {
 				if (!entry.singlePattern.test(state.text)) return state
 				changes.push({ from: entry.from, to: entry.to })
-				const globalPattern = new RegExp(entry.globalSource, 'gi')
 				const ranges: Array<{
 					readonly start: number
 					readonly end: number
 					readonly replacement: string
 				}> = []
-				for (const match of state.text.matchAll(globalPattern)) {
+				for (const match of state.text.matchAll(entry.globalPattern)) {
 					ranges.push({
 						start: match.index,
 						end: match.index + match[0].length,

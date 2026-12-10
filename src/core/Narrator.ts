@@ -257,6 +257,10 @@ import {
  * ```
  */
 export class Narrator implements NarratorInterface {
+	static readonly #AFTER_GAP_RE = new RegExp(
+		`^\\s*(?:(?:of|from)\\s+)?(?:(?:the|a|an)\\s+)?(?:${READBACK_CURRENCY_PREFIX})?\\s*$`,
+		'i',
+	)
 	static readonly #WORD_TOKEN_RE = /[\p{L}\p{N}]+/gu
 	static readonly #NON_ASCII_RE = /[^\u0020-\u007e\r\n\t]/
 	static readonly #NUMBER_OR_WORD_RE =
@@ -5226,11 +5230,7 @@ export class Narrator implements NarratorInterface {
 					)
 					if (afterNumber === undefined) return false
 					const gapToAfter = normalized.slice(absEnd, afterNumber.start)
-					const afterGapPattern = new RegExp(
-						`^\\s*(?:(?:of|from)\\s+)?(?:(?:the|a|an)\\s+)?(?:${READBACK_CURRENCY_PREFIX})?\\s*$`,
-						'i',
-					)
-					if (!afterGapPattern.test(gapToAfter)) {
+					if (!Narrator.#AFTER_GAP_RE.test(gapToAfter)) {
 						return false
 					}
 					if (/^\s*listed\b/i.test(normalized.slice(afterNumber.end))) return false

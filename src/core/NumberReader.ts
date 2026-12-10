@@ -47,6 +47,8 @@ import { ReaderToken } from './ReaderToken.js'
  * ```
  */
 export class NumberReader implements NumberReaderInterface {
+	static readonly #STICKY_CACHE = new WeakMap<RegExp, RegExp>()
+
 	// A scanner's cursors: pass, checked nonspace boundary, closing wrapper, unit absorption, and cardinal.
 	#at = 0
 	#boundary = 0
@@ -1274,7 +1276,9 @@ export class NumberReader implements NumberReaderInterface {
 	}
 
 	#shapeAt(shape: RegExp, source: string, index: number): string | undefined {
-		const sticky = new RegExp(shape.source, shape.flags)
+		const cached = NumberReader.#STICKY_CACHE.get(shape)
+		const sticky = cached ?? new RegExp(shape.source, shape.flags)
+		if (cached === undefined) NumberReader.#STICKY_CACHE.set(shape, sticky)
 		sticky.lastIndex = index
 		return sticky.exec(source)?.[0]
 	}

@@ -1598,6 +1598,47 @@ export const ADMITTED_CLAIMS = Object.freeze([
 	['value 25, now', [25]],
 ] as const)
 
+/** Holds readings whose gap is a lone space unit of each class the whitespace test must know. */
+export const SPACED_READINGS: readonly string[] = Object.freeze([
+	'age 25',
+	'age\t25',
+	'age\u000b25',
+	'age\u000c25',
+	`age${String.fromCharCode(0x00a0)}25`,
+	`age${String.fromCharCode(0x2003)}25`,
+	`age${String.fromCharCode(0x3000, 0x3000)}25`,
+	`age${String.fromCharCode(0xfeff)}25`,
+	'age   25 and the 3',
+	'',
+])
+
+/** Holds a short text whose lone `#` between the anchor and the number is neither a space nor an allowed word. */
+export const BLOCKED_READING = 'age # 25'
+
+/** Holds a clean reading with spaces at offsets 3 to 5, for a call nested in the blocked reading's compile. */
+export const NESTED_READING = 'age   25'
+
+/** Holds readings whose gap is 34 units of one non-ASCII space, past the compiler's 32-unit fallback slice. */
+export const WIDE_GAP_READINGS: readonly string[] = Object.freeze(
+	[0x00a0, 0x2003, 0x3000].map((code) => `age${String.fromCharCode(code).repeat(34)}25`),
+)
+
+/** Holds a text longer than every spaced reading, so a reused compiler meets a shorter text after it. */
+export const SPACED_LONG_TEXT: string = Object.freeze([
+	'the age is 25 and the score is 720 with an income of 120000 at the rate of 6%',
+	'a note: 1 = one, 2 = two, 3 = three, then 4 of the 5 are at the 6',
+]).join(`${String.fromCharCode(0x00a0)}\n`)
+
+/** Holds readings that exercise the currency, digit, and word shapes at the start and middle of a text. */
+export const STICKY_READINGS: readonly string[] = Object.freeze([
+	'$75k at 6%',
+	'USD 1,200 and €50 then £.25',
+	'twelve thousand five hundred',
+	"it's three o'clock at 3.5",
+	'.5 and $.25 and US$3',
+	'age 25',
+])
+
 /** Supplies a callable error context. */
 export function createCallableInterpretContext(): (() => void) & { readonly id: string } {
 	return Object.assign(() => {}, { id: 'context' })

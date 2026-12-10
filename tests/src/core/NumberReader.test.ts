@@ -2,12 +2,34 @@ import {
 	scanNumbers,
 	readNumbersContract,
 	INTERPRET_TEXT_LIMIT,
+	READER_SHAPES,
 	InterpretError,
 	isInterpretError,
 } from '@src/core'
 import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
-import { ADMITTED_NUMBERS, UNDECLARED_TOKENS, WHOLE_NUMBER_FORMS } from '../../setup.js'
+import {
+	ADMITTED_NUMBERS,
+	STICKY_READINGS,
+	UNDECLARED_TOKENS,
+	WHOLE_NUMBER_FORMS,
+} from '../../setup.js'
+
+describe('scanNumbers — shared reader shapes', () => {
+	it.each(STICKY_READINGS)(
+		'reads %s the same on every scan and leaves the shapes at rest',
+		(text) => {
+			const first = scanNumbers(text)
+			scanNumbers(STICKY_READINGS.join(' '))
+			expect(scanNumbers(text)).toEqual(first)
+			expect(
+				[READER_SHAPES.currency, READER_SHAPES.digit, READER_SHAPES.word].map(
+					(shape) => shape.lastIndex,
+				),
+			).toEqual([0, 0, 0])
+		},
+	)
+})
 
 describe('scanNumbers — declared digit tokens', () => {
 	it('enforces the published UTF-16 text limit at the reader', () => {

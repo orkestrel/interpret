@@ -103,7 +103,18 @@ export class EntityCompiler implements EntityCompilerInterface {
 		CLAUSE_BREAK_PATTERN.source,
 		CLAUSE_BREAK_PATTERN.flags,
 	)
+	// Global-flagged and shared: read it only through `matchAll`, which copies it, never `test` or `exec`.
 	static readonly #NEGATION_RE = new RegExp(NEGATION_PATTERN.source, NEGATION_PATTERN.flags)
+	static readonly #VALUE_NEGATION_RE = new RegExp(NEGATION_PATTERN.source, 'iu')
+	static readonly #BOUND_CANONICAL = canonicalize(quantityBoundShape)
+	static readonly #NON_ASCII_SPACE_RE = /\s/
+	// Grow-only scratch shared by every instance. `execute` claims it through `#scratchBusy`; a call
+	// that runs while another holds it, reached from caller code such as an accessor on an input,
+	// allocates local buffers instead. No result holds a view of the scratch.
+	static #scratchBusy = false
+	static #badPrefixScratch: Int32Array = new Int32Array(0)
+	static #articlePrefixScratch: Int32Array = new Int32Array(0)
+	static #nextNonSpaceScratch: Int32Array = new Int32Array(0)
 	static readonly #INLINE_BULLET_RE = /(?:^|\s)([-*•]\s+)(?=\S)/g
 	static readonly #LEADING_NEGATION_RE = /^(?:not|never|no|neither|nor|cannot|without)\s+/i
 	static readonly #CORRECTION_CUE_PATTERNS: readonly RegExp[] = Object.freeze(
@@ -188,19 +199,34 @@ export class EntityCompiler implements EntityCompilerInterface {
 		text: string,
 		shape: ContractShape,
 	): EntityCompilation {
+		const owned = !EntityCompiler.#scratchBusy
+		EntityCompiler.#scratchBusy = true
+		try {
+			return this.#execute(numbers, mappings, text, shape, owned)
+		} finally {
+			if (owned) EntityCompiler.#scratchBusy = false
+		}
+	}
+
+	#execute(
+		numbers: readonly ReadNumber[],
+		mappings: readonly EntityRule[],
+		text: string,
+		shape: ContractShape,
+		owned: boolean,
+	): EntityCompilation {
 		this.#reset()
 		if (mappings.length === 0) return this.#finish(numbers)
 		const plan = this.#getPlan(mappings)
 		this.#declaredReferences = plan.declaredReferences
 		const { valuePlans, numericMappings, numericMatchers, hasMeasured, heads, tailWindow } = plan
 		if (numbers.length === 0 && valuePlans.length === 0) return this.#finish(numbers)
-		const boundCanonical = canonicalize(quantityBoundShape)
 		for (const mapping of mappings) {
 			const found = findFieldShape(shape, mapping.field)
 			if (
 				found.declared &&
 				found.shape !== undefined &&
-				canonicalize(found.shape) === boundCanonical
+				canonicalize(found.shape) === EntityCompiler.#BOUND_CANONICAL
 			) {
 				this.#boundShapes.add(mapping)
 			}
@@ -208,44 +234,40 @@ export class EntityCompiler implements EntityCompilerInterface {
 		if (valuePlans.length > 0) this.#compileValues(valuePlans, text, shape, numbers)
 		if (numbers.length === 0 || numericMappings.length === 0) return this.#finish(numbers)
 		const textLength = text.length
-		const allowed = new Uint8Array(textLength)
+		const size = textLength + 1
+		// The call that owns the scratch views exactly [0, size) of it, so no read passes the text's
+		// end; a nested call gets fresh zeroed buffers and leaves the shared scratch untouched.
+		const { badPrefix, articlePrefix, nextNonSpace } = EntityCompiler.#borrow(owned, size)
+		// Marks sit at pos + 1 until the single forward pass folds them into running counts.
+		badPrefix.fill(0)
 		for (let pos = 0; pos < textLength; pos += 1) {
 			const code = text.charCodeAt(pos)
-			if (
-				code === 61 ||
-				code === 58 ||
-				code === 32 ||
-				code === 9 ||
-				code === 10 ||
-				code === 13 ||
-				/\s/.test(text.charAt(pos))
-			) {
-				allowed[pos] = 1
+			if (code === 61 || code === 58 || EntityCompiler.#isWhitespaceAt(text, pos, code)) {
+				badPrefix[pos + 1] = 1
 			}
 		}
 		for (const found of text.matchAll(EntityCompiler.#ALLOWED_WORD_RE)) {
 			const end = Math.min(textLength, found.index + found[0].length)
-			for (let pos = found.index; pos < end; pos += 1) allowed[pos] = 1
+			for (let pos = found.index; pos < end; pos += 1) badPrefix[pos + 1] = 1
 		}
-		const badPrefix = new Int32Array(textLength + 1)
 		for (let pos = 0; pos < textLength; pos += 1) {
-			badPrefix[pos + 1] = (badPrefix[pos] ?? 0) + (allowed[pos] === 1 ? 0 : 1)
+			badPrefix[pos + 1] = (badPrefix[pos] ?? 0) + (badPrefix[pos + 1] === 1 ? 0 : 1)
 		}
-		const articleMarks = new Uint8Array(textLength)
+		articlePrefix.fill(0)
 		for (const found of text.matchAll(EntityCompiler.#ARTICLE_RE)) {
 			const end = Math.min(textLength, found.index + found[0].length)
-			for (let pos = found.index; pos < end; pos += 1) articleMarks[pos] = 1
+			for (let pos = found.index; pos < end; pos += 1) articlePrefix[pos + 1] = 1
 		}
-		const articlePrefix = new Int32Array(textLength + 1)
 		for (let pos = 0; pos < textLength; pos += 1) {
-			articlePrefix[pos + 1] = (articlePrefix[pos] ?? 0) + (articleMarks[pos] ?? 0)
+			articlePrefix[pos + 1] = (articlePrefix[pos] ?? 0) + (articlePrefix[pos + 1] ?? 0)
 		}
 		this.#badPrefix = badPrefix
 		this.#articlePrefix = articlePrefix
-		const nextNonSpace = new Int32Array(textLength + 1)
 		nextNonSpace[textLength] = textLength
 		for (let pos = textLength - 1; pos >= 0; pos -= 1) {
-			nextNonSpace[pos] = /\s/.test(text.charAt(pos)) ? (nextNonSpace[pos + 1] ?? textLength) : pos
+			nextNonSpace[pos] = EntityCompiler.#isWhitespaceAt(text, pos, text.charCodeAt(pos))
+				? (nextNonSpace[pos + 1] ?? textLength)
+				: pos
 		}
 		const tokens = tokenize(text)
 		const spans = numbers
@@ -1124,6 +1146,48 @@ export class EntityCompiler implements EntityCompilerInterface {
 		}
 	}
 
+	// Hands out `size` entries of each buffer: views of the grown shared scratch for its owner, else fresh ones.
+	static #borrow(
+		owned: boolean,
+		size: number,
+	): { badPrefix: Int32Array; articlePrefix: Int32Array; nextNonSpace: Int32Array } {
+		if (!owned) {
+			return {
+				badPrefix: new Int32Array(size),
+				articlePrefix: new Int32Array(size),
+				nextNonSpace: new Int32Array(size),
+			}
+		}
+		EntityCompiler.#badPrefixScratch = EntityCompiler.#grow(EntityCompiler.#badPrefixScratch, size)
+		EntityCompiler.#articlePrefixScratch = EntityCompiler.#grow(
+			EntityCompiler.#articlePrefixScratch,
+			size,
+		)
+		EntityCompiler.#nextNonSpaceScratch = EntityCompiler.#grow(
+			EntityCompiler.#nextNonSpaceScratch,
+			size,
+		)
+		return {
+			badPrefix: EntityCompiler.#badPrefixScratch.subarray(0, size),
+			articlePrefix: EntityCompiler.#articlePrefixScratch.subarray(0, size),
+			nextNonSpace: EntityCompiler.#nextNonSpaceScratch.subarray(0, size),
+		}
+	}
+
+	// Returns the buffer when it holds `size` entries, else a larger zeroed one; contents are never trusted.
+	static #grow(buffer: Int32Array, size: number): Int32Array {
+		return buffer.length >= size ? buffer : new Int32Array(size)
+	}
+
+	// Space test by UTF-16 unit: ASCII by code, every other unit by the `\s` class.
+	static #isWhitespaceAt(text: string, pos: number, code: number): boolean {
+		if (code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12) {
+			return true
+		}
+		if (code < 128) return false
+		return EntityCompiler.#NON_ASCII_SPACE_RE.test(text.charAt(pos))
+	}
+
 	// Empties every per-call collection and cursor, so a call never reads an earlier call's state.
 	#reset(): void {
 		this.#boundary = Infinity
@@ -1487,7 +1551,7 @@ export class EntityCompiler implements EntityCompilerInterface {
 						const lookbackStart = Math.max(sub.start, relStart - 64)
 						const localPrefix = rawClause.slice(lookbackStart, relStart)
 						const lastThree = localPrefix.trim().split(/\s+/).slice(-3).join(' ')
-						const negated = new RegExp(NEGATION_PATTERN.source, 'iu').test(lastThree)
+						const negated = EntityCompiler.#VALUE_NEGATION_RE.test(lastThree)
 						takenMask.fill(1, relStart, relEnd)
 						const absStart = clauseStart + relStart
 						const absEnd = clauseStart + relEnd
