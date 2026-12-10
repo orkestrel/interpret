@@ -2817,6 +2817,85 @@ describe('Interpret — the numbers a text is scanned with', () => {
 		interpret.destroy()
 	})
 
+	describe('a continued turn', () => {
+		const offset = buildInterpretRecipe({
+			id: 'drift',
+			domain: 'drift',
+			mappings: [{ entity: 'offset', aliases: [], field: 'offset' }],
+			shape: objectShape({ offset: numberShape() }),
+			definition: createLogicalDefinition('drift', 'Drift', []),
+		})
+		const SOURCES = [
+			{ source: 'a turn', turn: SIGNED, recipe: undefined, orchestrator: undefined },
+			{ source: 'a recipe', turn: undefined, recipe: SIGNED, orchestrator: undefined },
+			{ source: 'the orchestrator', turn: undefined, recipe: undefined, orchestrator: SIGNED },
+		]
+
+		it.each(SOURCES)(
+			'reads a verbal revision with the scan of $source and records it',
+			({ turn, recipe, orchestrator }) => {
+				const interpret = new Interpret({
+					recipes: [{ ...offset, ...(recipe === undefined ? {} : { numbers: recipe }) }],
+					extractor: createExtractor(vocabulary),
+					...(orchestrator === undefined ? {} : { numbers: orchestrator }),
+				})
+				const options = turn === undefined ? undefined : { numbers: turn }
+				const first = interpret.interpret('calculate drift offset -0.8 m', options)
+				expect(first.subject).toEqual({ offset: -0.8 })
+				const revised = interpret.interpret('actually change offset to -0.4 m', {
+					previous: first,
+					...options,
+				})
+				expect(revised.subject).toEqual({ offset: -0.4 })
+				expect(revised.entities.find((entity) => entity.name === 'offset')?.provenance).toEqual({
+					category: 'extracted',
+					detail: 'revision',
+				})
+				expect(revised.numbers).toEqual(SIGNED)
+				interpret.destroy()
+			},
+		)
+
+		it.each(SOURCES)(
+			'reads an open-turn reply with the scan of $source and records it',
+			({ turn, recipe, orchestrator }) => {
+				const interpret = new Interpret({
+					recipes: [{ ...offset, ...(recipe === undefined ? {} : { numbers: recipe }) }],
+					extractor: createExtractor(vocabulary),
+					...(orchestrator === undefined ? {} : { numbers: orchestrator }),
+				})
+				const options = turn === undefined ? undefined : { numbers: turn }
+				const open = interpret.interpret('calculate drift', options)
+				expect(open.subject).toBeUndefined()
+				const reply = interpret.interpret('offset -0.4 m', { previous: open, ...options })
+				expect(reply.subject).toEqual({ offset: -0.4 })
+				expect(reply.numbers).toEqual(SIGNED)
+				interpret.destroy()
+			},
+		)
+
+		it('reuses the occurrences of the extractor it built, on a stated turn and on a continued one', () => {
+			const loan = buildLoanRecipe({
+				intents: ['check'],
+				keywords: ['loan'],
+				mappings: [{ entity: 'amount', aliases: [], field: 'amount' }],
+				computations: [],
+				definition: createSymbolicDefinition('loan', 'Loan', []),
+				shape: objectShape({ amount: numberShape() }),
+			})
+			const interpret = new Interpret({ recipes: [loan], numbers: SIGNED })
+			const stated = interpret.interpret('check loan amount -0.8 m')
+			expect(stated.subject).toEqual({ amount: -0.8 })
+			expect(stated.numbers).toEqual(SIGNED)
+			const open = interpret.interpret('check loan')
+			expect(open.subject).toBeUndefined()
+			const continued = interpret.interpret('amount -0.4 m', { previous: open })
+			expect(continued.subject).toEqual({ amount: -0.4 })
+			expect(continued.numbers).toEqual(SIGNED)
+			interpret.destroy()
+		})
+	})
+
 	it('refuses numbers no scan accepts, on the orchestrator and on a turn', () => {
 		const orchestrator = captureError(() => new Interpret({ numbers: { units: ['m2'] } }))
 		expect(isInterpretError(orchestrator) && orchestrator.code).toBe('OPTIONS')

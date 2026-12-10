@@ -147,15 +147,21 @@ manager.destroy()
 | `AggregateGroup`          | interface | `{ key, count, sums }`                                                                                                                                                                                                                                                                                                                                                                        | Describes one batch aggregate partition.                                                               |
 | `Tally`                   | interface | `{ count, sums }`                                                                                                                                                                                                                                                                                                                                                                             | Describes a status tally — a count plus summed aggregate fields.                                       |
 | `ProgramDefinition`       | interface | `{ id, name, description?, qualification, rating?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                                     | Describes a pure authored program definition.                                                          |
+| `ProgramExtension`        | interface | `{ id?, name?, description?, qualification?, rating?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                                  | Carries optional overrides merged over a `ProgramDefinition`.                                          |
 | `ProgramResult`           | interface | `{ id, name, eligibility, status, disposition?, qualification, rating?, determinations, success, trace, refusals, faults, repairs, defaulted }`                                                                                                                                                                                                                                               | Describes one subject's complete program outcome.                                                      |
 | `AggregateSummary`        | interface | `{ id, name, determinations, groups, tallies, count, sums, success, trace, refusals, faults, repairs, defaulted }`                                                                                                                                                                                                                                                                            | Describes a batch program summary across every subject without retaining per-subject results.          |
+| `ProgramBatchOptions`     | interface | `{ trace?, results? }`                                                                                                                                                                                                                                                                                                                                                                        | Describes the options for the `ProgramBatch` constructor.                                              |
+| `ProgramBatchSlot`        | interface | `{ admission, projection }`                                                                                                                                                                                                                                                                                                                                                                   | Describes one prepared batch slot, consumed once by `ProgramBatchInterface.take`.                      |
+| `ProgramBatchGate`        | interface | `{ determinations, refusals, resolved, trace }`                                                                                                                                                                                                                                                                                                                                               | Describes the batch-level gate outcome folded into `ProgramBatchInterface.summary`.                    |
+| `ProgramBatchInterface`   | interface | `{ count, advance(), whole, sums(), groups(), results(), prepare(), take(), record(), summary() }`                                                                                                                                                                                                                                                                                            | Defines the per-call accumulator of one batch or stream execution on a compiled program.               |
 | `AggregateResult`         | interface | `{ subjects }`                                                                                                                                                                                                                                                                                                                                                                                | Describes a batch program outcome across every subject.                                                |
 | `ProgramEventMap`         | type      | `{ readonly qualify: readonly [result: QualificationResult]; readonly rate: readonly [result: RatingResult]; readonly determine: readonly [result: Determination]; readonly decide: readonly [disposition: Disposition, result: ProgramResult]; readonly execute: readonly [result: ProgramResult]; readonly aggregate: readonly [result: AggregateResult]; readonly destroy: readonly []; }` | Describes the push observation surface of a `ProgramInterface`.                                        |
 | `ProgramOptions`          | interface | `{ qualifier?, rater?, engine?, validate?, trace?, on?, error? }`                                                                                                                                                                                                                                                                                                                             | Describes the options for `createProgram` / the `Program` constructor.                                 |
 | `ProgramInterface`        | interface | `{ id, name, definition, emitter, execute(), stream(), validate(), destroy() }`                                                                                                                                                                                                                                                                                                               | Defines one compiled program that composes one qualifier and one rater over a shared reason engine.    |
 | `ProgramManagerEventMap`  | type      | `{ readonly add: readonly [id: string]; readonly remove: readonly [id: string]; readonly destroy: readonly []; }`                                                                                                                                                                                                                                                                             | Describes the push observation surface of a `ProgramManagerInterface`.                                 |
-| `ProgramManagerOptions`   | interface | `{ qualifier?, rater?, engine?, programs?, validate?, trace?, on?, error? }`                                                                                                                                                                                                                                                                                                                  | Describes the options for `createProgramManager` / the `ProgramManager` constructor.                   |
-| `ProgramManagerInterface` | interface | `{ emitter, count, has(), program(), programs(), add(), remove(), destroy() }`                                                                                                                                                                                                                                                                                                                | Defines an ordered manager over compiled programs, sharing one qualifier and rater.                    |
+| `ProgramManagerSnapshot`  | interface | `{ programs, validate, trace }`                                                                                                                                                                                                                                                                                                                                                               | Describes a serializable snapshot of a `ProgramManagerInterface`.                                      |
+| `ProgramManagerOptions`   | interface | `{ qualifier?, rater?, engine?, snapshot?, programs?, validate?, trace?, on?, error? }`                                                                                                                                                                                                                                                                                                       | Describes the options for `createProgramManager` / the `ProgramManager` constructor.                   |
+| `ProgramManagerInterface` | interface | `{ emitter, count, has(), program(), programs(), add(), remove(), snapshot(), destroy() }`                                                                                                                                                                                                                                                                                                    | Defines an ordered manager over compiled programs, sharing one qualifier and rater.                    |
 
 Every public data member is `readonly`, every optional key is omitted rather than
 `undefined`, and each name is single-word within its entity. Qualifier
@@ -224,22 +230,23 @@ Holding `isProgramResult` therefore also holds qualifier's published
 A `validate` result belongs to `@orkestrel/reason`, so narrow one with the
 `isReasonValidationResult` guard from that package.
 
-| Name                    | Kind  | Signature                                 | Summary                                                              |
-| ----------------------- | ----- | ----------------------------------------- | -------------------------------------------------------------------- |
-| `isDisposition`         | const | `Guard<Disposition>`                      | Determines whether a value is a `Disposition` literal.               |
-| `isStatus`              | const | `Guard<Status>`                           | Determines whether a value is a `Status` literal.                    |
-| `isProgramEffect`       | const | `Guard<ProgramEffect>`                    | Determines whether a value is a `ProgramEffect` literal.             |
-| `isNotice`              | const | `Guard<Notice>`                           | Determines whether a value is an exact `Notice` record.              |
-| `isAggregateDefinition` | const | `Guard<AggregateDefinition>`              | Determines whether a value is an exact `AggregateDefinition` record. |
-| `isProgramDefinition`   | const | `Guard<ProgramDefinition>`                | Determines whether a value is an exact `ProgramDefinition` record.   |
-| `isProgramSums`         | const | `Guard<Readonly<Record<string, number>>>` | Determines whether a value is an open program sums record.           |
-| `isDetermination`       | const | `Guard<Determination>`                    | Determines whether a value is an open result-side `Determination`.   |
-| `isAggregateGroup`      | const | `Guard<AggregateGroup>`                   | Determines whether a value is an open result-side `AggregateGroup`.  |
-| `isTally`               | const | `Guard<Tally>`                            | Determines whether a value is an open result-side `Tally`.           |
-| `isTallies`             | const | `Guard<Readonly<Record<Status, Tally>>>`  | Determines whether a value is a total open status-tally record.      |
-| `isProgramResult`       | const | `Guard<ProgramResult>`                    | Determines whether a value is an open `ProgramResult`.               |
-| `isAggregateSummary`    | const | `Guard<AggregateSummary>`                 | Determines whether a value is an open `AggregateSummary`.            |
-| `isAggregateResult`     | const | `Guard<AggregateResult>`                  | Determines whether a value is an open `AggregateResult`.             |
+| Name                       | Kind  | Signature                                 | Summary                                                                 |
+| -------------------------- | ----- | ----------------------------------------- | ----------------------------------------------------------------------- |
+| `isDisposition`            | const | `Guard<Disposition>`                      | Determines whether a value is a `Disposition` literal.                  |
+| `isStatus`                 | const | `Guard<Status>`                           | Determines whether a value is a `Status` literal.                       |
+| `isProgramEffect`          | const | `Guard<ProgramEffect>`                    | Determines whether a value is a `ProgramEffect` literal.                |
+| `isNotice`                 | const | `Guard<Notice>`                           | Determines whether a value is an exact `Notice` record.                 |
+| `isAggregateDefinition`    | const | `Guard<AggregateDefinition>`              | Determines whether a value is an exact `AggregateDefinition` record.    |
+| `isProgramDefinition`      | const | `Guard<ProgramDefinition>`                | Determines whether a value is an exact `ProgramDefinition` record.      |
+| `isProgramSums`            | const | `Guard<Readonly<Record<string, number>>>` | Determines whether a value is an open program sums record.              |
+| `isDetermination`          | const | `Guard<Determination>`                    | Determines whether a value is an open result-side `Determination`.      |
+| `isAggregateGroup`         | const | `Guard<AggregateGroup>`                   | Determines whether a value is an open result-side `AggregateGroup`.     |
+| `isTally`                  | const | `Guard<Tally>`                            | Determines whether a value is an open result-side `Tally`.              |
+| `isTallies`                | const | `Guard<Readonly<Record<Status, Tally>>>`  | Determines whether a value is a total open status-tally record.         |
+| `isProgramResult`          | const | `Guard<ProgramResult>`                    | Determines whether a value is an open `ProgramResult`.                  |
+| `isAggregateSummary`       | const | `Guard<AggregateSummary>`                 | Determines whether a value is an open `AggregateSummary`.               |
+| `isAggregateResult`        | const | `Guard<AggregateResult>`                  | Determines whether a value is an open `AggregateResult`.                |
+| `isProgramManagerSnapshot` | const | `Guard<ProgramManagerSnapshot>`           | Determines whether a value is an exact `ProgramManagerSnapshot` record. |
 
 `isProgramSums` checks every own string-named member, including non-enumerable
 members, as a JavaScript `number`; it ignores inherited and symbol-named members.
@@ -332,6 +339,10 @@ that package makes of a pass, and a refusal's path is nested by `nestRefusals` o
 | `buildProgramDefinition`       | function | `(id: string, name: string, qualification: QualificationDefinition, rating?: RatingDefinition, input?: ProgramInput) => ProgramDefinition`                                                                                                                                                             | Builds a fresh `ProgramDefinition`.                                                                                                                                              |
 | `buildNotice`                  | function | `(id: string, message: string, input?: NoticeInput) => Notice`                                                                                                                                                                                                                                         | Builds a fresh `Notice`.                                                                                                                                                         |
 | `buildAggregateDefinition`     | function | `(fields: readonly FieldPath[], input?: AggregateInput) => AggregateDefinition`                                                                                                                                                                                                                        | Builds a fresh `AggregateDefinition`.                                                                                                                                            |
+| `extendProgramDefinition`      | function | `(definition: ProgramDefinition, changes: ProgramExtension) => ProgramDefinition`                                                                                                                                                                                                                      | Extends a `ProgramDefinition` copy-on-write, replacing matching notices by id and appending new ones.                                                                            |
+| `parseProgramDefinition`       | function | `(json: string) => ProgramDefinition \| undefined`                                                                                                                                                                                                                                                     | Parses a JSON string into a `ProgramDefinition`, failing safe to `undefined`.                                                                                                    |
+| `parseProgramResult`           | function | `(json: string) => ProgramResult \| undefined`                                                                                                                                                                                                                                                         | Parses a JSON string into a `ProgramResult`, failing safe to `undefined`.                                                                                                        |
+| `parseProgramManagerSnapshot`  | function | `(json: string) => ProgramManagerSnapshot \| undefined`                                                                                                                                                                                                                                                | Parses a JSON string into a `ProgramManagerSnapshot`, failing safe to `undefined`.                                                                                               |
 
 The per-subject orchestration leaves guard the subject, select surviving lines, and
 map eligibility to a disposition:
@@ -472,10 +483,11 @@ The compiled contracts of what is flat enough to compile at import.
 
 ### Classes
 
-| Name             | Kind  | Signature                                                                           | Summary                                                                                                                                                       |
-| ---------------- | ----- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Program`        | class | `new (definition: ProgramDefinition, options?: ProgramOptions) => ProgramInterface` | Composes one qualifier and one rater over a shared reason engine, compiling one authored definition and executing single subjects or aggregate-aware batches. |
-| `ProgramManager` | class | `new (options?: ProgramManagerOptions) => ProgramManagerInterface`                  | Manages compiled `ProgramInterface` programs in order, sharing one qualifier, rater, and reason engine across every program it compiles.                      |
+| Name             | Kind  | Signature                                                                                     | Summary                                                                                                                                                       |
+| ---------------- | ----- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Program`        | class | `new (definition: ProgramDefinition, options?: ProgramOptions) => ProgramInterface`           | Composes one qualifier and one rater over a shared reason engine, compiling one authored definition and executing single subjects or aggregate-aware batches. |
+| `ProgramBatch`   | class | `new (definition: ProgramDefinition, options?: ProgramBatchOptions) => ProgramBatchInterface` | Holds the per-call accumulation, partitioning, and deduplicated audit logs of one batch or stream execution on a compiled program.                            |
+| `ProgramManager` | class | `new (options?: ProgramManagerOptions) => ProgramManagerInterface`                            | Manages compiled `ProgramInterface` programs in order, sharing one qualifier, rater, and reason engine across every program it compiles.                      |
 
 The package has no entity named `Rater`. Rating remains a sibling concern.
 
@@ -516,14 +528,15 @@ id-list overload of `remove` is declared first, so that row's `Summary` carries 
 list form; one id removes that program and returns a `boolean`, and no argument
 removes every compiled program and returns `void`.
 
-| Method     | Returns                         | Summary                                                   |
-| ---------- | ------------------------------- | --------------------------------------------------------- |
-| `has`      | `boolean`                       | Reports whether an id names a compiled program.           |
-| `program`  | `ProgramInterface \| undefined` | Looks one compiled program up by id.                      |
-| `programs` | `readonly ProgramInterface[]`   | Returns every compiled program, in insertion order.       |
-| `add`      | `ProgramInterface`              | Compiles one definition and appends it to the collection. |
-| `remove`   | `boolean` or `void`             | Removes every listed id, destroying each removed program. |
-| `destroy`  | `void`                          | Destroys this manager, idempotently.                      |
+| Method     | Returns                         | Summary                                                                      |
+| ---------- | ------------------------------- | ---------------------------------------------------------------------------- |
+| `has`      | `boolean`                       | Reports whether an id names a compiled program.                              |
+| `program`  | `ProgramInterface \| undefined` | Looks one compiled program up by id.                                         |
+| `programs` | `readonly ProgramInterface[]`   | Returns every compiled program, in insertion order.                          |
+| `add`      | `ProgramInterface`              | Compiles one definition and appends it to the collection.                    |
+| `remove`   | `boolean` or `void`             | Removes every listed id, destroying each removed program.                    |
+| `snapshot` | `ProgramManagerSnapshot`        | Returns a serializable snapshot of the manager's programs and configuration. |
+| `destroy`  | `void`                          | Destroys this manager, idempotently.                                         |
 
 ```ts
 const manager = createProgramManager()
@@ -532,6 +545,7 @@ manager.add(definition)
 manager.has(definition.id) // true
 manager.program(definition.id)?.execute(subject)
 manager.programs()
+manager.snapshot()
 manager.remove(definition.id)
 manager.remove()
 manager.destroy()
@@ -539,6 +553,55 @@ manager.destroy()
 
 The manager does not expose `execute`. Consumers deliberately choose a program, which
 keeps execution and collection responsibilities separate.
+
+#### `ProgramBatchInterface`
+
+`ProgramBatch` is the per-call accumulator behind `execute(subjects)` and `stream(subjects)`.
+`count` and `whole` are readonly scalar facts; `sums`, `groups`, and `results` return fresh
+snapshots, and `summary` is a pure, repeatable projection that returns fresh arrays and records,
+so a later `record` never alters a summary already returned. Repeating `prepare` adds to the
+existing sums and groups and never repeats a partition key. The `trace` and `results` options
+each default to `false`.
+
+| Method    | Returns                            | Summary                                                                                      |
+| --------- | ---------------------------------- | -------------------------------------------------------------------------------------------- |
+| `advance` | `void`                             | Increments the subject count for one streamed or unaggregated subject.                       |
+| `sums`    | `Readonly<Record<string, number>>` | Returns the batch-wide summed aggregate fields.                                              |
+| `groups`  | `readonly AggregateGroup[]`        | Returns the insertion-ordered partition groups accumulated during preparation.               |
+| `results` | `readonly ProgramResult[]`         | Returns the recorded per-subject results when the batch retains them.                        |
+| `prepare` | `void`                             | Asserts every subject, admits each through the door, and prepares batch sums and partitions. |
+| `take`    | `ProgramBatchSlot \| undefined`    | Consumes and releases the prepared slot at `index`.                                          |
+| `record`  | `void`                             | Folds one settled subject result into tallies, sums, audit logs, and the optional logs.      |
+| `summary` | `AggregateSummary`                 | Projects the batch and an optional gate outcome into an `AggregateSummary`.                  |
+
+`whole` is `true` only when every counted subject passed `prepare`. `advance` counts a subject
+without admitting it, so `whole` is `false` after any `advance`. Never mix `advance` and `prepare`
+on one batch: a prepared batch uses `prepare`, `take`, and `record`, and a streamed batch uses
+`advance` and `record`.
+
+```ts
+// Prepared batch: every subject is admitted through the door.
+const prepared = new ProgramBatch(definition, { results: true })
+
+prepared.prepare(subjects, (subject) => door.admit(subject, definition.shape))
+prepared.count // subjects.length
+prepared.whole // true
+prepared.sums()
+prepared.groups()
+prepared.take(0)
+prepared.record(result, subject)
+prepared.results()
+prepared.summary()
+
+// Streamed batch: subjects are counted one at a time and never prepared.
+const streamed = new ProgramBatch(definition)
+
+streamed.advance()
+streamed.count // 1
+streamed.whole // false
+streamed.record(result, subject)
+streamed.summary()
+```
 
 ## Contract
 

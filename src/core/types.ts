@@ -2296,7 +2296,7 @@ export interface InterpretLedgerInterface {
 	 * Selects carried entities applicable to `recipe` in deterministic mapping-first order.
 	 *
 	 * @param recipe - The target recipe governing domain, id, and mapping rules
-	 * @returns Copies of the ordered carried entities ready for `Clarifier` settlement
+	 * @returns Newly built carried entities, with a structured clone of each value and a copied field path where no mapping names the entity, ready for `Clarifier` settlement
 	 */
 	select(recipe: Recipe): readonly Entity[]
 	/**

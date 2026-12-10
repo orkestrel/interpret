@@ -5879,6 +5879,58 @@ describe('Narrator', () => {
 			},
 		)
 
+		it.each([
+			{
+				operator: 'any',
+				listed: ['sailor', 'captain'],
+				membership: 'stowaway',
+				said: 'is not one of',
+				reversed: 'is one of',
+			},
+			{
+				operator: 'none',
+				listed: ['sailor', 'pirate'],
+				membership: 'sailor',
+				said: 'is one of',
+				reversed: 'is not one of',
+			},
+		] as const)(
+			'reads the negation before a membership phrase of an unmet $operator claim, and refuses its reversal',
+			({ operator, listed, membership, said, reversed }) => {
+				const narrator = new Narrator({ glossary: { labels: { crew: 'crew rank' } } })
+				const definition = createLogicalDefinition('berth', 'Berth request', [
+					createRule(
+						'known',
+						[createAtom('crew', operator, [...listed])],
+						createAtom('known', 'equals', true),
+						{ name: 'Known member' },
+					),
+				])
+				const subject = { crew: membership }
+				const result = REASON.reason(subject, definition)
+				const text = renderAccount(narrator.narrate(definition, result))
+				expect(text).toContain(said)
+				const written = narrator.verify(text, definition, result, { subject })
+				expect(written.comparisons).toEqual([])
+				expect(written.passed).toBe(true)
+				const contradicted = narrator.verify(text.replace(said, reversed), definition, result, {
+					subject,
+				})
+				expect(contradicted.comparisons).toEqual(['crew'])
+				expect(contradicted.passed).toBe(false)
+				const negated = narrator.verify(
+					text.replace(said, `never ${reversed}`),
+					definition,
+					result,
+					{
+						subject,
+					},
+				)
+				expect(negated.comparisons).toEqual([])
+				expect(negated.passed).toBe(true)
+			},
+		)
+
 		it('reports missing polarity on blank narration', () => {
 			const narrator = new Narrator()
 			const definition = createLogicalDefinition('loan', 'Loan', [

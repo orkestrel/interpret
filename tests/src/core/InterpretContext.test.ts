@@ -1,6 +1,12 @@
 import type { InterpretContextEventMap } from '@src/core'
-import { InterpretContext, isInterpretError, parseInterpretContextSnapshot } from '@src/core'
+import {
+	InterpretContext,
+	InterpretLedger,
+	isInterpretError,
+	parseInterpretContextSnapshot,
+} from '@src/core'
 import { describe, expect, it } from 'vitest'
+import { isArray, isRecord } from '@orkestrel/contract'
 import { captureError, createRecorders } from '@orkestrel/test'
 import { buildInterpretation, buildInterpretRecipe } from '../../setup.js'
 
@@ -274,5 +280,51 @@ describe('InterpretContext', () => {
 		expect(context.entities().map((entity) => entity.field)).toEqual([['tags']])
 		expect(context.ledger.select(recipe).map((entity) => entity.field)).toEqual([['tags']])
 		context.destroy()
+	})
+
+	// The context records its own stored copy, so only a ledger fed the caller's result directly
+	// proves the ledger holds a copy of what it records and of what it hands back.
+	it('holds its own copy of a recorded field path, so a caller changing the field or a selection changes neither a later selection nor the snapshot', () => {
+		const ledger = new InterpretLedger()
+		const recipe = buildInterpretRecipe({ id: 'tagging', domain: 'tagging', mappings: [] })
+		const field = ['tags']
+		const labels = ['a']
+		const result = buildInterpretation({
+			recipe: 'tagging',
+			intent: { action: 'calculate', domain: 'tagging', confidence: 1 },
+			entities: [
+				{
+					name: 'tags',
+					field,
+					value: { labels },
+					provenance: { category: 'proposed' },
+					confidence: 1,
+				},
+			],
+		})
+		ledger.record(result)
+		field.push('x')
+		labels.push('caller')
+		const selected = ledger.select(recipe)
+		expect(selected.map((entity) => entity.field)).toEqual([['tags']])
+		for (const handed of selected) {
+			Reflect.apply(Array.prototype.push, typeof handed.field === 'string' ? [] : handed.field, [
+				'z',
+			])
+			if (!isRecord(handed.value) || !isArray(handed.value.labels)) {
+				throw new TypeError('expected a record value carrying labels')
+			}
+			Reflect.apply(Array.prototype.push, handed.value.labels, ['selected'])
+			Reflect.set(handed, 'value', 'tampered')
+		}
+		const again = ledger.select(recipe)
+		expect(again.map((entity) => entity.field)).toEqual([['tags']])
+		expect(again.map((entity) => entity.value)).toEqual([{ labels: ['a'] }])
+		expect(again[0]).not.toBe(selected[0])
+		expect(JSON.stringify(ledger.snapshot())).not.toContain('"z"')
+		expect(JSON.stringify(ledger.snapshot())).not.toContain('"x"')
+		expect(JSON.stringify(ledger.snapshot())).not.toContain('caller')
+		expect(JSON.stringify(ledger.snapshot())).not.toContain('selected')
+		ledger.clear()
 	})
 })
