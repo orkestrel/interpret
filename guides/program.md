@@ -416,16 +416,16 @@ owns every member a verdict rests on and leaves the entries of `repairs` and `de
 the program carries neither from a logical answer. `cloneList` and `cloneMembers` of that package make
 the copies the following functions compose.
 
-| Name                       | Kind     | Signature                                              | Summary                                                                                    |
-| -------------------------- | -------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `cloneQualificationResult` | function | `(value: unknown) => QualificationResult \| undefined` | Copies a qualifier's answer into one the program owns, reading each published member once. |
-| `cloneRatingResult`        | function | `(value: unknown) => RatingResult \| undefined`        | Copies a rater's answer into one the program owns, reading each published member once.     |
-| `copyLine`                 | function | `(value: unknown) => unknown`                          | Copies one rated line with its worksheet, each `actual` kept as it is.                     |
-| `copyGroup`                | function | `(value: unknown) => unknown`                          | Copies one worksheet group with its factors, each `actual` kept as it is.                  |
-| `copyCheck`                | function | `(value: unknown) => unknown`                          | Copies a check result, its `actual` and its expected value kept as they are.               |
-| `copyRefusal`              | function | `(value: unknown) => unknown`                          | Copies a refusal, its `actual` kept as it is.                                              |
-| `copyFault`                | function | `(value: unknown) => unknown`                          | Copies a fault, which is a plain record of its declared members alone.                     |
-| `copyRecord`               | function | `(value: unknown) => unknown`                          | Copies a record's own members, reading each once and copying each list they hold.          |
+| Name                       | Kind     | Signature                                                                   | Summary                                                                                    |
+| -------------------------- | -------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `cloneQualificationResult` | function | `(value: unknown) => QualificationResult \| undefined`                      | Copies a qualifier's answer into one the program owns, reading each published member once. |
+| `cloneRatingResult`        | function | `(value: unknown) => RatingResult \| undefined`                             | Copies a rater's answer into one the program owns, reading each published member once.     |
+| `copyLine`                 | function | `(value: unknown) => unknown`                                               | Copies one rated line with its worksheet, each `actual` kept as it is.                     |
+| `copyGroup`                | function | `(value: unknown) => unknown`                                               | Copies one worksheet group with its factors, each `actual` kept as it is.                  |
+| `copyCheck`                | function | `(value: unknown) => unknown`                                               | Copies a check result, its `actual` and its expected value kept as they are.               |
+| `copyRefusal`              | function | `((value: ReasonRefusal) => ReasonRefusal) & ((value: unknown) => unknown)` | Copies a refusal, its `actual` kept as it is.                                              |
+| `copyFault`                | function | `((value: AuditFault) => AuditFault) & ((value: unknown) => unknown)`       | Copies a fault, which is a plain record of its declared members alone.                     |
+| `copyRecord`               | function | `(value: unknown) => unknown`                                               | Copies a record's own members, reading each once and copying each list they hold.          |
 
 ### Factories
 
