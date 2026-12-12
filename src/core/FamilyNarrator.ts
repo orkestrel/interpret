@@ -76,8 +76,8 @@ import {
 } from './helpers.js'
 
 /**
- * Implements the guide, the result, and the audit of a qualification, a rating, and a program,
- * written through a narrator.
+ * Implements the guide, the result, and the audit of a qualification, a rating, a program, and a
+ * workflow, written through a narrator.
  *
  * @remarks
  * The options hold the words the narrator was built over, so that a gap is judged by the words

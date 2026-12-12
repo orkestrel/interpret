@@ -4,7 +4,7 @@
 > `@orkestrel/reason` engine: a forward pipeline that normalizes raw text, classifies its
 > intent, matches an added `Recipe`, clarifies the fields extraction left open, and
 > generates a `Subject` and `Definition` pair ready for `Reason.reason`, plus a reverse
-> direction that writes a `Definition`, a qualification, a rating, or a program, and the
+> direction that writes a `Definition`, a qualification, a rating, a program, or a workflow, and the
 > result of each, as a worded `Account`, and a `Subject` as one line, through a `Narrator`
 > over its own general words and your domain's `Glossary`.
 

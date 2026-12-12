@@ -2782,6 +2782,11 @@ export interface NarratorInterface {
 	 * qualification states no status. A finding's message prints only where the finding is met, each
 	 * slot as its field's value, and a program's limits only where no refusal stands in its authority.
 	 *
+	 * A workflow run's verdict is its status. Its account states the status of each phase and of each
+	 * task, each task's attempts and last failure, and the run's failed write. It states no duration,
+	 * wall-clock time, order the run did not follow, earlier attempt's failure, value a task returned,
+	 * refused definition, paused mark, or resumed mark.
+	 *
 	 * @param definition - The definition the result answers
 	 * @param result - The result to narrate
 	 * @returns The result's account
@@ -2850,7 +2855,7 @@ export interface NarratorInterface {
 
 /**
  * Represents the `FamilyNarrator` contract — the guide, the result, and the audit of a
- * qualification, a rating, and a program, over a narrator's words.
+ * qualification, a rating, a program, and a workflow, over a narrator's words.
  *
  * @remarks
  * A definition and a result are read as the `isFamily*` guards admit them.
@@ -3242,6 +3247,12 @@ export interface InterpretInterface {
 	describe(definition: AccountDefinition): Account
 	/**
 	 * Writes a result's verdict with the evidence that decided it.
+	 *
+	 * @remarks
+	 * A workflow run's verdict is its status. Its account states the status of each phase and of each
+	 * task, each task's attempts and last failure, and the run's failed write. It states no duration,
+	 * wall-clock time, order the run did not follow, earlier attempt's failure, value a task returned,
+	 * refused definition, paused mark, or resumed mark.
 	 *
 	 * @param definition - The definition the result answers
 	 * @param result - The result to narrate
