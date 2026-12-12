@@ -85,6 +85,7 @@
 		"@orkestrel/rater": "^0.0.33",
 		"@orkestrel/scaffold": "^0.0.162",
 		"@orkestrel/test": "^0.0.58",
+		"@orkestrel/workflow": "^0.0.38",
 		"@types/node": "^26.6.12",
 		"oxfmt": "^0.82.0",
 		"oxlint": "1.96.0",
