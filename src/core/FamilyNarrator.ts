@@ -37,6 +37,7 @@ import type {
 	FamilyTask,
 	FamilyTaskSnapshot,
 	FamilyWorkflow,
+	FamilyWorkflowFault,
 	FamilyWorkflowResult,
 	FamilyWorkflowSnapshot,
 	FamilyWorksheet,
@@ -61,10 +62,11 @@ import {
 	collectRefusalGaps,
 	collectRefusedParts,
 	collectUnitGaps,
+	collectWorkflowGaps,
+	extractFamilyWorkflowSnapshot,
 	filterUniqueGaps,
 	findWord,
 	matchesNestedRefusal,
-	readFamilyWorkflowSnapshot,
 	refusalToSource,
 	renderCitedReasons,
 	renderName,
@@ -132,21 +134,21 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 	}
 
 	#guideLines(definition: FamilyDefinition): readonly AccountLine[] {
-		if ('phases' in definition) return this.#workflowGuide(definition)
+		if ('phases' in definition) return this.#writeWorkflowGuide(definition)
 		if ('passes' in definition) return this.#qualificationGuide(definition, [])
 		return 'lines' in definition ? this.#ratingGuide(definition) : this.#programGuide(definition)
 	}
 
 	// The snapshot is read once, and a snapshot no guard admits gives no line of its own.
 	#narrateWorkflow(definition: FamilyDefinition, result: FamilyWorkflowResult): Account {
-		const snapshot = readFamilyWorkflowSnapshot(result)
+		const snapshot = extractFamilyWorkflowSnapshot(result)
 		return {
 			id: definition.id,
 			name: this.#renderName(definition),
 			success: snapshot !== undefined,
 			lines:
 				'phases' in definition && snapshot !== undefined
-					? this.#workflowLines(definition, result, snapshot)
+					? this.#writeWorkflowLines(definition, result, snapshot)
 					: this.#narrator.narrate(definition, this.#unreadResult([])).lines,
 		}
 	}
@@ -1196,19 +1198,19 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 
 	// === The workflow
 
-	#workflowGuide(definition: FamilyWorkflow): readonly AccountLine[] {
+	#writeWorkflowGuide(definition: FamilyWorkflow): readonly AccountLine[] {
 		const order = buildAccountLine({
 			role: 'condition',
 			decisive: true,
 			text: this.#narrator.line('workflow.order', {}),
 		})
 		return [
-			this.#titleLine(definition, [order, ...this.#policyLines(definition.bail, {})]),
-			...definition.phases.map((phase) => this.#phaseGuide(phase)),
+			this.#titleLine(definition, [order, ...this.#writePolicy(definition.bail, {})]),
+			...definition.phases.map((phase) => this.#writePhaseGuide(phase)),
 		]
 	}
 
-	#policyLines(bail: boolean | undefined, source: AccountSource): readonly AccountLine[] {
+	#writePolicy(bail: boolean | undefined, source: AccountSource): readonly AccountLine[] {
 		if (bail === undefined) return []
 		return [
 			buildAccountLine({
@@ -1220,7 +1222,7 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 		]
 	}
 
-	#phaseGuide(phase: FamilyPhase): AccountLine {
+	#writePhaseGuide(phase: FamilyPhase): AccountLine {
 		const source = { phase: phase.id }
 		const { concurrency } = phase
 		return buildAccountLine({
@@ -1242,13 +1244,13 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 								source,
 							}),
 						]),
-				...this.#policyLines(phase.bail, source),
-				...phase.tasks.map((task) => this.#taskGuide(phase, task)),
+				...this.#writePolicy(phase.bail, source),
+				...phase.tasks.map((task) => this.#writeTaskGuide(phase, task)),
 			],
 		})
 	}
 
-	#taskGuide(phase: FamilyPhase, task: FamilyTask): AccountLine {
+	#writeTaskGuide(phase: FamilyPhase, task: FamilyTask): AccountLine {
 		const source = { phase: phase.id, task: task.id }
 		const { behavior, retries, timeout } = task
 		return buildAccountLine({
@@ -1296,45 +1298,43 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 	}
 
 	// Phases and the tasks of each print in the snapshot's position order, which is the definition's.
-	#workflowLines(
+	#writeWorkflowLines(
 		definition: FamilyWorkflow,
 		result: FamilyWorkflowResult,
 		snapshot: FamilyWorkflowSnapshot,
 	): readonly AccountLine[] {
-		const failed = snapshot.phases.flatMap((phase) => this.#failedTasks(phase))
+		const { status, durable, fault } = result
+		const { override, phases } = snapshot
+		const lines = phases.map((phase) => {
+			const { id, name, status: settled, override: forced, tasks } = phase
+			const nested = tasks.map((task) => this.#writeTaskLine(id, task))
+			return this.#writeStatus(
+				'step',
+				this.#writeName('phase', { id, name }),
+				settled,
+				forced,
+				nested.filter((line) => line.source.status === 'failed'),
+				{ phase: id, status: settled },
+				nested,
+			)
+		})
 		return [
-			this.#statusLine(
+			this.#writeStatus(
 				'verdict',
 				this.#writeName('definition', definition),
-				result.status,
-				snapshot.override,
-				failed,
-				{ status: result.status },
+				status,
+				override,
+				lines.flatMap((line) => line.lines.filter((task) => task.source.status === 'failed')),
+				{ status },
 				[],
 			),
-			...snapshot.phases.map((phase) =>
-				this.#statusLine(
-					'step',
-					this.#writeName('phase', phase),
-					phase.status,
-					phase.override,
-					this.#failedTasks(phase),
-					{ phase: phase.id, status: phase.status },
-					phase.tasks.map((task) => this.#taskLine(phase, task)),
-				),
-			),
-			...this.#durabilityLines(result, snapshot),
+			...lines,
+			...this.#writeDurability(durable, fault, phases),
 		]
 	}
 
-	#failedTasks(phase: FamilyPhaseSnapshot): readonly AccountLine[] {
-		return phase.tasks
-			.filter((task) => task.status === 'failed')
-			.map((task) => this.#taskLine(phase, task))
-	}
-
 	// A status set directly is stated as such, and only a derived failure cites the failed tasks.
-	#statusLine(
+	#writeStatus(
 		role: AccountRole,
 		named: AccountText,
 		status: string,
@@ -1366,14 +1366,14 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 	}
 
 	// A task's line states its last failure alone, and never the value it returned.
-	#taskLine(phase: FamilyPhaseSnapshot, task: FamilyTaskSnapshot): AccountLine {
-		const named = this.#writeName('task', task)
+	#writeTaskLine(phaseId: string, task: FamilyTaskSnapshot): AccountLine {
+		const { id, name: authored, status, attempts, retries, result } = task
+		const named = this.#writeName('task', { id, name: authored })
 		const name = named.text
-		const outcome = this.#writeWord('lifecycles', task.status)
-		const settled = task.result?.result
+		const outcome = this.#writeWord('lifecycles', status)
+		const settled = result?.result
 		const failure = settled === undefined || settled.success ? undefined : settled.error
-		const owned = { phase: phase.id, task: task.id }
-		const { attempts } = task
+		const owned = { phase: phaseId, task: id }
 		const attempted =
 			attempts > 0
 				? [
@@ -1381,7 +1381,7 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 							role: 'step',
 							text: this.#narrator.line('task.attempts', {
 								attempts: this.#plain.format(attempts),
-								allowed: this.#plain.format((task.retries ?? 0) + 1),
+								allowed: this.#plain.format((retries ?? 0) + 1),
 							}),
 							source: { ...owned, attempts },
 						}),
@@ -1413,7 +1413,7 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 					}),
 			source: {
 				...owned,
-				status: task.status,
+				status,
 				attempts,
 				...(failure === undefined ? {} : { failure }),
 			},
@@ -1423,11 +1423,11 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 	}
 
 	// A fault's task is a bare id, so it prints by name only where one phase holds that id.
-	#durabilityLines(
-		result: FamilyWorkflowResult,
-		snapshot: FamilyWorkflowSnapshot,
+	#writeDurability(
+		durable: boolean | undefined,
+		fault: FamilyWorkflowFault | undefined,
+		phases: readonly FamilyPhaseSnapshot[],
 	): readonly AccountLine[] {
-		const { durable, fault } = result
 		if (fault === undefined) {
 			return durable === false
 				? [
@@ -1439,39 +1439,44 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 					]
 				: []
 		}
-		const { task, attempt: count } = fault
+		const { checkpoint, message, task, attempt: failedAttempt } = fault
 		const written = this.#narrator.line('durability.fault', {
-			checkpoint: this.#writeWord('checkpoints', fault.checkpoint),
-			message: fault.message,
+			checkpoint: this.#writeWord('checkpoints', checkpoint),
+			message,
 		})
-		const holders = snapshot.phases.filter((phase) =>
-			phase.tasks.some((entry) => entry.id === task),
-		)
-		const [holder] = holders
-		const owned =
-			holders.length === 1 ? holder?.tasks.find((entry) => entry.id === task) : undefined
-		const named =
-			owned === undefined ? { text: task ?? '', gaps: [] } : this.#writeName('task', owned)
-		const text =
-			task === undefined
-				? written
-				: count === undefined
-					? this.#narrator.line('durability.task', { fault: written, task: named.text })
-					: this.#narrator.line('durability.attempt', {
-							fault: written,
-							attempt: this.#plain.format(count),
-							task: named.text,
-						})
+		const durability = {
+			checkpoint,
+			message,
+			...(task === undefined ? {} : { task }),
+			...(failedAttempt === undefined ? {} : { attempt: failedAttempt }),
+		}
+		if (task === undefined) {
+			return [
+				buildAccountLine({ role: 'step', decisive: true, text: written, source: { durability } }),
+			]
+		}
+		const holder = phases.find((phase) => phase.tasks.some((entry) => entry.id === task))
+		const shared =
+			phases.filter((phase) => phase.tasks.some((entry) => entry.id === task)).length > 1
+		const owned = shared ? undefined : holder?.tasks.find((entry) => entry.id === task)
+		const named = owned === undefined ? { text: task, gaps: [] } : this.#writeName('task', owned)
 		return [
 			buildAccountLine({
 				role: 'step',
 				decisive: true,
-				text,
+				text:
+					failedAttempt === undefined
+						? this.#narrator.line('durability.task', { fault: written, task: named.text })
+						: this.#narrator.line('durability.attempt', {
+								fault: written,
+								attempt: this.#plain.format(failedAttempt),
+								task: named.text,
+							}),
 				source: {
 					...(holder === undefined || owned === undefined
 						? {}
 						: { phase: holder.id, task: owned.id }),
-					durability: fault,
+					durability,
 				},
 				gaps: named.gaps,
 			}),
@@ -1481,7 +1486,7 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 	// === The gaps
 
 	#collectGaps(definition: FamilyDefinition): readonly GlossaryGap[] {
-		if ('phases' in definition) return this.#workflowGaps(definition)
+		if ('phases' in definition) return collectWorkflowGaps(definition)
 		if ('passes' in definition) return this.#qualificationGaps(definition, [])
 		return 'lines' in definition ? this.#ratingGaps(definition) : this.#programGaps(definition)
 	}
@@ -1517,16 +1522,6 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 					pass.rules.filter((rule) => ruled.has(rule.id)),
 				)
 			}),
-		]
-	}
-
-	#workflowGaps(definition: FamilyWorkflow): readonly GlossaryGap[] {
-		return [
-			...collectNameGaps('definition', definition),
-			...definition.phases.flatMap((phase) => [
-				...collectNameGaps('phase', phase),
-				...phase.tasks.flatMap((task) => collectNameGaps('task', task)),
-			]),
 		]
 	}
 

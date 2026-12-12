@@ -48,6 +48,7 @@ import type {
 	FamilyFinding,
 	FamilyNarratorOptions,
 	FamilyResult,
+	FamilyWorkflow,
 	FamilyWorkflowResult,
 	FamilyWorkflowSnapshot,
 	FieldRecord,
@@ -213,6 +214,7 @@ import {
 } from './constants.js'
 import { parseDecimalFraction, parseQuantityUnit } from './parsers.js'
 import { InterpretError, isInterpretError } from './errors.js'
+import { cloneFamilyWorkflowSnapshot } from './cloners.js'
 import {
 	isAccountSource,
 	isAgreementKey,
@@ -6007,28 +6009,63 @@ export function collectFamilyFindings(
 }
 
 /**
- * Reads the snapshot of a workflow result once and admits it.
+ * Extracts the snapshot of a workflow result, owned and admitted.
+ *
+ * @remarks
+ * The `snapshot` method is called once, and the `cloneFamilyWorkflowSnapshot` function copies its
+ * return, reading each member once, before the `isFamilyWorkflowSnapshot` guard checks the copy. A
+ * member that throws as it is read gives the `undefined` value.
  *
  * @param result - The workflow result to read
- * @returns The admitted snapshot, or `undefined` where `snapshot()` throws or returns a value
- * `isFamilyWorkflowSnapshot` refuses
+ * @returns The owned copy of the snapshot, or the `undefined` value where the `snapshot` method
+ * throws or returns a value the `isFamilyWorkflowSnapshot` guard refuses
  *
  * @example
  * ```ts
- * import { readFamilyWorkflowSnapshot } from '@orkestrel/interpret'
+ * import { extractFamilyWorkflowSnapshot } from '@orkestrel/interpret'
  *
- * readFamilyWorkflowSnapshot({
+ * extractFamilyWorkflowSnapshot({
  * 	workflow: { snapshot: () => ({ phases: [] }) },
  * 	status: 'completed',
  * }) // { phases: [] }
  * ```
  */
-export function readFamilyWorkflowSnapshot(
+export function extractFamilyWorkflowSnapshot(
 	result: FamilyWorkflowResult,
 ): FamilyWorkflowSnapshot | undefined {
-	const read = attempt(() => result.workflow.snapshot())
-	if (!isSuccess(read)) return undefined
-	return isFamilyWorkflowSnapshot(read.value) ? read.value : undefined
+	const owned = attempt(() => cloneFamilyWorkflowSnapshot(result.workflow.snapshot()))
+	if (!isSuccess(owned)) return undefined
+	return isFamilyWorkflowSnapshot(owned.value) ? owned.value : undefined
+}
+
+/**
+ * Collects the name gaps of a workflow definition: its own, each phase's, and each task's.
+ *
+ * @remarks
+ * A workflow holds no field, so a name is the only word its account can lack.
+ *
+ * @param definition - The workflow definition to audit
+ * @returns Each part whose name is its id or blank, in position order, repeats included
+ *
+ * @example
+ * ```ts
+ * import { collectWorkflowGaps } from '@orkestrel/interpret'
+ *
+ * collectWorkflowGaps({
+ * 	id: 'release',
+ * 	name: 'Release',
+ * 	phases: [{ id: 'build', name: 'build', tasks: [] }],
+ * }) // [{ word: 'name', part: 'phase', id: 'build' }]
+ * ```
+ */
+export function collectWorkflowGaps(definition: FamilyWorkflow): readonly GlossaryGap[] {
+	return [
+		...collectNameGaps('definition', definition),
+		...definition.phases.flatMap((phase) => [
+			...collectNameGaps('phase', phase),
+			...phase.tasks.flatMap((task) => collectNameGaps('task', task)),
+		]),
+	]
 }
 
 /**

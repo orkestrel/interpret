@@ -20,6 +20,8 @@ import type {
 	FamilyRating,
 	FamilyRatingResult,
 	FamilyResult,
+	FamilyWorkflow,
+	FamilyWorkflowResult,
 	FormatResult,
 	FormatterInterface,
 	GenerateResult,
@@ -431,6 +433,7 @@ export class Interpret implements InterpretInterface {
 	narrate(definition: FamilyQualification, result: FamilyQualificationResult): Account
 	narrate(definition: FamilyRating, result: FamilyRatingResult): Account
 	narrate(definition: FamilyProgram, result: FamilyProgramResult): Account
+	narrate(definition: FamilyWorkflow, result: FamilyWorkflowResult): Account
 	narrate(definition: AccountDefinition, result: ReasonResult | FamilyResult): Account
 	narrate(definition: AccountDefinition, result: ReasonResult | FamilyResult): Account {
 		this.#ensureAlive()

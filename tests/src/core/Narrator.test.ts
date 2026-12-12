@@ -10047,35 +10047,29 @@ describe('Narrator', () => {
 			],
 		}
 
-		it('phrases each lifecycle status, failure origin, and write checkpoint from the lexicon', () => {
+		it.each([
+			{ table: 'lifecycles', key: 'pending', phrase: DEFAULT_LEXICON.lifecycles.pending },
+			{ table: 'origins', key: 'timeout', phrase: DEFAULT_LEXICON.origins.timeout },
+			{ table: 'checkpoints', key: 'final', phrase: 'closing' },
+		])(
+			'phrases the $key entry of the $table table from the default lexicon',
+			({ table, key, phrase }) => {
+				expect(new Narrator().phrase(table, key)).toBe(phrase)
+			},
+		)
+
+		it('phrases a lifecycle status from a lexicon that overrides it', () => {
 			const narrator = new Narrator({ lexicon: { lifecycles: { stopped: 'halted' } } })
-			expect([
-				narrator.phrase('lifecycles', 'stopped'),
-				narrator.phrase('lifecycles', 'pending'),
-				narrator.phrase('origins', 'timeout'),
-				narrator.phrase('checkpoints', 'final'),
-				narrator.phrase('checkpoints', 'paused'),
-			]).toEqual([
-				'halted',
-				DEFAULT_LEXICON.lifecycles.pending,
-				DEFAULT_LEXICON.origins.timeout,
-				'closing',
-				'paused',
-			])
+			expect(narrator.phrase('lifecycles', 'stopped')).toBe('halted')
 		})
 
-		it('writes the guide and the account of a workflow as its family narrator does', async () => {
+		it('narrates the status of a workflow run and of each part, under its id where its name is its id or blank', async () => {
 			const runner = createWorkflowRunner({
 				functions: { compile: () => 'built', upload: () => 'uploaded' },
 			})
 			onTestFinished(() => runner.destroy())
 			const result = await runner.execute(release)
 			const narrator = new Narrator()
-			const family = new FamilyNarrator(narrator)
-			expect([narrator.describe(release), narrator.narrate(release, result)]).toEqual([
-				family.describe(release),
-				family.narrate(release, result),
-			])
 			const { lines } = narrator.narrate(release, result)
 			expect([lines.map((line) => line.text), lines[2]?.lines[0]?.text]).toEqual([
 				['Release: completed', 'build: completed', 'Ship: completed'],
@@ -10098,6 +10092,7 @@ describe('Narrator', () => {
 			const result = await runner.execute(release)
 			const loan = createLogicalDefinition('loan', 'Loan', [])
 			const narrator = new Narrator()
+			// No real tree throws from its `snapshot` method, so this result wraps a real run.
 			const torn = narrator.narrate(loan, {
 				...result,
 				workflow: {
@@ -10117,9 +10112,27 @@ describe('Narrator', () => {
 			])
 		})
 
-		it('still asks for the 16 field labels the workflow lifecycle tables name', () => {
-			const gaps = new Narrator().audit(createLifecycle().definitions)
-			expect([gaps.length, gaps.every((gap) => gap.word === 'label')]).toEqual([16, true])
+		it('asks for each field label the workflow lifecycle tables name', () => {
+			expect(new Narrator().audit(createLifecycle().definitions)).toEqual(
+				[
+					'from',
+					'event',
+					'retryable',
+					'level',
+					'started',
+					'open',
+					'failed',
+					'stopped',
+					'completed',
+					'halted',
+					'tree',
+					'valid',
+					'claim',
+					'aborted',
+					'expired',
+					'rejected',
+				].map((field) => ({ word: 'label', field })),
+			)
 		})
 	})
 })

@@ -2294,6 +2294,29 @@ describe('FamilyNarrator', () => {
 			}
 		})
 
+		it('writes the account of a workflow run from the `narrate` method', async () => {
+			const runner = createWorkflowRunner({
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			expect(
+				renderAccount(interpret.narrate(RELEASE, result), { detail: 'full' }).split('\n'),
+			).toEqual([
+				'Release: completed',
+				'Build: completed',
+				'  Compile: completed',
+				'    attempts: 1 of 1',
+				'  Lint: completed',
+				'    attempts: 1 of 1',
+				'  Notes: completed',
+				'    attempts: 1 of 1',
+				'Ship: completed',
+				'  Upload: completed',
+				'    attempts: 1 of 2',
+			])
+		})
+
 		it('keeps each gap once in definition order during audit', () => {
 			const bare = new Narrator()
 			const alone = new FamilyNarrator(bare)
@@ -2642,7 +2665,7 @@ describe('FamilyNarrator', () => {
 			])
 		})
 
-		it('states that a run records a failed task and goes on only where `bail` is false', () => {
+		it('states that a run records a failed task and goes on only where the `bail` setting is false', () => {
 			const { bail: _bail, ...unset } = RELEASE
 			const [title] = WORKFLOWS.describe(RELEASE).lines
 			const [plain] = WORKFLOWS.describe(unset).lines
@@ -2655,12 +2678,12 @@ describe('FamilyNarrator', () => {
 			])
 		})
 
-		it('states that a run stops at the first failed task where a workflow or a phase holds `bail` true', () => {
+		it('states that a run stops at the first failed task where the `bail` setting of a workflow or a phase is true', () => {
 			const [title] = WORKFLOWS.describe({ ...RELEASE, bail: true }).lines
 			const [, build, ship] = WORKFLOWS.describe(RELEASE).lines
 			expect([
 				title?.lines.at(-1)?.text,
-				ship?.lines.filter((line) => line.text === 'stops at the first failed task')[0]?.source,
+				ship?.lines.find((line) => line.text === 'stops at the first failed task')?.source,
 				build?.lines.map((line) => line.text),
 			]).toEqual([
 				'stops at the first failed task',
@@ -2810,6 +2833,23 @@ describe('FamilyNarrator', () => {
 			])
 		})
 
+		it('reads a failed run as an answer', async () => {
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => {
+						throw new Error('compile broke')
+					},
+					lint: () => 'linted',
+					upload: () => 'uploaded',
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const bailing: WorkflowDefinition = { ...RELEASE, bail: true }
+			const result = await runner.execute(bailing)
+			const account = WORKFLOWS.narrate(bailing, result)
+			expect([result.status, account.success]).toEqual(['failed', true])
+		})
+
 		it('states a status set on a phase directly', async () => {
 			const tree = createWorkflow(RELEASE)
 			const runner = createWorkflowRunner({
@@ -2849,6 +2889,7 @@ describe('FamilyNarrator', () => {
 				},
 			})
 			onTestFinished(() => runner.destroy())
+			// delay-control: the run timeout stops the run 50 milliseconds after it starts, because compile never settles.
 			const result = await runner.execute(RELEASE, { timeout: 50 })
 			const account = WORKFLOWS.narrate(RELEASE, result)
 			expect([result.status, account.lines.map((line) => line.text)]).toEqual([
@@ -2859,6 +2900,21 @@ describe('FamilyNarrator', () => {
 					'Ship: stopped early',
 				],
 			])
+		})
+
+		it('reads a stopped run as an answer', async () => {
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => new Promise(() => undefined),
+					lint: () => 'linted',
+					upload: () => 'uploaded',
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			// delay-control: the run timeout stops the run 50 milliseconds after it starts, because compile never settles.
+			const result = await runner.execute(RELEASE, { timeout: 50 })
+			const account = WORKFLOWS.narrate(RELEASE, result)
+			expect([result.status, account.success]).toEqual(['stopped', true])
 		})
 
 		it('states the attempts a retried task used of those it was allowed', async () => {
@@ -2873,22 +2929,15 @@ describe('FamilyNarrator', () => {
 			})
 			onTestFinished(() => runner.destroy())
 			const account = WORKFLOWS.narrate(RELEASE, await runner.execute(RELEASE))
-			const upload = account.lines[2]?.lines[0]
-			expect(upload?.lines.map((line) => [line.text, line.decisive, line.source])).toEqual([
-				['attempts: 2 of 2', false, { phase: 'ship', task: 'compile', attempts: 2 }],
-				[
-					'its behavior failed or has no handler: second refusal',
-					true,
-					{
-						phase: 'ship',
-						task: 'compile',
-						failure: { origin: 'handler', message: 'second refusal' },
-					},
-				],
+			const [attempts] = account.lines[2]?.lines[0]?.lines ?? []
+			expect([attempts?.text, attempts?.decisive, attempts?.source]).toEqual([
+				'attempts: 2 of 2',
+				false,
+				{ phase: 'ship', task: 'compile', attempts: 2 },
 			])
 		})
 
-		it('states the origin and message of a task’s last failure, never an earlier attempt’s', async () => {
+		it('states the origin and message of the last failure of a task', async () => {
 			const runner = createWorkflowRunner({
 				functions: {
 					compile: () => 'built',
@@ -2902,17 +2951,46 @@ describe('FamilyNarrator', () => {
 			const account = WORKFLOWS.narrate(RELEASE, await runner.execute(RELEASE))
 			const upload = account.lines[2]?.lines[0]
 			expect([
-				upload?.text,
 				upload?.summary,
-				JSON.stringify(account).includes('first refusal'),
+				upload?.lines.slice(1).map((line) => [line.text, line.decisive, line.source]),
 			]).toEqual([
-				'Upload: failed',
 				'Upload: failed, because its behavior failed or has no handler: second refusal',
+				[
+					[
+						'its behavior failed or has no handler: second refusal',
+						true,
+						{
+							phase: 'ship',
+							task: 'compile',
+							failure: { origin: 'handler', message: 'second refusal' },
+						},
+					],
+				],
+			])
+		})
+
+		it('states no failure of an earlier attempt', async () => {
+			const thrown = createRecorder<[message: string]>()
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => 'built',
+					lint: () => 'linted',
+					upload: (controller) => {
+						const message = controller.attempt === 1 ? 'first refusal' : 'second refusal'
+						thrown.handler(message)
+						throw new Error(message)
+					},
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const account = WORKFLOWS.narrate(RELEASE, await runner.execute(RELEASE))
+			expect([thrown.calls, JSON.stringify(account).includes('first refusal')]).toEqual([
+				[['first refusal'], ['second refusal']],
 				false,
 			])
 		})
 
-		it('carries on each line the source members that supply it, in a projection the contract admits', async () => {
+		it('carries on each line the source members that supply it', async () => {
 			const runner = createWorkflowRunner({
 				functions: {
 					compile: () => 'built',
@@ -2930,8 +3008,6 @@ describe('FamilyNarrator', () => {
 				build?.source,
 				build?.lines[0]?.source,
 				ship?.lines[0]?.source,
-				accountContract.audit(JSON.parse(JSON.stringify(projectAccount(account)))),
-				isAccount(account),
 			]).toEqual([
 				{ status: 'failed' },
 				{ phase: 'build', status: 'completed' },
@@ -2943,12 +3019,28 @@ describe('FamilyNarrator', () => {
 					attempts: 2,
 					failure: { origin: 'handler', message: 'upload refused' },
 				},
-				[],
-				true,
 			])
 		})
 
-		it('states the failed write of a durable run whose job removal fails, and not the missed final state', async () => {
+		it('builds an account of a run whose projection the contract admits', async () => {
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => 'built',
+					lint: () => 'linted',
+					upload: () => {
+						throw new Error('upload refused')
+					},
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const account = WORKFLOWS.narrate(RELEASE, await runner.execute(RELEASE))
+			expect([
+				accountContract.audit(JSON.parse(JSON.stringify(projectAccount(account)))),
+				isAccount(account),
+			]).toEqual([[], true])
+		})
+
+		it('states the failed write of a run on durable storage whose job removal fails, and not the missed final state', async () => {
 			const inner = createInMemoryWorkflowStorage()
 			const runner = createWorkflowRunner({
 				storage: {
@@ -2962,7 +3054,7 @@ describe('FamilyNarrator', () => {
 				},
 				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
 			})
-			onTestFinished(() => runner.destroy().catch(() => undefined))
+			onTestFinished(() => expect(runner.destroy()).rejects.toThrow('queue destroy cleanup failed'))
 			const result = await runner.execute(RELEASE)
 			const account = WORKFLOWS.narrate(RELEASE, result)
 			expect([
@@ -2997,7 +3089,7 @@ describe('FamilyNarrator', () => {
 				storage: createInMemoryWorkflowStorage(),
 				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
 			})
-			onTestFinished(() => runner.destroy().catch(() => undefined))
+			onTestFinished(() => expect(runner.destroy()).rejects.toThrow('queue destroy cleanup failed'))
 			onTestFinished(() => durable.destroy())
 			// No runner path settles `durable: false` without a fault, so this pair drops the fault of a real one.
 			const { fault: _fault, ...missed } = await runner.execute(RELEASE)
@@ -3097,6 +3189,50 @@ describe('FamilyNarrator', () => {
 			])
 		})
 
+		it('names the task of a fault by its id where no phase holds that id', async () => {
+			const inner = createInMemoryWorkflowStorage()
+			const tree = createWorkflow(RELEASE)
+			const runner = createWorkflowRunner({
+				storage: {
+					...inner,
+					journal: {
+						save: (entry) =>
+							entry.event === 'remove'
+								? Promise.reject(new Error('disk full'))
+								: inner.journal.save(entry),
+						load: (run, after) => inner.journal.load(run, after),
+						remove: (run) => inner.journal.remove(run),
+						clear: () => inner.journal.clear(),
+					},
+				},
+				functions: {
+					compile: () => {
+						tree.phase('ship')?.add({ id: 'notify', name: 'Notify' })
+						tree.phase('ship')?.remove('notify')
+						return 'built'
+					},
+					lint: () => 'linted',
+					upload: () => 'uploaded',
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(tree)
+			const fault = WORKFLOWS.narrate(RELEASE, result).lines.at(-1)
+			expect([
+				result.fault,
+				result.workflow
+					.snapshot()
+					.phases.some((phase) => phase.tasks.some((task) => task.id === 'notify')),
+				fault?.text,
+				fault?.source,
+			]).toEqual([
+				{ checkpoint: 'change', message: 'disk full', task: 'notify' },
+				false,
+				'The change write failed: disk full, for notify',
+				{ durability: { checkpoint: 'change', message: 'disk full', task: 'notify' } },
+			])
+		})
+
 		it('reads the snapshot once', async () => {
 			const runner = createWorkflowRunner({
 				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
@@ -3123,6 +3259,7 @@ describe('FamilyNarrator', () => {
 			})
 			onTestFinished(() => runner.destroy())
 			const result = await runner.execute(RELEASE)
+			// No real tree throws from its `snapshot` method, so this result wraps a real run.
 			const account = WORKFLOWS.narrate(RELEASE, {
 				...result,
 				workflow: {
@@ -3137,14 +3274,14 @@ describe('FamilyNarrator', () => {
 			])
 		})
 
-		it('gives no answer and no line of a snapshot its guard refuses', async () => {
+		it('gives no answer and no line of a snapshot whose task member throws as it is read', async () => {
 			const runner = createWorkflowRunner({
 				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
 			})
 			onTestFinished(() => runner.destroy())
 			const result = await runner.execute(RELEASE)
 			const snapshot = result.workflow.snapshot()
-			// A task whose attempts are no number is malformed data the guard refuses.
+			// A task whose `attempts` read throws is malformed data that no real tree returns.
 			const account = WORKFLOWS.narrate(RELEASE, {
 				...result,
 				workflow: {
@@ -3208,6 +3345,7 @@ describe('FamilyNarrator', () => {
 		it('states no order the run did not follow', async () => {
 			const runner = createWorkflowRunner({
 				functions: {
+					// delay-control: no event marks the settling of lint, and the delay lets lint settle before compile, out of position order.
 					compile: () => waitForDelay(30).then(() => 'built'),
 					lint: () => 'linted',
 					upload: () => 'uploaded',
@@ -3242,30 +3380,53 @@ describe('FamilyNarrator', () => {
 			]).toEqual([true, 'Compile: completed', false])
 		})
 
-		it('states no refused definition, which the runner settles with no result', async () => {
-			const ghost: WorkflowDefinition = {
-				...RELEASE,
-				phases: [
-					{
-						id: 'build',
-						name: 'Build',
-						tasks: [{ id: 'haunt', name: 'Haunt', behavior: 'ghost' }],
-					},
+		it.each<{
+			label: string
+			tasks: FamilyWorkflow['phases'][number]['tasks']
+			written: readonly string[]
+		}>([
+			{
+				label: 'repeats a task id',
+				tasks: [
+					{ id: 'compile', name: 'Compile', behavior: 'compile' },
+					{ id: 'compile', name: 'Recompile', behavior: 'compile' },
 				],
+				written: ['Build', '  Compile', '    runs compile', '  Recompile', '    runs compile'],
+			},
+			{
+				label: 'names an unknown behavior',
+				tasks: [{ id: 'haunt', name: 'Haunt', behavior: 'ghost' }],
+				written: ['Build', '  Haunt', '    runs ghost'],
+			},
+		])('states no refusal in the guide of a definition that $label', ({ tasks, written }) => {
+			const definition: FamilyWorkflow = {
+				id: 'release',
+				name: 'Release',
+				phases: [{ id: 'build', name: 'Build', tasks }],
 			}
-			const runner = createWorkflowRunner({ functions: { compile: () => 'built' } })
-			onTestFinished(() => runner.destroy())
-			const refusal = await runner.execute(ghost).then(
-				() => undefined,
-				(error: unknown) => error,
-			)
-			const written = renderAccount(WORKFLOWS.describe(ghost), { detail: 'full' })
+			const rendered = renderAccount(WORKFLOWS.describe(definition), { detail: 'full' })
 			expect([
-				isInterpretError(refusal),
-				refusal instanceof Error,
-				written.split('\n').slice(4),
-				/refus|no answer|register/i.test(written),
-			]).toEqual([false, true, ['Build', '  Haunt', '    runs ghost'], false])
+				rendered.split('\n').slice(2),
+				/refus|no answer|register|duplicate|unknown/i.test(rendered),
+			]).toEqual([written, false])
+		})
+
+		it('states no paused mark for a snapshot whose gate reads closed', async () => {
+			const runner = createWorkflowRunner({
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			const snapshot = result.workflow.snapshot()
+			// No real run settles with its gate closed, because a settled tree reads its gate open.
+			const account = WORKFLOWS.narrate(RELEASE, {
+				...result,
+				workflow: { snapshot: () => ({ ...snapshot, paused: true }) },
+			})
+			expect([
+				account.lines.map((line) => line.text),
+				/paus/i.test(JSON.stringify(account)),
+			]).toEqual([['Release: completed', 'Build: completed', 'Ship: completed'], false])
 		})
 
 		it('states no paused mark and no resumed mark', async () => {

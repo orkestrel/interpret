@@ -100,6 +100,7 @@ import {
 	whereOf,
 	isString,
 	isSuccess,
+	isFalse,
 	isTrue,
 	literalOf,
 	nullableOf,
@@ -2036,7 +2037,7 @@ export const isFamilyWorkflow: Guard<FamilyWorkflow> = objectOf(
  * Determines whether a value is a {@link FamilyTaskResult}, whatever other members it holds.
  *
  * @remarks
- * A success's `value` is never read, so it is not checked.
+ * A success's `value` member is never read, so it is not checked.
  *
  * @param value - The value to test
  * @returns True if every member an account reads conforms; false otherwise
@@ -2053,7 +2054,7 @@ export const isFamilyTaskResult: Guard<FamilyTaskResult> = objectOf(
 	{
 		result: unionOf(
 			whereOf(objectOf({ success: isTrue }), (_candidate): _candidate is Success<unknown> => true),
-			objectOf({ success: literalOf(false), error: isFamilyTaskFailure }),
+			objectOf({ success: isFalse, error: isFamilyTaskFailure }),
 		),
 	},
 	['result'],
@@ -2134,7 +2135,7 @@ export const isFamilyWorkflowSnapshot: Guard<FamilyWorkflowSnapshot> = objectOf(
  * Determines whether a value is a {@link FamilyWorkflowResult}, whatever other members it holds.
  *
  * @remarks
- * `workflow.snapshot` is checked to be a function and is never called.
+ * The `workflow.snapshot` member is checked to be a function and is never called.
  *
  * @param value - The value to test
  * @returns True if every member an account reads conforms; false otherwise
@@ -2150,7 +2151,6 @@ export const isFamilyWorkflowSnapshot: Guard<FamilyWorkflowSnapshot> = objectOf(
  */
 export const isFamilyWorkflowResult: Guard<FamilyWorkflowResult> = objectOf(
 	{
-		// The snapshot's shape is read where it is called, so a function is all this admits.
 		workflow: whereOf(
 			objectOf({ snapshot: isFunction }),
 			(_candidate): _candidate is FamilyWorkflowResult['workflow'] => true,

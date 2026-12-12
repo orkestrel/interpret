@@ -193,7 +193,7 @@ import {
 	matchesTolerance,
 	normalizeLine,
 	normalizeNegation,
-	readFamilyWorkflowSnapshot,
+	extractFamilyWorkflowSnapshot,
 	refusalToSource,
 	renderCitedReasons,
 	renderName,
@@ -540,7 +540,7 @@ export class Narrator implements NarratorInterface {
 			id: definition.id,
 			name: renderName(definition, this.#lexicon.frames['value.quoted']),
 			success:
-				'workflow' in result ? readFamilyWorkflowSnapshot(result) !== undefined : result.success,
+				'workflow' in result ? extractFamilyWorkflowSnapshot(result) !== undefined : result.success,
 			lines: answered
 				? this.#resultLines(definition, result)
 				: [this.#refusedLine(definition, [], [])],

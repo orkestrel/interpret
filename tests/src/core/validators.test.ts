@@ -659,143 +659,173 @@ describe('the workflow boundary', () => {
 		],
 	}
 
-	it('admits each part of a real run and its definition, whatever else each holds, and refuses each member it reads', async () => {
-		const inner = createInMemoryWorkflowStorage()
-		const runner = createWorkflowRunner({
-			storage: {
-				...inner,
-				journal: {
-					save: (entry) =>
-						entry.event === 'complete'
-							? Promise.reject(new Error('disk full'))
-							: inner.journal.save(entry),
-					load: (run, after) => inner.journal.load(run, after),
-					remove: (run) => inner.journal.remove(run),
-					clear: () => inner.journal.clear(),
+	it.each<{
+		readonly label: string
+		readonly guard: (value: unknown) => boolean
+		readonly part:
+			| 'task'
+			| 'phase'
+			| 'workflow'
+			| 'failure'
+			| 'outcome'
+			| 'taskSnapshot'
+			| 'phaseSnapshot'
+			| 'snapshot'
+			| 'fault'
+			| 'result'
+		readonly required: readonly string[]
+		readonly refused: Readonly<Record<string, unknown>>
+	}>([
+		{
+			label: 'isFamilyTask',
+			guard: isFamilyTask,
+			part: 'task',
+			required: ['id', 'name'],
+			refused: { id: 5, name: 5, description: 5, behavior: 5, retries: '1', timeout: '500' },
+		},
+		{
+			label: 'isFamilyPhase',
+			guard: isFamilyPhase,
+			part: 'phase',
+			required: ['id', 'name', 'tasks'],
+			refused: {
+				id: 5,
+				name: 5,
+				description: 5,
+				tasks: [{ id: 't' }],
+				concurrency: '2',
+				bail: 'yes',
+			},
+		},
+		{
+			label: 'isFamilyWorkflow',
+			guard: isFamilyWorkflow,
+			part: 'workflow',
+			required: ['id', 'name', 'phases'],
+			refused: { id: 5, name: 5, description: 5, phases: [{ id: 'p' }], bail: 'yes' },
+		},
+		{
+			label: 'isFamilyTaskFailure',
+			guard: isFamilyTaskFailure,
+			part: 'failure',
+			required: ['origin', 'message'],
+			refused: { origin: 5, message: 5 },
+		},
+		{
+			label: 'isFamilyTaskResult',
+			guard: isFamilyTaskResult,
+			part: 'outcome',
+			required: [],
+			refused: { result: { success: false, error: { origin: 'handler' } } },
+		},
+		{
+			label: 'isFamilyTaskSnapshot',
+			guard: isFamilyTaskSnapshot,
+			part: 'taskSnapshot',
+			required: ['id', 'name', 'status', 'attempts'],
+			refused: {
+				id: 5,
+				name: 5,
+				status: 5,
+				attempts: '1',
+				retries: '1',
+				result: { result: { success: 'no' } },
+			},
+		},
+		{
+			label: 'isFamilyPhaseSnapshot',
+			guard: isFamilyPhaseSnapshot,
+			part: 'phaseSnapshot',
+			required: ['id', 'name', 'status', 'bail', 'tasks'],
+			refused: { id: 5, name: 5, status: 5, override: 5, bail: 'yes', tasks: [{ id: 't' }] },
+		},
+		{
+			label: 'isFamilyWorkflowSnapshot',
+			guard: isFamilyWorkflowSnapshot,
+			part: 'snapshot',
+			required: ['phases'],
+			refused: { override: 5, phases: [{ id: 'p' }] },
+		},
+		{
+			label: 'isFamilyWorkflowFault',
+			guard: isFamilyWorkflowFault,
+			part: 'fault',
+			required: ['checkpoint', 'message'],
+			refused: { checkpoint: 5, message: 5, task: 5, attempt: '1' },
+		},
+		{
+			label: 'isFamilyWorkflowResult',
+			guard: isFamilyWorkflowResult,
+			part: 'result',
+			required: ['workflow', 'status'],
+			refused: {
+				workflow: { snapshot: 'not a function' },
+				status: 5,
+				durable: 'yes',
+				fault: { checkpoint: 'final' },
+			},
+		},
+	])(
+		'`$label` admits its part of a real run, whatever else it holds, and refuses each member it reads',
+		async ({ guard, part, required, refused }) => {
+			const inner = createInMemoryWorkflowStorage()
+			const runner = createWorkflowRunner({
+				storage: {
+					...inner,
+					journal: {
+						save: (entry) =>
+							entry.event === 'complete'
+								? Promise.reject(new Error('disk full'))
+								: inner.journal.save(entry),
+						load: (run, after) => inner.journal.load(run, after),
+						remove: (run) => inner.journal.remove(run),
+						clear: () => inner.journal.clear(),
+					},
 				},
-			},
-			functions: {
-				pass: () => 'passed',
-				fail: () => {
-					throw new Error('lint refused')
+				functions: {
+					pass: () => 'passed',
+					fail: () => {
+						throw new Error('lint refused')
+					},
 				},
-			},
-		})
-		const plain = createWorkflowRunner({
-			functions: {
-				pass: () => 'passed',
-				fail: () => {
-					throw new Error('lint refused')
+			})
+			const plain = createWorkflowRunner({
+				functions: {
+					pass: () => 'passed',
+					fail: () => {
+						throw new Error('lint refused')
+					},
 				},
-			},
-		})
-		onTestFinished(() => runner.destroy())
-		onTestFinished(() => plain.destroy())
-		const faulted = await runner.execute(definition)
-		const result = await plain.execute(definition)
-		const snapshot = result.workflow.snapshot()
-		const phase = requireValue(snapshot.phases[0])
-		const failed = requireValue(phase.tasks.find((task) => task.status === 'failed'))
-		const outcome = requireValue(failed.result)
-		const failure = requireValue(outcome.result)
-		const error = requireValue(
-			[failure].flatMap((settled) => (settled.success ? [] : [settled.error]))[0],
-		)
-		const rows: ReadonlyArray<{
-			readonly guard: (value: unknown) => boolean
-			readonly value: object
-			readonly required: readonly string[]
-			readonly refused: Readonly<Record<string, unknown>>
-		}> = [
-			{
-				guard: isFamilyTask,
-				value: requireValue(definition.phases[0]?.tasks[0]),
-				required: ['id', 'name'],
-				refused: { id: 5, name: 5, description: 5, behavior: 5, retries: '1', timeout: '500' },
-			},
-			{
-				guard: isFamilyPhase,
-				value: requireValue(definition.phases[0]),
-				required: ['id', 'name', 'tasks'],
-				refused: {
-					id: 5,
-					name: 5,
-					description: 5,
-					tasks: [{ id: 't' }],
-					concurrency: '2',
-					bail: 'yes',
-				},
-			},
-			{
-				guard: isFamilyWorkflow,
-				value: definition,
-				required: ['id', 'name', 'phases'],
-				refused: { id: 5, name: 5, description: 5, phases: [{ id: 'p' }], bail: 'yes' },
-			},
-			{
-				guard: isFamilyTaskFailure,
-				value: error,
-				required: ['origin', 'message'],
-				refused: { origin: 5, message: 5 },
-			},
-			{
-				guard: isFamilyTaskResult,
-				value: outcome,
-				required: [],
-				refused: { result: { success: false, error: { origin: 'handler' } } },
-			},
-			{
-				guard: isFamilyTaskSnapshot,
-				value: failed,
-				required: ['id', 'name', 'status', 'attempts'],
-				refused: {
-					id: 5,
-					name: 5,
-					status: 5,
-					attempts: '1',
-					retries: '1',
-					result: { result: { success: 'no' } },
-				},
-			},
-			{
-				guard: isFamilyPhaseSnapshot,
-				value: phase,
-				required: ['id', 'name', 'status', 'bail', 'tasks'],
-				refused: {
-					id: 5,
-					name: 5,
-					status: 5,
-					override: 5,
-					bail: 'yes',
-					tasks: [{ id: 't' }],
-				},
-			},
-			{
-				guard: isFamilyWorkflowSnapshot,
-				value: snapshot,
-				required: ['phases'],
-				refused: { override: 5, phases: [{ id: 'p' }] },
-			},
-			{
-				guard: isFamilyWorkflowFault,
-				value: requireValue(faulted.fault),
-				required: ['checkpoint', 'message'],
-				refused: { checkpoint: 5, message: 5, task: 5, attempt: '1' },
-			},
-			{
-				guard: isFamilyWorkflowResult,
-				value: faulted,
-				required: ['workflow', 'status'],
-				refused: {
-					workflow: { snapshot: 'not a function' },
-					status: 5,
-					durable: 'yes',
-					fault: { checkpoint: 'final' },
-				},
-			},
-		]
-		expect([faulted.fault?.checkpoint, failure.success]).toEqual(['settlement', false])
-		for (const { guard, value, required, refused } of rows) {
+			})
+			onTestFinished(() => runner.destroy())
+			onTestFinished(() => plain.destroy())
+			const faulted = await runner.execute(definition)
+			const result = await plain.execute(definition)
+			const snapshot = result.workflow.snapshot()
+			const built = requireValue(snapshot.phases.find((entry) => entry.id === 'build'))
+			const failed = requireValue(built.tasks.find((task) => task.status === 'failed'))
+			const outcome = requireValue(failed.result)
+			const failure = requireValue(outcome.result)
+			const error = requireValue(
+				[failure]
+					.flatMap((settled) => (settled.success ? [] : [settled.error]))
+					.find((entry) => entry.origin === 'handler'),
+			)
+			const phase = requireValue(definition.phases.find((entry) => entry.id === 'build'))
+			const parts: Readonly<Record<typeof part, object>> = {
+				task: requireValue(phase.tasks.find((task) => task.id === 'compile')),
+				phase,
+				workflow: definition,
+				failure: error,
+				outcome,
+				taskSnapshot: failed,
+				phaseSnapshot: built,
+				snapshot,
+				fault: requireValue(faulted.fault),
+				result: faulted,
+			}
+			const value = parts[part]
+			expect([faulted.fault?.checkpoint, failure.success]).toEqual(['settlement', false])
 			expect([guard(value), guard({ ...value, extra: () => 'anything' })]).toEqual([true, true])
 			expect(guard(Object.create(value))).toBe(true)
 			for (const [member, bad] of Object.entries(refused)) {
@@ -819,8 +849,8 @@ describe('the workflow boundary', () => {
 			expect(guard(bare)).toBe(true)
 			for (const junk of createHostileValues()) expect(typeof guard(junk)).toBe('boolean')
 			for (const junk of [null, undefined, 5, 'words', []]) expect(guard(junk)).toBe(false)
-		}
-	})
+		},
+	)
 
 	it('admits a task result that holds no outcome, and a success whose value it never reads', () => {
 		expect([
@@ -834,7 +864,7 @@ describe('the workflow boundary', () => {
 		]).toEqual([true, true, true, false, true])
 	})
 
-	it('reads that a result’s `workflow.snapshot` is a function and never calls it', async () => {
+	it('reads that the `workflow.snapshot` member of a result is a function and never calls it', async () => {
 		const runner = createWorkflowRunner({ functions: { pass: () => 'passed' } })
 		onTestFinished(() => runner.destroy())
 		const result = await runner.execute({
@@ -852,9 +882,9 @@ describe('the workflow boundary', () => {
 		const admitted = isFamilyWorkflowResult({
 			...result,
 			workflow: {
-				snapshot: (): never => {
+				snapshot: () => {
 					reads.handler()
-					throw new Error('read')
+					return result.workflow.snapshot()
 				},
 			},
 		})

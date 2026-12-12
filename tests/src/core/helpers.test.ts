@@ -122,7 +122,9 @@ import {
 	mergeTable,
 	projectAccount,
 	projectAccountLine,
-	readFamilyWorkflowSnapshot,
+	collectWorkflowGaps,
+	extractFamilyWorkflowSnapshot,
+	isFamilyWorkflowSnapshot,
 	scanNumbers,
 	buildAccountLine,
 	buildSubject,
@@ -2237,7 +2239,7 @@ describe('the reasons', () => {
 		})
 	})
 
-	it('`readFamilyWorkflowSnapshot` reads a run’s snapshot once, and nothing that throws or its guard refuses', async () => {
+	it('`extractFamilyWorkflowSnapshot` calls the `snapshot` method of a run once', async () => {
 		const runner = createWorkflowRunner({ functions: { pass: () => 'passed' } })
 		onTestFinished(() => runner.destroy())
 		const result = await runner.execute({
@@ -2252,17 +2254,35 @@ describe('the reasons', () => {
 			],
 		})
 		const reads = createRecorder<readonly []>()
-		const snapshot = result.workflow.snapshot()
-		const counted = readFamilyWorkflowSnapshot({
+		// The run's own tree answers each call, and the recorder counts them.
+		const extracted = extractFamilyWorkflowSnapshot({
 			...result,
 			workflow: {
 				snapshot: () => {
 					reads.handler()
-					return snapshot
+					return result.workflow.snapshot()
 				},
 			},
 		})
-		const torn = readFamilyWorkflowSnapshot({
+		expect([reads.count, isFamilyWorkflowSnapshot(extracted)]).toEqual([1, true])
+	})
+
+	it('`extractFamilyWorkflowSnapshot` returns no snapshot where the `snapshot` method throws', async () => {
+		const runner = createWorkflowRunner({ functions: { pass: () => 'passed' } })
+		onTestFinished(() => runner.destroy())
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'pass' }],
+				},
+			],
+		})
+		// No real tree throws from its snapshot method, so this result wraps a real run.
+		const extracted = extractFamilyWorkflowSnapshot({
 			...result,
 			workflow: {
 				snapshot: (): never => {
@@ -2270,8 +2290,26 @@ describe('the reasons', () => {
 				},
 			},
 		})
-		// Malformed data: a snapshot whose `phases` member throws as it is read.
-		const malformed = readFamilyWorkflowSnapshot({
+		expect(extracted).toBeUndefined()
+	})
+
+	it('`extractFamilyWorkflowSnapshot` returns no snapshot whose `phases` member throws as it is read', async () => {
+		const runner = createWorkflowRunner({ functions: { pass: () => 'passed' } })
+		onTestFinished(() => runner.destroy())
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'pass' }],
+				},
+			],
+		})
+		const snapshot = result.workflow.snapshot()
+		// Malformed data: the run's snapshot with a `phases` member that throws as it is read.
+		const extracted = extractFamilyWorkflowSnapshot({
 			...result,
 			workflow: {
 				snapshot: () => ({
@@ -2282,11 +2320,145 @@ describe('the reasons', () => {
 				}),
 			},
 		})
-		expect([counted === snapshot, reads.count, torn, malformed]).toEqual([
-			true,
-			1,
-			undefined,
-			undefined,
+		expect([isFamilyWorkflowSnapshot(snapshot), extracted]).toEqual([true, undefined])
+	})
+
+	it('`extractFamilyWorkflowSnapshot` returns no snapshot of a shape the guard refuses', async () => {
+		const runner = createWorkflowRunner({ functions: { pass: () => 'passed' } })
+		onTestFinished(() => runner.destroy())
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'pass' }],
+				},
+			],
+		})
+		const snapshot = result.workflow.snapshot()
+		// Malformed data: a proxy over each task of the run reads its `attempts` member as text.
+		const extracted = extractFamilyWorkflowSnapshot({
+			...result,
+			workflow: {
+				snapshot: () => ({
+					...snapshot,
+					phases: snapshot.phases.map((phase) => ({
+						...phase,
+						tasks: phase.tasks.map(
+							(task) =>
+								new Proxy(task, {
+									get: (target, key) =>
+										key === 'attempts' ? String(target.attempts) : Reflect.get(target, key),
+								}),
+						),
+					})),
+				}),
+			},
+		})
+		expect([isFamilyWorkflowSnapshot(snapshot), extracted]).toEqual([true, undefined])
+	})
+
+	it('`extractFamilyWorkflowSnapshot` returns an owned copy that keeps a returned value by reference', async () => {
+		const artifact = { path: 'dist/app.js' }
+		const runner = createWorkflowRunner({ functions: { pass: () => artifact } })
+		onTestFinished(() => runner.destroy())
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'pass' }],
+				},
+			],
+		})
+		const foreign = result.workflow.snapshot()
+		const extracted = requireValue(
+			extractFamilyWorkflowSnapshot({ ...result, workflow: { snapshot: () => foreign } }),
+		)
+		const phase = requireValue(foreign.phases.find((entry) => entry.id === 'build'))
+		const task = requireValue(phase.tasks.find((entry) => entry.id === 'compile'))
+		const owned = requireValue(extracted.phases.find((entry) => entry.id === 'build'))
+		const copied = requireValue(owned.tasks.find((entry) => entry.id === 'compile'))
+		const values = [copied.result?.result, task.result?.result].flatMap((settled) =>
+			settled?.success === true ? [settled.value] : [],
+		)
+		expect([
+			extracted === foreign,
+			owned === phase,
+			copied === task,
+			copied.result === task.result,
+			values.length,
+			new Set(values).size,
+			'paused' in foreign,
+			'paused' in extracted,
+		]).toEqual([false, false, false, false, 2, 1, true, false])
+	})
+
+	it('`extractFamilyWorkflowSnapshot` reads each member once, so a getter that throws on a second read passes', async () => {
+		const runner = createWorkflowRunner({ functions: { pass: () => 'passed' } })
+		onTestFinished(() => runner.destroy())
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'pass' }],
+				},
+			],
+		})
+		const snapshot = result.workflow.snapshot()
+		const reads = createRecorder<readonly []>()
+		// Malformed data: each task's `attempts` member answers its first read and throws on the next.
+		const extracted = extractFamilyWorkflowSnapshot({
+			...result,
+			workflow: {
+				snapshot: () => ({
+					...snapshot,
+					phases: snapshot.phases.map((phase) => ({
+						...phase,
+						tasks: phase.tasks.map((task) => ({
+							...task,
+							get attempts(): number {
+								reads.handler()
+								if (reads.count > 1) throw new Error('attempts read twice')
+								return task.attempts
+							},
+						})),
+					})),
+				}),
+			},
+		})
+		expect([isFamilyWorkflowSnapshot(extracted), reads.count]).toEqual([true, 1])
+	})
+
+	it('`collectWorkflowGaps` names each part whose name is its id or blank, in position order', () => {
+		expect(
+			collectWorkflowGaps({
+				id: 'release',
+				name: 'release',
+				phases: [
+					{
+						id: 'build',
+						name: ' ',
+						tasks: [
+							{ id: 'compile', name: 'compile' },
+							{ id: 'lint', name: 'Lint' },
+						],
+					},
+					{ id: 'ship', name: 'Ship', tasks: [{ id: 'compile', name: '' }] },
+				],
+			}),
+		).toEqual([
+			{ word: 'name', part: 'definition', id: 'release' },
+			{ word: 'name', part: 'phase', id: 'build' },
+			{ word: 'name', part: 'task', id: 'compile' },
+			{ word: 'name', part: 'task', id: 'compile' },
 		])
 	})
 
