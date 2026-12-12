@@ -272,6 +272,8 @@ export const accountSourceShape: ContractShape = objectShape({
 	scope: optionalShape(stringShape()),
 	line: optionalShape(stringShape()),
 	pass: optionalShape(stringShape()),
+	phase: optionalShape(stringShape()),
+	task: optionalShape(stringShape()),
 	check: optionalShape(
 		objectShape({
 			field: fieldPathShape,
@@ -282,6 +284,17 @@ export const accountSourceShape: ContractShape = objectShape({
 	result: optionalShape(checkResultShape),
 	fault: optionalShape(auditFaultShape()),
 	refusal: optionalShape(reasonRefusalShape),
+	status: optionalShape(stringShape()),
+	attempts: optionalShape(numberShape()),
+	failure: optionalShape(objectShape({ origin: stringShape(), message: stringShape() })),
+	durability: optionalShape(
+		objectShape({
+			checkpoint: stringShape(),
+			message: stringShape(),
+			task: optionalShape(stringShape()),
+			attempt: optionalShape(numberShape()),
+		}),
+	),
 })
 
 /**

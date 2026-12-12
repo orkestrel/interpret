@@ -48,6 +48,8 @@ import type {
 	FamilyFinding,
 	FamilyNarratorOptions,
 	FamilyResult,
+	FamilyWorkflowResult,
+	FamilyWorkflowSnapshot,
 	FieldRecord,
 	FieldStanding,
 	FieldStatus,
@@ -216,6 +218,7 @@ import {
 	isAgreementKey,
 	isAgreementNumber,
 	isCountKey,
+	isFamilyWorkflowSnapshot,
 	isFrameName,
 	isFramePool,
 	isGlossary,
@@ -1273,6 +1276,9 @@ export function scanLexicon(input: unknown): readonly string[] {
 			case 'effects':
 			case 'statuses':
 			case 'dispositions':
+			case 'lifecycles':
+			case 'origins':
+			case 'checkpoints':
 			case 'values':
 			case 'joins':
 			case 'prose':
@@ -1542,6 +1548,9 @@ export function mergeLexicon(base: Lexicon, input: LexiconInput): Lexicon {
 		effects: Object.freeze({ ...base.effects, ...input.effects }),
 		statuses: Object.freeze({ ...base.statuses, ...input.statuses }),
 		dispositions: Object.freeze({ ...base.dispositions, ...input.dispositions }),
+		lifecycles: Object.freeze({ ...base.lifecycles, ...input.lifecycles }),
+		origins: Object.freeze({ ...base.origins, ...input.origins }),
+		checkpoints: Object.freeze({ ...base.checkpoints, ...input.checkpoints }),
 		values: Object.freeze({ ...base.values, ...input.values }),
 		joins: Object.freeze({ ...base.joins, ...input.joins }),
 		prose: Object.freeze({ ...base.prose, ...input.prose }),
@@ -2850,7 +2859,7 @@ export function cloneRecordStamp<TRecord extends RecordStamp>(record: TRecord): 
  * ```
  */
 export function cloneAccountSource(source: AccountSource): AccountSource {
-	const { check, result, fault, refusal } = source
+	const { check, result, fault, refusal, failure, durability } = source
 	return {
 		...source,
 		...(check === undefined ? {} : { check: cloneCheck(check) }),
@@ -2865,6 +2874,19 @@ export function cloneAccountSource(source: AccountSource): AccountSource {
 				}),
 		...(fault === undefined ? {} : { fault: structuredClone(fault) }),
 		...(refusal === undefined ? {} : { refusal: cloneRefusal(refusal) }),
+		...(failure === undefined
+			? {}
+			: { failure: { origin: failure.origin, message: failure.message } }),
+		...(durability === undefined
+			? {}
+			: {
+					durability: {
+						checkpoint: durability.checkpoint,
+						message: durability.message,
+						...(durability.task === undefined ? {} : { task: durability.task }),
+						...(durability.attempt === undefined ? {} : { attempt: durability.attempt }),
+					},
+				}),
 	}
 }
 
@@ -5982,6 +6004,31 @@ export function collectFamilyFindings(
 		return [...result.qualification.findings, ...result.determinations]
 	}
 	return []
+}
+
+/**
+ * Reads the snapshot of a workflow result once and admits it.
+ *
+ * @param result - The workflow result to read
+ * @returns The admitted snapshot, or `undefined` where `snapshot()` throws or returns a value
+ * `isFamilyWorkflowSnapshot` refuses
+ *
+ * @example
+ * ```ts
+ * import { readFamilyWorkflowSnapshot } from '@orkestrel/interpret'
+ *
+ * readFamilyWorkflowSnapshot({
+ * 	workflow: { snapshot: () => ({ phases: [] }) },
+ * 	status: 'completed',
+ * }) // { phases: [] }
+ * ```
+ */
+export function readFamilyWorkflowSnapshot(
+	result: FamilyWorkflowResult,
+): FamilyWorkflowSnapshot | undefined {
+	const read = attempt(() => result.workflow.snapshot())
+	if (!isSuccess(read)) return undefined
+	return isFamilyWorkflowSnapshot(read.value) ? read.value : undefined
 }
 
 /**

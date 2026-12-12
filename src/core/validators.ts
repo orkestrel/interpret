@@ -1,4 +1,4 @@
-import type { Guard } from '@orkestrel/contract'
+import type { Guard, Success } from '@orkestrel/contract'
 import type { Check, CheckResult, Definition } from '@orkestrel/reason'
 import type {
 	Account,
@@ -33,6 +33,16 @@ import type {
 	FamilyWorksheet,
 	FamilyWorksheetFactor,
 	FamilyWorksheetGroup,
+	FamilyPhase,
+	FamilyPhaseSnapshot,
+	FamilyTask,
+	FamilyTaskFailure,
+	FamilyTaskResult,
+	FamilyTaskSnapshot,
+	FamilyWorkflow,
+	FamilyWorkflowFault,
+	FamilyWorkflowResult,
+	FamilyWorkflowSnapshot,
 	FieldRecord,
 	FieldStanding,
 	FieldStatus,
@@ -90,6 +100,7 @@ import {
 	whereOf,
 	isString,
 	isSuccess,
+	isTrue,
 	literalOf,
 	nullableOf,
 	objectOf,
@@ -1115,6 +1126,44 @@ export const isAccountResult: Guard<CheckResult> = whereOf(
 )
 
 /**
+ * Determines whether a value is a {@link FamilyTaskFailure}, whatever other members it holds.
+ *
+ * @param value - The value to test
+ * @returns True if every member an account reads conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFamilyTaskFailure } from '@orkestrel/interpret'
+ *
+ * isFamilyTaskFailure({ origin: 'handler', message: 'upload refused' }) // true
+ * isFamilyTaskFailure({ origin: 'handler' }) // false
+ * ```
+ */
+export const isFamilyTaskFailure: Guard<FamilyTaskFailure> = objectOf({
+	origin: isString,
+	message: isString,
+})
+
+/**
+ * Determines whether a value is a {@link FamilyWorkflowFault}, whatever other members it holds.
+ *
+ * @param value - The value to test
+ * @returns True if every member an account reads conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFamilyWorkflowFault } from '@orkestrel/interpret'
+ *
+ * isFamilyWorkflowFault({ checkpoint: 'attempt', message: 'disk full', task: 'compile', attempt: 1 }) // true
+ * isFamilyWorkflowFault({ checkpoint: 'final' }) // false
+ * ```
+ */
+export const isFamilyWorkflowFault: Guard<FamilyWorkflowFault> = objectOf(
+	{ checkpoint: isString, message: isString, task: isString, attempt: isNumber },
+	['task', 'attempt'],
+)
+
+/**
  * Determines whether a value is an open {@link AccountSource} record.
  *
  * @param value - The value to test
@@ -1140,10 +1189,16 @@ export const isAccountSource: Guard<AccountSource> = objectOf(
 		scope: isString,
 		line: isString,
 		pass: isString,
+		phase: isString,
+		task: isString,
 		check: isAccountCheck,
 		result: isAccountResult,
 		fault: isAuditFault,
 		refusal: isReasonRefusal,
+		status: isString,
+		attempts: isNumber,
+		failure: isFamilyTaskFailure,
+		durability: isFamilyWorkflowFault,
 	},
 	[
 		'rule',
@@ -1156,10 +1211,16 @@ export const isAccountSource: Guard<AccountSource> = objectOf(
 		'scope',
 		'line',
 		'pass',
+		'phase',
+		'task',
 		'check',
 		'result',
 		'fault',
 		'refusal',
+		'status',
+		'attempts',
+		'failure',
+		'durability',
 	],
 )
 
@@ -1892,6 +1953,213 @@ export const isFamilyProgramResult: Guard<FamilyProgramResult> = objectOf(
 		faults: arrayOf(isAuditFault),
 	},
 	['disposition', 'rating'],
+)
+
+/**
+ * Determines whether a value is a {@link FamilyTask}, whatever other members it holds.
+ *
+ * @param value - The value to test
+ * @returns True if every member an account reads conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFamilyTask } from '@orkestrel/interpret'
+ *
+ * isFamilyTask({ id: 'compile', name: 'Compile', behavior: 'compile', retries: 1 }) // true
+ * isFamilyTask({ id: 'compile', name: 'Compile', retries: '1' }) // false
+ * ```
+ */
+export const isFamilyTask: Guard<FamilyTask> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		behavior: isString,
+		retries: isNumber,
+		timeout: isNumber,
+	},
+	['description', 'behavior', 'retries', 'timeout'],
+)
+
+/**
+ * Determines whether a value is a {@link FamilyPhase}, whatever other members it holds.
+ *
+ * @param value - The value to test
+ * @returns True if every member an account reads conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFamilyPhase } from '@orkestrel/interpret'
+ *
+ * isFamilyPhase({ id: 'build', name: 'Build', tasks: [], concurrency: 2 }) // true
+ * isFamilyPhase({ id: 'build', name: 'Build' }) // false
+ * ```
+ */
+export const isFamilyPhase: Guard<FamilyPhase> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		tasks: arrayOf(isFamilyTask),
+		concurrency: isNumber,
+		bail: isBoolean,
+	},
+	['description', 'concurrency', 'bail'],
+)
+
+/**
+ * Determines whether a value is a {@link FamilyWorkflow}, whatever other members it holds.
+ *
+ * @param value - The value to test
+ * @returns True if every member an account reads conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFamilyWorkflow } from '@orkestrel/interpret'
+ *
+ * isFamilyWorkflow({ id: 'release', name: 'Release', phases: [], bail: true }) // true
+ * isFamilyWorkflow({ id: 'release', name: 'Release' }) // false
+ * ```
+ */
+export const isFamilyWorkflow: Guard<FamilyWorkflow> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		phases: arrayOf(isFamilyPhase),
+		bail: isBoolean,
+	},
+	['description', 'bail'],
+)
+
+/**
+ * Determines whether a value is a {@link FamilyTaskResult}, whatever other members it holds.
+ *
+ * @remarks
+ * A success's `value` is never read, so it is not checked.
+ *
+ * @param value - The value to test
+ * @returns True if every member an account reads conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFamilyTaskResult } from '@orkestrel/interpret'
+ *
+ * isFamilyTaskResult({ result: { success: false, error: { origin: 'timeout', message: 'late' } } }) // true
+ * isFamilyTaskResult({ result: { success: false } }) // false
+ * ```
+ */
+export const isFamilyTaskResult: Guard<FamilyTaskResult> = objectOf(
+	{
+		result: unionOf(
+			whereOf(objectOf({ success: isTrue }), (_candidate): _candidate is Success<unknown> => true),
+			objectOf({ success: literalOf(false), error: isFamilyTaskFailure }),
+		),
+	},
+	['result'],
+)
+
+/**
+ * Determines whether a value is a {@link FamilyTaskSnapshot}, whatever other members it holds.
+ *
+ * @param value - The value to test
+ * @returns True if every member an account reads conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFamilyTaskSnapshot } from '@orkestrel/interpret'
+ *
+ * isFamilyTaskSnapshot({ id: 'compile', name: 'Compile', status: 'pending', attempts: 0 }) // true
+ * isFamilyTaskSnapshot({ id: 'compile', name: 'Compile', status: 'pending' }) // false
+ * ```
+ */
+export const isFamilyTaskSnapshot: Guard<FamilyTaskSnapshot> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		status: isString,
+		attempts: isNumber,
+		retries: isNumber,
+		result: isFamilyTaskResult,
+	},
+	['retries', 'result'],
+)
+
+/**
+ * Determines whether a value is a {@link FamilyPhaseSnapshot}, whatever other members it holds.
+ *
+ * @param value - The value to test
+ * @returns True if every member an account reads conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFamilyPhaseSnapshot } from '@orkestrel/interpret'
+ *
+ * isFamilyPhaseSnapshot({ id: 'build', name: 'Build', status: 'skipped', override: 'skipped', bail: false, tasks: [] }) // true
+ * isFamilyPhaseSnapshot({ id: 'build', name: 'Build', status: 'skipped', tasks: [] }) // false
+ * ```
+ */
+export const isFamilyPhaseSnapshot: Guard<FamilyPhaseSnapshot> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		status: isString,
+		override: isString,
+		bail: isBoolean,
+		tasks: arrayOf(isFamilyTaskSnapshot),
+	},
+	['override'],
+)
+
+/**
+ * Determines whether a value is a {@link FamilyWorkflowSnapshot}, whatever other members it holds.
+ *
+ * @param value - The value to test
+ * @returns True if every member an account reads conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFamilyWorkflowSnapshot } from '@orkestrel/interpret'
+ *
+ * isFamilyWorkflowSnapshot({ override: 'stopped', phases: [] }) // true
+ * isFamilyWorkflowSnapshot({ override: 'stopped' }) // false
+ * ```
+ */
+export const isFamilyWorkflowSnapshot: Guard<FamilyWorkflowSnapshot> = objectOf(
+	{ override: isString, phases: arrayOf(isFamilyPhaseSnapshot) },
+	['override'],
+)
+
+/**
+ * Determines whether a value is a {@link FamilyWorkflowResult}, whatever other members it holds.
+ *
+ * @remarks
+ * `workflow.snapshot` is checked to be a function and is never called.
+ *
+ * @param value - The value to test
+ * @returns True if every member an account reads conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isFamilyWorkflowResult } from '@orkestrel/interpret'
+ *
+ * const workflow = { snapshot: () => ({ phases: [] }) }
+ * isFamilyWorkflowResult({ workflow, status: 'completed', durable: true }) // true
+ * isFamilyWorkflowResult({ workflow: {}, status: 'completed' }) // false
+ * ```
+ */
+export const isFamilyWorkflowResult: Guard<FamilyWorkflowResult> = objectOf(
+	{
+		// The snapshot's shape is read where it is called, so a function is all this admits.
+		workflow: whereOf(
+			objectOf({ snapshot: isFunction }),
+			(_candidate): _candidate is FamilyWorkflowResult['workflow'] => true,
+		),
+		status: isString,
+		durable: isBoolean,
+		fault: isFamilyWorkflowFault,
+	},
+	['durable', 'fault'],
 )
 
 /**

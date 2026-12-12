@@ -23,6 +23,7 @@ import type {
 	WorksheetGroup,
 } from '@orkestrel/rater'
 import type { CheckResult, ReasonRefusal, ReasonResult } from '@orkestrel/reason'
+import type { WorkflowDefinition, WorkflowResult } from '@orkestrel/workflow'
 import type {
 	Account,
 	AccountDefinition,
@@ -46,6 +47,8 @@ import type {
 	FamilyWorksheet,
 	FamilyWorksheetFactor,
 	FamilyWorksheetGroup,
+	FamilyWorkflow,
+	FamilyWorkflowResult,
 	Glossary,
 	GlossaryGap,
 } from '@src/core'
@@ -73,8 +76,14 @@ import {
 	formatField,
 	REASON_REFUSAL_CAUSES,
 } from '@orkestrel/reason'
-import { captureError, requireValue } from '@orkestrel/test'
+import { captureError, createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
 import {
+	createInMemoryWorkflowStorage,
+	createWorkflow,
+	createWorkflowRunner,
+} from '@orkestrel/workflow'
+import {
+	accountContract,
 	DEFAULT_FORMATS,
 	DEFAULT_LEXICON,
 	FamilyNarrator,
@@ -89,12 +98,15 @@ import {
 	isFamilyQualificationResult,
 	isFamilyRating,
 	isFamilyRatingResult,
+	isFamilyWorkflow,
+	isFamilyWorkflowResult,
 	isInterpretError,
 	mergeLexicon,
 	Narrator,
+	projectAccount,
 	renderAccount,
 } from '@src/core'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 
 import {
 	buildFamilyProgram,
@@ -192,6 +204,34 @@ const MISSED = createQualificationDefinition(
 )
 
 const REFUSED = QUALIFIER.qualify({ room: 'attic' }, MISSED)
+
+// A release whose two phases hold the same task id, as `@orkestrel/workflow` admits and runs it.
+const RELEASE: WorkflowDefinition = {
+	id: 'release',
+	name: 'Release',
+	description: 'Builds and ships one version.',
+	bail: false,
+	phases: [
+		{
+			id: 'build',
+			name: 'Build',
+			tasks: [
+				{ id: 'compile', name: 'Compile', behavior: 'compile' },
+				{ id: 'lint', name: 'Lint', behavior: 'lint' },
+				{ id: 'notes', name: 'Notes' },
+			],
+		},
+		{
+			id: 'ship',
+			name: 'Ship',
+			concurrency: 1,
+			bail: true,
+			tasks: [{ id: 'compile', name: 'Upload', behavior: 'upload', retries: 1, timeout: 1500 }],
+		},
+	],
+}
+
+const WORKFLOWS = new FamilyNarrator(new Narrator())
 
 describe('FamilyNarrator', () => {
 	describe('the structural types', () => {
@@ -2270,7 +2310,9 @@ describe('FamilyNarrator', () => {
 			const score = buildWorkshopScore()
 			const facts = { ...buildWorkshopFacts(), depth: 10 }
 			const executed = requireValue(EXECUTED[5])[1]
-			const answers: ReadonlyArray<readonly [AccountDefinition, ReasonResult | FamilyResult]> = [
+			const answers: ReadonlyArray<
+				readonly [AccountDefinition, ReasonResult | Exclude<FamilyResult, FamilyWorkflowResult>]
+			> = [
 				[loan, createLogicalReasoner().reason({ age: 30 }, loan)],
 				[
 					score,
@@ -2576,6 +2618,677 @@ describe('FamilyNarrator', () => {
 			const narrated = family4.narrate(fourModeQual, evalResult)
 			expect(isAccount(narrated) && narrated.lines.length > 0).toBe(true)
 			expect(renderAccount(narrated, { detail: 'full' })).toContain('applicant age is 25')
+		})
+	})
+
+	describe('a workflow’s guide', () => {
+		it('admits the workflow package’s own definition and result, as the guards do', async () => {
+			const runner = createWorkflowRunner({
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const definition: FamilyWorkflow = RELEASE
+			const run: WorkflowResult = await runner.execute(RELEASE)
+			const result: FamilyWorkflowResult = run
+			expect([isFamilyWorkflow(definition), isFamilyWorkflowResult(result)]).toEqual([true, true])
+		})
+
+		it('states that a workflow runs its phases in order and the tasks of each at the same time', () => {
+			const [title] = WORKFLOWS.describe(RELEASE).lines
+			expect(title?.lines.map((line) => [line.text, line.decisive, line.source])).toEqual([
+				['Builds and ships one version.', false, {}],
+				['runs its phases in order, and the tasks of each phase at the same time', true, {}],
+				['records a failed task and goes on', true, {}],
+			])
+		})
+
+		it('states that a run records a failed task and goes on only where `bail` is false', () => {
+			const { bail: _bail, ...unset } = RELEASE
+			const [title] = WORKFLOWS.describe(RELEASE).lines
+			const [plain] = WORKFLOWS.describe(unset).lines
+			expect([title?.lines.at(-1)?.text, plain?.lines.map((line) => line.text)]).toEqual([
+				'records a failed task and goes on',
+				[
+					'Builds and ships one version.',
+					'runs its phases in order, and the tasks of each phase at the same time',
+				],
+			])
+		})
+
+		it('states that a run stops at the first failed task where a workflow or a phase holds `bail` true', () => {
+			const [title] = WORKFLOWS.describe({ ...RELEASE, bail: true }).lines
+			const [, build, ship] = WORKFLOWS.describe(RELEASE).lines
+			expect([
+				title?.lines.at(-1)?.text,
+				ship?.lines.filter((line) => line.text === 'stops at the first failed task')[0]?.source,
+				build?.lines.map((line) => line.text),
+			]).toEqual([
+				'stops at the first failed task',
+				{ phase: 'ship' },
+				['Compile', 'Lint', 'Notes'],
+			])
+		})
+
+		it('states the concurrency a phase holds', () => {
+			const [, build, ship] = WORKFLOWS.describe(RELEASE).lines
+			expect([ship?.lines[0]?.text, ship?.lines[0]?.source, build?.lines.length]).toEqual([
+				'runs at most 1 of its tasks at a time',
+				{ phase: 'ship' },
+				3,
+			])
+		})
+
+		it('states the behavior a task runs', () => {
+			const [, build] = WORKFLOWS.describe(RELEASE).lines
+			const [compile] = build?.lines ?? []
+			expect(compile?.lines.map((line) => [line.text, line.source])).toEqual([
+				['runs compile', { phase: 'build', task: 'compile' }],
+			])
+		})
+
+		it('states that a task with no behavior runs nothing', () => {
+			const [, build] = WORKFLOWS.describe(RELEASE).lines
+			const notes = build?.lines[2]
+			expect([notes?.text, notes?.lines.map((line) => line.text)]).toEqual([
+				'Notes',
+				['runs nothing and completes with no value'],
+			])
+		})
+
+		it('states the retries a task holds', () => {
+			const [, , ship] = WORKFLOWS.describe(RELEASE).lines
+			const upload = ship?.lines.at(-1)
+			expect(upload?.lines[1]?.text).toBe('attempts after a failure: 1')
+		})
+
+		it('states the timeout a task holds, and no line for a member it lacks', () => {
+			const [, build, ship] = WORKFLOWS.describe(RELEASE).lines
+			const upload = ship?.lines.at(-1)
+			expect([upload?.lines[2]?.text, build?.lines.map((line) => line.lines.length)]).toEqual([
+				'milliseconds allowed for each attempt: 1500',
+				[1, 1, 1],
+			])
+		})
+
+		it('lists each phase and each task in position order under its name, and states nothing else', () => {
+			expect(renderAccount(WORKFLOWS.describe(RELEASE), { detail: 'full' }).split('\n')).toEqual([
+				'Release',
+				'  Builds and ships one version.',
+				'  runs its phases in order, and the tasks of each phase at the same time',
+				'  records a failed task and goes on',
+				'Build',
+				'  Compile',
+				'    runs compile',
+				'  Lint',
+				'    runs lint',
+				'  Notes',
+				'    runs nothing and completes with no value',
+				'Ship',
+				'  runs at most 1 of its tasks at a time',
+				'  stops at the first failed task',
+				'  Upload',
+				'    runs upload',
+				'    attempts after a failure: 1',
+				'    milliseconds allowed for each attempt: 1500',
+			])
+			expect(WORKFLOWS.describe(RELEASE).lines.map((line) => line.source)).toEqual([
+				{},
+				{ phase: 'build' },
+				{ phase: 'ship' },
+			])
+		})
+
+		it('reports a name gap for each part whose name is its id or blank, and no other gap', () => {
+			const unnamed: FamilyWorkflow = {
+				id: 'release',
+				name: 'release',
+				phases: [
+					{
+						id: 'build',
+						name: ' ',
+						tasks: [
+							{ id: 'compile', name: 'compile', behavior: 'compile', retries: 2 },
+							{ id: 'lint', name: 'Lint' },
+						],
+					},
+					{ id: 'ship', name: 'Ship', concurrency: 1, tasks: [{ id: 'compile', name: '' }] },
+				],
+			}
+			expect([WORKFLOWS.audit([unnamed]), WORKFLOWS.audit([RELEASE])]).toEqual([
+				[
+					{ word: 'name', part: 'definition', id: 'release' },
+					{ word: 'name', part: 'phase', id: 'build' },
+					{ word: 'name', part: 'task', id: 'compile' },
+				],
+				[],
+			])
+		})
+	})
+
+	describe('a workflow’s run', () => {
+		it('states the status of the run, of each phase, and of each task in position order', async () => {
+			const runner = createWorkflowRunner({
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const account = WORKFLOWS.narrate(RELEASE, await runner.execute(RELEASE))
+			expect([account.success, renderAccount(account, { detail: 'full' }).split('\n')]).toEqual([
+				true,
+				[
+					'Release: completed',
+					'Build: completed',
+					'  Compile: completed',
+					'    attempts: 1 of 1',
+					'  Lint: completed',
+					'    attempts: 1 of 1',
+					'  Notes: completed',
+					'    attempts: 1 of 1',
+					'Ship: completed',
+					'  Upload: completed',
+					'    attempts: 1 of 2',
+				],
+			])
+		})
+
+		it('cites the failed task that fixes a failed phase and a failed run', async () => {
+			const bailing: WorkflowDefinition = { ...RELEASE, bail: true }
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => {
+						throw new Error('compile broke')
+					},
+					lint: () => 'linted',
+					upload: () => 'uploaded',
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const account = WORKFLOWS.narrate(bailing, await runner.execute(bailing))
+			expect(account.lines.map((line) => [line.text, line.summary])).toEqual([
+				['Release: failed', 'Release: failed, because Compile: failed'],
+				['Build: failed', 'Build: failed, because Compile: failed'],
+				['Ship: skipped', 'Ship: skipped'],
+			])
+		})
+
+		it('states a status set on a phase directly', async () => {
+			const tree = createWorkflow(RELEASE)
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => {
+						tree.phase('ship')?.skip()
+						return 'built'
+					},
+					lint: () => 'linted',
+					upload: () => 'uploaded',
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(tree)
+			const account = WORKFLOWS.narrate(RELEASE, result)
+			expect([
+				result.workflow.snapshot().phases[1]?.override,
+				account.lines.map((line) => [line.text, line.source]),
+				account.lines[2]?.lines.map((line) => line.text),
+			]).toEqual([
+				'skipped',
+				[
+					['Release: completed', { status: 'completed' }],
+					['Build: completed', { phase: 'build', status: 'completed' }],
+					['Ship: skipped, set on it directly', { phase: 'ship', status: 'skipped' }],
+				],
+				['Upload: skipped'],
+			])
+		})
+
+		it('states a stopped run’s status as set on it directly', async () => {
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => new Promise(() => undefined),
+					lint: () => 'linted',
+					upload: () => 'uploaded',
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE, { timeout: 50 })
+			const account = WORKFLOWS.narrate(RELEASE, result)
+			expect([result.status, account.lines.map((line) => line.text)]).toEqual([
+				'stopped',
+				[
+					'Release: stopped early, set on it directly',
+					'Build: stopped early',
+					'Ship: stopped early',
+				],
+			])
+		})
+
+		it('states the attempts a retried task used of those it was allowed', async () => {
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => 'built',
+					lint: () => 'linted',
+					upload: (controller) => {
+						throw new Error(controller.attempt === 1 ? 'first refusal' : 'second refusal')
+					},
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const account = WORKFLOWS.narrate(RELEASE, await runner.execute(RELEASE))
+			const upload = account.lines[2]?.lines[0]
+			expect(upload?.lines.map((line) => [line.text, line.decisive, line.source])).toEqual([
+				['attempts: 2 of 2', false, { phase: 'ship', task: 'compile', attempts: 2 }],
+				[
+					'its behavior failed or has no handler: second refusal',
+					true,
+					{
+						phase: 'ship',
+						task: 'compile',
+						failure: { origin: 'handler', message: 'second refusal' },
+					},
+				],
+			])
+		})
+
+		it('states the origin and message of a task’s last failure, never an earlier attempt’s', async () => {
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => 'built',
+					lint: () => 'linted',
+					upload: (controller) => {
+						throw new Error(controller.attempt === 1 ? 'first refusal' : 'second refusal')
+					},
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const account = WORKFLOWS.narrate(RELEASE, await runner.execute(RELEASE))
+			const upload = account.lines[2]?.lines[0]
+			expect([
+				upload?.text,
+				upload?.summary,
+				JSON.stringify(account).includes('first refusal'),
+			]).toEqual([
+				'Upload: failed',
+				'Upload: failed, because its behavior failed or has no handler: second refusal',
+				false,
+			])
+		})
+
+		it('carries on each line the source members that supply it, in a projection the contract admits', async () => {
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => 'built',
+					lint: () => 'linted',
+					upload: () => {
+						throw new Error('upload refused')
+					},
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const account = WORKFLOWS.narrate(RELEASE, await runner.execute(RELEASE))
+			const [verdict, build, ship] = account.lines
+			expect([
+				verdict?.source,
+				build?.source,
+				build?.lines[0]?.source,
+				ship?.lines[0]?.source,
+				accountContract.audit(JSON.parse(JSON.stringify(projectAccount(account)))),
+				isAccount(account),
+			]).toEqual([
+				{ status: 'failed' },
+				{ phase: 'build', status: 'completed' },
+				{ phase: 'build', task: 'compile', status: 'completed', attempts: 1 },
+				{
+					phase: 'ship',
+					task: 'compile',
+					status: 'failed',
+					attempts: 2,
+					failure: { origin: 'handler', message: 'upload refused' },
+				},
+				[],
+				true,
+			])
+		})
+
+		it('states the failed write of a durable run whose job removal fails, and not the missed final state', async () => {
+			const inner = createInMemoryWorkflowStorage()
+			const runner = createWorkflowRunner({
+				storage: {
+					...inner,
+					jobs: {
+						save: (job) => inner.jobs.save(job),
+						load: () => inner.jobs.load(),
+						remove: () => Promise.reject(new Error('disk full')),
+						clear: () => inner.jobs.clear(),
+					},
+				},
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy().catch(() => undefined))
+			const result = await runner.execute(RELEASE)
+			const account = WORKFLOWS.narrate(RELEASE, result)
+			expect([
+				result.durable,
+				account.lines.slice(3).map((line) => [line.text, line.source]),
+			]).toEqual([
+				false,
+				[
+					[
+						'The closing write failed: queue entry cleanup failed',
+						{ durability: { checkpoint: 'final', message: 'queue entry cleanup failed' } },
+					],
+				],
+			])
+		})
+
+		it('states that the final state missed storage only where a run is not durable and holds no fault', async () => {
+			const inner = createInMemoryWorkflowStorage()
+			const runner = createWorkflowRunner({
+				storage: {
+					...inner,
+					jobs: {
+						save: (job) => inner.jobs.save(job),
+						load: () => inner.jobs.load(),
+						remove: () => Promise.reject(new Error('disk full')),
+						clear: () => inner.jobs.clear(),
+					},
+				},
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			const durable = createWorkflowRunner({
+				storage: createInMemoryWorkflowStorage(),
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy().catch(() => undefined))
+			onTestFinished(() => durable.destroy())
+			// No runner path settles `durable: false` without a fault, so this pair drops the fault of a real one.
+			const { fault: _fault, ...missed } = await runner.execute(RELEASE)
+			const stored = await durable.execute(RELEASE)
+			expect([
+				WORKFLOWS.narrate(RELEASE, missed)
+					.lines.slice(3)
+					.map((line) => [line.text, line.source]),
+				stored.durable,
+				WORKFLOWS.narrate(RELEASE, stored).lines.length,
+			]).toEqual([[['The final state did not reach storage', {}]], true, 3])
+		})
+
+		it('names the task of an attempt fault by its name where one phase holds its id', async () => {
+			const inner = createInMemoryWorkflowStorage()
+			const runner = createWorkflowRunner({
+				storage: {
+					...inner,
+					journal: {
+						save: (entry) =>
+							entry.event === 'start' && entry.path[1] === 'lint'
+								? Promise.reject(new Error('disk full'))
+								: inner.journal.save(entry),
+						load: (run, after) => inner.journal.load(run, after),
+						remove: (run) => inner.journal.remove(run),
+						clear: () => inner.journal.clear(),
+					},
+				},
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			expect([result.fault, WORKFLOWS.narrate(RELEASE, result).lines.at(-1)]).toMatchObject([
+				{ checkpoint: 'attempt', task: 'lint', attempt: 1 },
+				{
+					text: 'The attempt start write failed: disk full, for attempt 1 of Lint',
+					source: {
+						phase: 'build',
+						task: 'lint',
+						durability: { checkpoint: 'attempt', message: 'disk full', task: 'lint', attempt: 1 },
+					},
+				},
+			])
+		})
+
+		it('names the task of a settlement fault by its name where one phase holds its id', async () => {
+			const inner = createInMemoryWorkflowStorage()
+			const runner = createWorkflowRunner({
+				storage: {
+					...inner,
+					journal: {
+						save: (entry) =>
+							entry.event === 'complete' && entry.path[1] === 'lint'
+								? Promise.reject(new Error('disk full'))
+								: inner.journal.save(entry),
+						load: (run, after) => inner.journal.load(run, after),
+						remove: (run) => inner.journal.remove(run),
+						clear: () => inner.journal.clear(),
+					},
+				},
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			expect([result.fault, WORKFLOWS.narrate(RELEASE, result).lines.at(-1)?.text]).toEqual([
+				{ checkpoint: 'settlement', message: 'disk full', task: 'lint' },
+				'The attempt result write failed: disk full, for Lint',
+			])
+		})
+
+		it('names the task of a fault by its id where two phases hold that id', async () => {
+			const inner = createInMemoryWorkflowStorage()
+			const runner = createWorkflowRunner({
+				storage: {
+					...inner,
+					journal: {
+						save: (entry) =>
+							entry.event === 'start' && entry.path[0] === 'ship'
+								? Promise.reject(new Error('disk full'))
+								: inner.journal.save(entry),
+						load: (run, after) => inner.journal.load(run, after),
+						remove: (run) => inner.journal.remove(run),
+						clear: () => inner.journal.clear(),
+					},
+				},
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			const fault = WORKFLOWS.narrate(RELEASE, result).lines.at(-1)
+			expect([result.fault, fault?.text, fault?.source]).toEqual([
+				{ checkpoint: 'attempt', message: 'disk full', task: 'compile', attempt: 1 },
+				'The attempt start write failed: disk full, for attempt 1 of compile',
+				{
+					durability: { checkpoint: 'attempt', message: 'disk full', task: 'compile', attempt: 1 },
+				},
+			])
+		})
+
+		it('reads the snapshot once', async () => {
+			const runner = createWorkflowRunner({
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			const reads = createRecorder<readonly []>()
+			// The run's own tree answers each read, and the recorder counts them.
+			const account = WORKFLOWS.narrate(RELEASE, {
+				...result,
+				workflow: {
+					snapshot: () => {
+						reads.handler()
+						return result.workflow.snapshot()
+					},
+				},
+			})
+			expect([reads.count, account.success, account.lines.length]).toEqual([1, true, 3])
+		})
+
+		it('gives no answer and no line of a snapshot that throws as it is read', async () => {
+			const runner = createWorkflowRunner({
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			const account = WORKFLOWS.narrate(RELEASE, {
+				...result,
+				workflow: {
+					snapshot: (): never => {
+						throw new Error('tree torn down')
+					},
+				},
+			})
+			expect([account.success, account.lines.map((line) => [line.text, line.lines])]).toEqual([
+				false,
+				[['Release gave no answer', []]],
+			])
+		})
+
+		it('gives no answer and no line of a snapshot its guard refuses', async () => {
+			const runner = createWorkflowRunner({
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			const snapshot = result.workflow.snapshot()
+			// A task whose attempts are no number is malformed data the guard refuses.
+			const account = WORKFLOWS.narrate(RELEASE, {
+				...result,
+				workflow: {
+					snapshot: () => ({
+						...snapshot,
+						phases: snapshot.phases.map((phase) => ({
+							...phase,
+							tasks: phase.tasks.map((task) => ({
+								...task,
+								get attempts(): number {
+									throw new Error('attempts unread')
+								},
+							})),
+						})),
+					}),
+				},
+			})
+			expect([account.success, account.lines.map((line) => line.text)]).toEqual([
+				false,
+				['Release gave no answer'],
+			])
+		})
+
+		it('reads a workflow result beside another definition as no answer', async () => {
+			const runner = createWorkflowRunner({
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			const qualified = requireValue(QUALIFIED[0])[1]
+			const crossed = [
+				WORKFLOWS.narrate(QUALIFICATION, result),
+				WORKFLOWS.narrate(RELEASE, qualified),
+			]
+			expect(
+				crossed.map((account) => [account.success, account.lines.map((line) => line.text)]),
+			).toEqual([
+				[true, [`${QUALIFICATION.name} gave no answer`]],
+				[true, ['Release gave no answer']],
+			])
+		})
+
+		it('states no duration and no wall-clock time', async () => {
+			const runner = createWorkflowRunner({
+				now: () => 1_765_000_000_000,
+				functions: { compile: () => 'built', lint: () => 'linted', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			const account = WORKFLOWS.narrate(RELEASE, result)
+			const written = JSON.stringify(account)
+			expect([
+				JSON.stringify(result.workflow.snapshot()).includes('1765000000000'),
+				account.lines[0]?.text,
+				[/1765000000000/, /1,765,000,000,000/, /2025/, /second/i, /\bms\b/].filter((pattern) =>
+					pattern.test(written),
+				),
+			]).toEqual([true, 'Release: completed', []])
+		})
+
+		it('states no order the run did not follow', async () => {
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => waitForDelay(30).then(() => 'built'),
+					lint: () => 'linted',
+					upload: () => 'uploaded',
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			const [compile, lint] = result.workflow.snapshot().phases[0]?.tasks ?? []
+			const account = WORKFLOWS.narrate(RELEASE, result)
+			expect([
+				(lint?.result?.timestamp ?? 0) < (compile?.result?.timestamp ?? 0),
+				account.lines[1]?.lines.map((line) => line.text),
+				JSON.stringify(account).includes(DEFAULT_LEXICON.joins.steps),
+			]).toEqual([true, ['Compile: completed', 'Lint: completed', 'Notes: completed'], false])
+		})
+
+		it('states no value a task returned', async () => {
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => 'artifact-7f3a',
+					lint: () => 'linted',
+					upload: () => 'uploaded',
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(RELEASE)
+			const account = WORKFLOWS.narrate(RELEASE, result)
+			expect([
+				JSON.stringify(result.workflow.snapshot()).includes('artifact-7f3a'),
+				account.lines[1]?.lines[0]?.text,
+				JSON.stringify(account).includes('artifact-7f3a'),
+			]).toEqual([true, 'Compile: completed', false])
+		})
+
+		it('states no refused definition, which the runner settles with no result', async () => {
+			const ghost: WorkflowDefinition = {
+				...RELEASE,
+				phases: [
+					{
+						id: 'build',
+						name: 'Build',
+						tasks: [{ id: 'haunt', name: 'Haunt', behavior: 'ghost' }],
+					},
+				],
+			}
+			const runner = createWorkflowRunner({ functions: { compile: () => 'built' } })
+			onTestFinished(() => runner.destroy())
+			const refusal = await runner.execute(ghost).then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+			const written = renderAccount(WORKFLOWS.describe(ghost), { detail: 'full' })
+			expect([
+				isInterpretError(refusal),
+				refusal instanceof Error,
+				written.split('\n').slice(4),
+				/refus|no answer|register/i.test(written),
+			]).toEqual([false, true, ['Build', '  Haunt', '    runs ghost'], false])
+		})
+
+		it('states no paused mark and no resumed mark', async () => {
+			const tree = createWorkflow(RELEASE)
+			const runner = createWorkflowRunner({
+				functions: {
+					compile: () => {
+						tree.pause()
+						tree.resume()
+						return 'built'
+					},
+					lint: () => 'linted',
+					upload: () => 'uploaded',
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(tree)
+			const account = WORKFLOWS.narrate(RELEASE, result)
+			expect([
+				'paused' in result.workflow.snapshot(),
+				account.lines.map((line) => line.text),
+				/paus|resum/i.test(JSON.stringify(account)),
+			]).toEqual([true, ['Release: completed', 'Build: completed', 'Ship: completed'], false])
 		})
 	})
 })

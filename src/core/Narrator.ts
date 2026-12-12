@@ -54,6 +54,8 @@ import type {
 	FamilyRating,
 	FamilyRatingResult,
 	FamilyResult,
+	FamilyWorkflow,
+	FamilyWorkflowResult,
 	FamilyWorksheetFactor,
 	FrameName,
 	FramePool,
@@ -191,6 +193,7 @@ import {
 	matchesTolerance,
 	normalizeLine,
 	normalizeNegation,
+	readFamilyWorkflowSnapshot,
 	refusalToSource,
 	renderCitedReasons,
 	renderName,
@@ -523,6 +526,7 @@ export class Narrator implements NarratorInterface {
 	narrate(definition: FamilyQualification, result: FamilyQualificationResult): Account
 	narrate(definition: FamilyRating, result: FamilyRatingResult): Account
 	narrate(definition: FamilyProgram, result: FamilyProgramResult): Account
+	narrate(definition: FamilyWorkflow, result: FamilyWorkflowResult): Account
 	narrate(definition: AccountDefinition, result: ReasonResult | FamilyResult): Account
 	narrate(definition: AccountDefinition, result: ReasonResult | FamilyResult): Account {
 		if (!('reasoning' in definition) && !('reasoning' in result)) {
@@ -535,7 +539,8 @@ export class Narrator implements NarratorInterface {
 		return {
 			id: definition.id,
 			name: renderName(definition, this.#lexicon.frames['value.quoted']),
-			success: result.success,
+			success:
+				'workflow' in result ? readFamilyWorkflowSnapshot(result) !== undefined : result.success,
 			lines: answered
 				? this.#resultLines(definition, result)
 				: [this.#refusedLine(definition, [], [])],
@@ -872,6 +877,9 @@ export class Narrator implements NarratorInterface {
 			case 'effects':
 			case 'statuses':
 			case 'dispositions':
+			case 'lifecycles':
+			case 'origins':
+			case 'checkpoints':
 			case 'values':
 			case 'joins':
 			case 'prose':
@@ -5515,7 +5523,7 @@ export class Narrator implements NarratorInterface {
 					scanCache,
 				)
 			}
-			if ('qualification' in definition && 'status' in result) {
+			if ('qualification' in definition && 'determinations' in result) {
 				return this.#readProgramPolarity(
 					definition,
 					result,

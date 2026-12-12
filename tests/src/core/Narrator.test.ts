@@ -7,6 +7,7 @@ import type {
 	SymbolicExpression,
 	SymbolicResult,
 } from '@orkestrel/reason'
+import type { WorkflowDefinition } from '@orkestrel/workflow'
 import type {
 	AccountLine,
 	FamilyProgram,
@@ -74,10 +75,12 @@ import {
 	REASON_REFUSAL_CAUSES,
 } from '@orkestrel/reason'
 import { captureError, createHostileValues, requireValue } from '@orkestrel/test'
+import { createLifecycle, createWorkflowRunner } from '@orkestrel/workflow'
 import {
 	canonicalize,
 	COMMON_FORMATS,
 	compileEntities,
+	DEFAULT_LEXICON,
 	FamilyNarrator,
 	isInterpretError,
 	Narrator,
@@ -90,7 +93,7 @@ import {
 	scanAccountNarration,
 	scanNumbers,
 } from '@src/core'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import {
 	ABSENT_OPERAND_READINGS,
 	buildBandTables,
@@ -10027,6 +10030,96 @@ describe('Narrator', () => {
 			)
 			expect(greekVerified.passed).toBe(true)
 			expect(greekVerified.labels).toEqual([])
+		})
+	})
+
+	describe('a workflow', () => {
+		const release: WorkflowDefinition = {
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }],
+				},
+				{ id: 'ship', name: 'Ship', tasks: [{ id: 'upload', name: ' ', behavior: 'upload' }] },
+			],
+		}
+
+		it('phrases each lifecycle status, failure origin, and write checkpoint from the lexicon', () => {
+			const narrator = new Narrator({ lexicon: { lifecycles: { stopped: 'halted' } } })
+			expect([
+				narrator.phrase('lifecycles', 'stopped'),
+				narrator.phrase('lifecycles', 'pending'),
+				narrator.phrase('origins', 'timeout'),
+				narrator.phrase('checkpoints', 'final'),
+				narrator.phrase('checkpoints', 'paused'),
+			]).toEqual([
+				'halted',
+				DEFAULT_LEXICON.lifecycles.pending,
+				DEFAULT_LEXICON.origins.timeout,
+				'closing',
+				'paused',
+			])
+		})
+
+		it('writes the guide and the account of a workflow as its family narrator does', async () => {
+			const runner = createWorkflowRunner({
+				functions: { compile: () => 'built', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(release)
+			const narrator = new Narrator()
+			const family = new FamilyNarrator(narrator)
+			expect([narrator.describe(release), narrator.narrate(release, result)]).toEqual([
+				family.describe(release),
+				family.narrate(release, result),
+			])
+			const { lines } = narrator.narrate(release, result)
+			expect([lines.map((line) => line.text), lines[2]?.lines[0]?.text]).toEqual([
+				['Release: completed', 'build: completed', 'Ship: completed'],
+				'upload: completed',
+			])
+		})
+
+		it('audits a workflow for the names of its parts alone', () => {
+			expect(new Narrator().audit([release])).toEqual([
+				{ word: 'name', part: 'phase', id: 'build' },
+				{ word: 'name', part: 'task', id: 'upload' },
+			])
+		})
+
+		it('reads a workflow result beside a reason definition as no answer, with success from its snapshot', async () => {
+			const runner = createWorkflowRunner({
+				functions: { compile: () => 'built', upload: () => 'uploaded' },
+			})
+			onTestFinished(() => runner.destroy())
+			const result = await runner.execute(release)
+			const loan = createLogicalDefinition('loan', 'Loan', [])
+			const narrator = new Narrator()
+			const torn = narrator.narrate(loan, {
+				...result,
+				workflow: {
+					snapshot: (): never => {
+						throw new Error('tree torn down')
+					},
+				},
+			})
+			expect(
+				[narrator.narrate(loan, result), torn].map((account) => [
+					account.success,
+					account.lines.map((line) => line.text),
+				]),
+			).toEqual([
+				[true, ['Loan gave no answer']],
+				[false, ['Loan gave no answer']],
+			])
+		})
+
+		it('still asks for the 16 field labels the workflow lifecycle tables name', () => {
+			const gaps = new Narrator().audit(createLifecycle().definitions)
+			expect([gaps.length, gaps.every((gap) => gap.word === 'label')]).toEqual([16, true])
 		})
 	})
 })

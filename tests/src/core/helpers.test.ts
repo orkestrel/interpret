@@ -122,6 +122,7 @@ import {
 	mergeTable,
 	projectAccount,
 	projectAccountLine,
+	readFamilyWorkflowSnapshot,
 	scanNumbers,
 	buildAccountLine,
 	buildSubject,
@@ -254,8 +255,15 @@ import {
 	variablesOf,
 	WORD_SLOTS,
 } from '@src/core'
-import { captureError, createHostileValues, invokeUnchecked, requireValue } from '@orkestrel/test'
-import { describe, expect, it } from 'vitest'
+import {
+	captureError,
+	createHostileValues,
+	createRecorder,
+	invokeUnchecked,
+	requireValue,
+} from '@orkestrel/test'
+import { createWorkflowRunner } from '@orkestrel/workflow'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import {
 	ABSENT_OPERAND_READINGS,
 	buildCarriedEntity,
@@ -1309,7 +1317,7 @@ describe('the words', () => {
 		[{ missing: 'a\nb' }, 'missing holds a line break'],
 		[
 			{ labels: { cost: 'Cost' } },
-			'labels is not one of comparisons, checks, rules, breaches, verdicts, aggregations, faults, expected, received, constraints, lengths, operations, transforms, refusals, neighbors, unreadables, causes, eligibilities, effects, statuses, dispositions, values, joins, prose, agreements, counts, links, cues, frames, limits, missing',
+			'labels is not one of comparisons, checks, rules, breaches, verdicts, aggregations, faults, expected, received, constraints, lengths, operations, transforms, refusals, neighbors, unreadables, causes, eligibilities, effects, statuses, dispositions, lifecycles, origins, checkpoints, values, joins, prose, agreements, counts, links, cues, frames, limits, missing',
 		],
 		[{ expected: { text: 'x' } }, `expected.text is not one of ${FAULT_KINDS.join(', ')}`],
 		[{ received: { text: 'x' } }, 'received.text is not one of array, object, instance, function'],
@@ -1359,6 +1367,16 @@ describe('the words', () => {
 			{ dispositions: { held: 'x' } },
 			'dispositions.held is not one of approved, denied, submitted',
 		],
+		[
+			{ lifecycles: { paused: 'x' } },
+			'lifecycles.paused is not one of pending, running, completed, failed, skipped, stopped',
+		],
+		[{ origins: { crash: 'x' } }, 'origins.crash is not one of handler, timeout, recovery'],
+		[
+			{ checkpoints: { resume: 'x' } },
+			'checkpoints.resume is not one of initial, attempt, settlement, change, final',
+		],
+		[{ lifecycles: { stopped: ' ' } }, 'lifecycles.stopped is empty'],
 	])('`scanLexicon` refuses %j', (input, finding) => {
 		expect(scanLexicon(input)).toEqual([finding])
 	})
@@ -1469,6 +1487,9 @@ describe('the words', () => {
 			effects: { limit: 'Cap' },
 			statuses: { unrated: 'no price' },
 			dispositions: { submitted: 'sent on' },
+			lifecycles: { stopped: 'halted' },
+			origins: { recovery: 'it was lost in a restart' },
+			checkpoints: { final: 'last' },
 			joins: { steps: ' and then ' },
 		}
 		const merged = mergeLexicon(DEFAULT_LEXICON, input)
@@ -1486,6 +1507,9 @@ describe('the words', () => {
 			'effects',
 			'statuses',
 			'dispositions',
+			'lifecycles',
+			'origins',
+			'checkpoints',
 			'joins',
 		] as const
 		expect(Object.keys(input)).toEqual(tables)
@@ -2181,6 +2205,89 @@ describe('the reasons', () => {
 		})
 		expect(copy.fault).not.toBe(fault)
 		expect(cloneAccountSource({})).toEqual({})
+	})
+
+	it('`cloneAccountSource` copies a task’s failure and a run’s failed write, member for member', () => {
+		const failure = { origin: 'handler', message: 'upload refused', stack: 'at upload' }
+		const durability = { checkpoint: 'attempt', message: 'disk full', task: 'compile', attempt: 1 }
+		const copy = cloneAccountSource({
+			phase: 'ship',
+			task: 'compile',
+			status: 'failed',
+			attempts: 2,
+			failure,
+			durability,
+		})
+		expect([copy, copy.failure === failure, copy.durability === durability]).toEqual([
+			{
+				phase: 'ship',
+				task: 'compile',
+				status: 'failed',
+				attempts: 2,
+				failure: { origin: 'handler', message: 'upload refused' },
+				durability: { checkpoint: 'attempt', message: 'disk full', task: 'compile', attempt: 1 },
+			},
+			false,
+			false,
+		])
+		expect(
+			cloneAccountSource({ durability: { checkpoint: 'final', message: 'disk full' } }),
+		).toEqual({
+			durability: { checkpoint: 'final', message: 'disk full' },
+		})
+	})
+
+	it('`readFamilyWorkflowSnapshot` reads a run’s snapshot once, and nothing that throws or its guard refuses', async () => {
+		const runner = createWorkflowRunner({ functions: { pass: () => 'passed' } })
+		onTestFinished(() => runner.destroy())
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'pass' }],
+				},
+			],
+		})
+		const reads = createRecorder<readonly []>()
+		const snapshot = result.workflow.snapshot()
+		const counted = readFamilyWorkflowSnapshot({
+			...result,
+			workflow: {
+				snapshot: () => {
+					reads.handler()
+					return snapshot
+				},
+			},
+		})
+		const torn = readFamilyWorkflowSnapshot({
+			...result,
+			workflow: {
+				snapshot: (): never => {
+					throw new Error('tree torn down')
+				},
+			},
+		})
+		// Malformed data: a snapshot whose `phases` member throws as it is read.
+		const malformed = readFamilyWorkflowSnapshot({
+			...result,
+			workflow: {
+				snapshot: () => ({
+					...snapshot,
+					get phases(): never {
+						throw new Error('phases unread')
+					},
+				}),
+			},
+		})
+		expect([counted === snapshot, reads.count, torn, malformed]).toEqual([
+			true,
+			1,
+			undefined,
+			undefined,
+		])
 	})
 
 	it('copies what they hold and adds no member in `cloneCheck` and `cloneRefusal`', () => {
