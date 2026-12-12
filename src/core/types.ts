@@ -5,6 +5,7 @@ import type {
 	FaultKind,
 	FieldPath,
 	JSONValue,
+	Result,
 } from '@orkestrel/contract'
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type {
@@ -1170,6 +1171,21 @@ export type FrameName =
 	| 'equation.group'
 	| 'deduction.rule'
 	| 'deduction.confidence'
+	| 'workflow.order'
+	| 'policy.bail'
+	| 'policy.record'
+	| 'phase.concurrency'
+	| 'task.behavior'
+	| 'task.empty'
+	| 'task.retries'
+	| 'task.timeout'
+	| 'task.attempts'
+	| 'task.failure'
+	| 'status.override'
+	| 'durability.missed'
+	| 'durability.fault'
+	| 'durability.task'
+	| 'durability.attempt'
 	| 'subject.fields'
 	| 'subject.empty'
 	| 'prompt.base'
@@ -1205,6 +1221,24 @@ export type StatusKey =
 
 /** Names a disposition a {@link Lexicon} words, mirroring `Disposition` of `@orkestrel/program`. */
 export type DispositionKey = 'approved' | 'denied' | 'submitted'
+
+/**
+ * Names a lifecycle status a {@link Lexicon} words, mirroring `LifecycleStatus` of
+ * `@orkestrel/workflow`.
+ */
+export type LifecycleKey = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'stopped'
+
+/**
+ * Names where a task's failure arose, as a {@link Lexicon} words it, mirroring `TaskFailureOrigin`
+ * of `@orkestrel/workflow`.
+ */
+export type OriginKey = 'handler' | 'timeout' | 'recovery'
+
+/**
+ * Names the durability boundary whose write failed, as a {@link Lexicon} words it, mirroring
+ * `WorkflowCheckpoint` of `@orkestrel/workflow`.
+ */
+export type CheckpointKey = 'initial' | 'attempt' | 'settlement' | 'change' | 'final'
 
 /** Names whether a logical rule expresses a positive requirement or a breach condition. */
 export type RuleSense = 'requirement' | 'breach'
@@ -1282,8 +1316,9 @@ export type ProseRelation = 'support' | 'contrast' | 'addition'
  * an equation's operation over its operands, and `transforms` a factor's. `refusals` words why a
  * number in a text was not taken, `unreadables` why it could not be read exactly, and `causes` why a
  * part of a run refused.
- * `eligibilities`, `effects`, `statuses`, and `dispositions` word what other packages decide; `phrase`
- * reads them. `joins.reasons` stands between reasons, `joins.last` before the last one,
+ * `eligibilities`, `effects`, `statuses`, `dispositions`, `lifecycles`, `origins`, and `checkpoints`
+ * word what other packages decide; `phrase` reads them. `joins.reasons` stands between reasons,
+ * `joins.last` before the last one,
  * `joins.steps` between a factor's steps, and `joins.terms` between a fact's terms and between the
  * parts a refusal stands in. `agreements` supplies singular and plural inflections for optional
  * auxiliary slots, and `counts` supplies plural frame templates keyed by `Intl.LDMLPluralRule`. `frames`
@@ -1315,6 +1350,9 @@ export interface Lexicon {
 	readonly effects: Readonly<Record<EffectKey, string>>
 	readonly statuses: Readonly<Record<StatusKey, string>>
 	readonly dispositions: Readonly<Record<DispositionKey, string>>
+	readonly lifecycles: Readonly<Record<LifecycleKey, string>>
+	readonly origins: Readonly<Record<OriginKey, string>>
+	readonly checkpoints: Readonly<Record<CheckpointKey, string>>
 	readonly values: { readonly true: string; readonly false: string; readonly null: string }
 	readonly joins: Readonly<Record<'reasons' | 'last' | 'steps' | 'terms', string>>
 	readonly prose: Readonly<Record<ProseKey, string>>
@@ -1352,6 +1390,9 @@ export interface LexiconInput {
 	readonly effects?: Readonly<Partial<Lexicon['effects']>>
 	readonly statuses?: Readonly<Partial<Lexicon['statuses']>>
 	readonly dispositions?: Readonly<Partial<Lexicon['dispositions']>>
+	readonly lifecycles?: Readonly<Partial<Lexicon['lifecycles']>>
+	readonly origins?: Readonly<Partial<Lexicon['origins']>>
+	readonly checkpoints?: Readonly<Partial<Lexicon['checkpoints']>>
 	readonly values?: Readonly<Partial<Lexicon['values']>>
 	readonly joins?: Readonly<Partial<Lexicon['joins']>>
 	readonly prose?: Readonly<Partial<Lexicon['prose']>>
@@ -1422,6 +1463,8 @@ export interface GlossaryGap {
 		| 'pass'
 		| 'line'
 		| 'scope'
+		| 'phase'
+		| 'task'
 	readonly id?: string
 }
 
@@ -1499,9 +1542,11 @@ export type AccountDetail = 'line' | 'reasons' | 'full'
  * Represents the data one {@link AccountLine} was written from.
  *
  * @remarks
- * `rule` is present exactly when the line states a rule's state or names a rule. Each string is
- * an id: of a rule, a group, a factor, an equation, a deduction, a fact, a finding, a scope, a
- * rating line, or a pass.
+ * `rule` is present exactly when the line states a rule's state or names a rule. Each string but
+ * `status` is an id: of a rule, a group, a factor, an equation, a deduction, a fact, a finding, a
+ * scope, a rating line, a pass, a workflow's phase, or a phase's task. `status` is the lifecycle
+ * status a workflow, phase, or task line states, `attempts` the launches a task used, `failure` why
+ * the task failed, and `durability` the run's write that failed.
  */
 export interface AccountSource {
 	readonly rule?: string
@@ -1514,10 +1559,16 @@ export interface AccountSource {
 	readonly scope?: string
 	readonly line?: string
 	readonly pass?: string
+	readonly phase?: string
+	readonly task?: string
 	readonly check?: Check
 	readonly result?: CheckResult
 	readonly fault?: AuditFault
 	readonly refusal?: ReasonRefusal
+	readonly status?: string
+	readonly attempts?: number
+	readonly failure?: FamilyTaskFailure
+	readonly durability?: FamilyWorkflowFault
 }
 
 /**
@@ -1999,11 +2050,163 @@ export interface FamilyProgramResult {
 	readonly faults: readonly AuditFault[]
 }
 
+/**
+ * Represents one task of a workflow's phase, as an account reads it, mirroring `TaskDefinition` of
+ * `@orkestrel/workflow`.
+ *
+ * @remarks
+ * `behavior` is absent for a task that runs nothing, `retries` counts the attempts allowed after the
+ * first, and `timeout` is each attempt's deadline in milliseconds.
+ */
+export interface FamilyTask {
+	readonly id: string
+	readonly name: string
+	readonly description?: string
+	readonly behavior?: string
+	readonly retries?: number
+	readonly timeout?: number
+}
+
+/**
+ * Represents one phase of a workflow, as an account reads it, mirroring `PhaseDefinition` of
+ * `@orkestrel/workflow`.
+ *
+ * @remarks
+ * Its tasks run at the same time, at most `concurrency` at once, and `bail` replaces the workflow's
+ * for this phase.
+ */
+export interface FamilyPhase {
+	readonly id: string
+	readonly name: string
+	readonly description?: string
+	readonly tasks: readonly FamilyTask[]
+	readonly concurrency?: number
+	readonly bail?: boolean
+}
+
+/**
+ * Represents a workflow definition, as an account reads it, mirroring `WorkflowDefinition` of
+ * `@orkestrel/workflow`.
+ *
+ * @remarks
+ * Its phases run in order. `bail` is true where a run stops at the first failed task, and false or
+ * absent where it records the failure and goes on.
+ */
+export interface FamilyWorkflow {
+	readonly id: string
+	readonly name: string
+	readonly description?: string
+	readonly phases: readonly FamilyPhase[]
+	readonly bail?: boolean
+}
+
+/**
+ * Represents why a task failed, as an account reads it, mirroring `TaskFailure` of
+ * `@orkestrel/workflow`.
+ */
+export interface FamilyTaskFailure {
+	readonly origin: string
+	readonly message: string
+}
+
+/**
+ * Represents a task's recorded outcome, as an account reads it, mirroring `TaskResult` of
+ * `@orkestrel/workflow`.
+ *
+ * @remarks
+ * `result` is present for a completed task and a failed one.
+ */
+export interface FamilyTaskResult {
+	readonly result?: Result<unknown, FamilyTaskFailure>
+}
+
+/**
+ * Represents one task's state after a run, as an account reads it, mirroring `TaskSnapshot` of
+ * `@orkestrel/workflow`.
+ *
+ * @remarks
+ * `attempts` counts the launches the task used, and `retries` the attempts it was allowed after the
+ * first.
+ */
+export interface FamilyTaskSnapshot {
+	readonly id: string
+	readonly name: string
+	readonly status: string
+	readonly attempts: number
+	readonly retries?: number
+	readonly result?: FamilyTaskResult
+}
+
+/**
+ * Represents one phase's state after a run, as an account reads it, mirroring `PhaseSnapshot` of
+ * `@orkestrel/workflow`.
+ *
+ * @remarks
+ * `status` is derived from the tasks unless `override` holds a status set on the phase itself, and
+ * `bail` is the policy the phase ran under.
+ */
+export interface FamilyPhaseSnapshot {
+	readonly id: string
+	readonly name: string
+	readonly status: string
+	readonly override?: string
+	readonly bail: boolean
+	readonly tasks: readonly FamilyTaskSnapshot[]
+}
+
+/**
+ * Represents a workflow's state after a run, as an account reads it, mirroring `WorkflowSnapshot` of
+ * `@orkestrel/workflow`.
+ *
+ * @remarks
+ * `override` holds a status set on the workflow itself rather than derived from its phases.
+ */
+export interface FamilyWorkflowSnapshot {
+	readonly override?: string
+	readonly phases: readonly FamilyPhaseSnapshot[]
+}
+
+/**
+ * Represents the first write a durable run failed, as an account reads it, mirroring
+ * `WorkflowFault` of `@orkestrel/workflow`.
+ *
+ * @remarks
+ * `task` is a task id without its phase's id, so two phases can hold the same task id. `attempt` is
+ * present for the write of an attempt's start.
+ */
+export interface FamilyWorkflowFault {
+	readonly checkpoint: string
+	readonly message: string
+	readonly task?: string
+	readonly attempt?: number
+}
+
+/**
+ * Represents the result of one workflow run, as an account reads it, mirroring `WorkflowResult` of
+ * `@orkestrel/workflow`.
+ *
+ * @remarks
+ * `workflow.snapshot()` is read once, for each phase's and task's state. `durable` and `fault` are
+ * absent for a run without storage. `durable` is false where the final entry or snapshot did not
+ * reach storage or the stored job was not removed, and `fault` names the first write that failed,
+ * so a result can carry `durable: false` with a `final` fault.
+ */
+export interface FamilyWorkflowResult {
+	readonly workflow: { snapshot(): FamilyWorkflowSnapshot }
+	readonly status: string
+	readonly durable?: boolean
+	readonly fault?: FamilyWorkflowFault
+}
+
 /** Represents any family definition an account is written for. */
-export type FamilyDefinition = FamilyQualification | FamilyRating | FamilyProgram
+export type FamilyDefinition = FamilyQualification | FamilyRating | FamilyProgram | FamilyWorkflow
 
 /** Represents any family result an account is written from. */
-export type FamilyResult = FamilyQualificationResult | FamilyRatingResult | FamilyProgramResult
+export type FamilyResult =
+	| FamilyQualificationResult
+	| FamilyRatingResult
+	| FamilyProgramResult
+	| FamilyWorkflowResult
 
 /** Represents any definition a guide is written for. */
 export type AccountDefinition = Definition | FamilyDefinition
@@ -2590,6 +2793,8 @@ export interface NarratorInterface {
 	narrate(definition: FamilyRating, result: FamilyRatingResult): Account
 	// A program and its result, as `@orkestrel/program` gives them.
 	narrate(definition: FamilyProgram, result: FamilyProgramResult): Account
+	// A workflow and the result of one run, as `@orkestrel/workflow` gives them.
+	narrate(definition: FamilyWorkflow, result: FamilyWorkflowResult): Account
 	// Any pair, where a result of another kind reads as no answer.
 	narrate(definition: AccountDefinition, result: ReasonResult | FamilyResult): Account
 	/**
@@ -3049,6 +3254,8 @@ export interface InterpretInterface {
 	narrate(definition: FamilyRating, result: FamilyRatingResult): Account
 	// A program and its result, as `@orkestrel/program` gives them.
 	narrate(definition: FamilyProgram, result: FamilyProgramResult): Account
+	// A workflow and the result of one run, as `@orkestrel/workflow` gives them.
+	narrate(definition: FamilyWorkflow, result: FamilyWorkflowResult): Account
 	// Any pair, where a result of another kind reads as no answer.
 	narrate(definition: AccountDefinition, result: ReasonResult | FamilyResult): Account
 	/**
