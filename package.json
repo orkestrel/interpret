@@ -79,11 +79,11 @@
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.0",
 		"@orkestrel/guide": "^0.0.40",
-		"@orkestrel/probe": "^0.0.37",
+		"@orkestrel/probe": "^0.0.38",
 		"@orkestrel/program": "^0.0.33",
 		"@orkestrel/qualifier": "^0.0.34",
 		"@orkestrel/rater": "^0.0.34",
-		"@orkestrel/scaffold": "^0.0.163",
+		"@orkestrel/scaffold": "^0.0.164",
 		"@orkestrel/test": "^0.0.59",
 		"@orkestrel/workflow": "^0.0.38",
 		"@types/node": "^26.6.12",
