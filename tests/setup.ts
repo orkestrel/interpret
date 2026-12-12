@@ -5352,7 +5352,7 @@ export const MERGED_GLOSSARY: {
 export const LIFECYCLE_STATES = Object.freeze(['empty', 'seeded', 'destroyed'] as const)
 
 /** Lists every method event checked on the `Interpret` lifecycle matrix. */
-export const LIFECYCLE_EVENTS = Object.freeze([
+export const INTERPRET_LIFECYCLE_EVENTS = Object.freeze([
 	'add',
 	'clear',
 	'interpret',
@@ -5364,12 +5364,12 @@ export const LIFECYCLE_EVENTS = Object.freeze([
 export type InterpretLifecycleState = (typeof LIFECYCLE_STATES)[number]
 
 /** Names a lifecycle method event of an `Interpret` instance. */
-export type InterpretLifecycleEvent = (typeof LIFECYCLE_EVENTS)[number]
+export type InterpretLifecycleEvent = (typeof INTERPRET_LIFECYCLE_EVENTS)[number]
 
 /** Lists all 15 `(from, event)` cells of `Interpret` lifecycle transitions. */
 export const LIFECYCLE_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects({
 	from: LIFECYCLE_STATES,
-	event: LIFECYCLE_EVENTS,
+	event: INTERPRET_LIFECYCLE_EVENTS,
 })
 
 /** Lists all 16 combinations of `hasDomain`, `hasRecipe`, `tiedBest`, and `meetsFloor`. */

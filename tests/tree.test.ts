@@ -24,7 +24,7 @@ import {
 	CLARIFIER_SUBJECTS,
 	CONTINUATION_SUBJECTS,
 	DIRECTION_SUBJECTS,
-	LIFECYCLE_EVENTS,
+	INTERPRET_LIFECYCLE_EVENTS,
 	LIFECYCLE_STATES,
 	LIFECYCLE_SUBJECTS,
 	MATCHING_SUBJECTS,
@@ -100,11 +100,11 @@ describe('interpret lifecycle transition matrix', () => {
 		expect(LIFECYCLE_MATRIX.findings).toEqual([])
 		expect(scanMatrix(LIFECYCLE_MATRIX)).toEqual([])
 		expect(scanMatrixUnlisted(LIFECYCLE_MATRIX, 'from', LIFECYCLE_STATES)).toEqual([])
-		expect(scanMatrixUnlisted(LIFECYCLE_MATRIX, 'event', LIFECYCLE_EVENTS)).toEqual([])
+		expect(scanMatrixUnlisted(LIFECYCLE_MATRIX, 'event', INTERPRET_LIFECYCLE_EVENTS)).toEqual([])
 		expect(
 			scanMatrixTransitions(LIFECYCLE_MATRIX, {
 				states: LIFECYCLE_STATES,
-				events: LIFECYCLE_EVENTS,
+				events: INTERPRET_LIFECYCLE_EVENTS,
 				initial: ['empty'],
 				terminal: ['destroyed'],
 				time: 'ruled',
@@ -132,7 +132,7 @@ describe('interpret lifecycle transition matrix', () => {
 	it('rejects planted missing transitions, terminal leaks, and conflicting rules', () => {
 		const options = {
 			states: LIFECYCLE_STATES,
-			events: LIFECYCLE_EVENTS,
+			events: INTERPRET_LIFECYCLE_EVENTS,
 			initial: ['empty'],
 			terminal: ['destroyed'],
 			time: 'ruled',
