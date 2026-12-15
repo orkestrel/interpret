@@ -12,6 +12,9 @@ import type {
 	BoundRelation,
 	ComputedField,
 	CountKey,
+	DeclarationForm,
+	DeclarationScanOptions,
+	DocumentDeclaration,
 	Entity,
 	EntityInput,
 	EntityMeasure,
@@ -52,6 +55,7 @@ import type {
 	GlossaryGap,
 	Intent,
 	InterpretContextSnapshot,
+	InterpretLayoutOptions,
 	InterpretLedgerSnapshot,
 	Interpretation,
 	LexiconInput,
@@ -108,6 +112,7 @@ import {
 	recordOf,
 	unionOf,
 } from '@orkestrel/contract'
+import { isLayoutDocument } from '@orkestrel/markdown'
 import {
 	isCheckState,
 	isComparison,
@@ -124,6 +129,7 @@ import {
 	AGREEMENT_NUMBERS,
 	BOUND_RELATIONS,
 	COUNT_KEYS,
+	DECLARATION_FORMS,
 	FIELD_STATUSES,
 	FRAME_SLOTS,
 	GAP_PARTS,
@@ -148,6 +154,8 @@ import {
 } from './constants.js'
 import {
 	matchesAccountLines,
+	resolveDeclarationScanOptions,
+	resolveInterpretLayoutOptions,
 	resolveNumberScanOptions,
 	scanGlossary,
 	scanLexicon,
@@ -852,8 +860,98 @@ export const isInterpretation: Guard<Interpretation> = objectOf(
 		failures: arrayOf(isStageFailure),
 		confidence: isNumber,
 		digest: isString,
+		document: isLayoutDocument,
+		interrupted: isBoolean,
 	},
-	['recipe', 'version', 'subject', 'definition', 'refusals', 'numbers'],
+	['recipe', 'version', 'subject', 'definition', 'refusals', 'numbers', 'document', 'interrupted'],
+)
+
+/**
+ * Determines whether a value names one of the {@link DeclarationForm} categories.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a {@link DeclarationForm}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isDeclarationForm } from '@orkestrel/interpret'
+ *
+ * isDeclarationForm('stacked') // true
+ * isDeclarationForm('other') // false
+ * ```
+ */
+export const isDeclarationForm: Guard<DeclarationForm> = literalOf(DECLARATION_FORMS)
+
+/**
+ * Determines whether a value is a well-formed {@link InterpretLayoutOptions} record.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a valid {@link InterpretLayoutOptions}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isInterpretLayoutOptions } from '@orkestrel/interpret'
+ *
+ * isInterpretLayoutOptions({ tab: 4, interrupted: false }) // true
+ * isInterpretLayoutOptions({ tab: 0 }) // false
+ * ```
+ */
+export function isInterpretLayoutOptions(value: unknown): value is InterpretLayoutOptions {
+	return isRecord(value) && attempt(() => resolveInterpretLayoutOptions(value)).success
+}
+
+/**
+ * Determines whether a value is a well-formed {@link DeclarationScanOptions} record.
+ *
+ * @param value - The value to test
+ * @returns True if `value` is a valid {@link DeclarationScanOptions}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isDeclarationScanOptions } from '@orkestrel/interpret'
+ *
+ * isDeclarationScanOptions({ units: ['hour'], signed: true, tab: 4 }) // true
+ * isDeclarationScanOptions({ tab: 0 }) // false
+ * ```
+ */
+export function isDeclarationScanOptions(value: unknown): value is DeclarationScanOptions {
+	return isRecord(value) && attempt(() => resolveDeclarationScanOptions(value)).success
+}
+
+/**
+ * Determines whether a value is a well-formed {@link DocumentDeclaration} record.
+ *
+ * @param value - The value to test
+ * @returns True if `value` conforms to {@link DocumentDeclaration}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isDocumentDeclaration } from '@orkestrel/interpret'
+ *
+ * isDocumentDeclaration({
+ * 	form: 'inline',
+ * 	label: 'rate',
+ * 	value: 5,
+ * 	interrupted: false,
+ * 	span: { start: 0, end: 7 },
+ * 	key: { start: 0, end: 4 },
+ * 	reading: { raw: '5', start: 6, end: 7, value: 5, sentence: 0, segment: 0 },
+ * }) // true
+ * ```
+ */
+export const isDocumentDeclaration: Guard<DocumentDeclaration> = objectOf(
+	{
+		form: isDeclarationForm,
+		label: isString,
+		value: isFiniteNumber,
+		unit: isString,
+		dimension: isQuantityDimension,
+		interrupted: isBoolean,
+		span: isTextSpan,
+		key: isTextSpan,
+		reading: isReadNumber,
+	},
+	['unit', 'dimension'],
 )
 
 /**

@@ -2930,3 +2930,83 @@ describe('Interpret — the numbers a text is scanned with', () => {
 		interpret.destroy()
 	})
 })
+
+describe('Interpret (layout pre-stage & multi-page D3)', () => {
+	it('keeps flat mode 100% compatible by default and toggles layout per orchestrator or turn', () => {
+		const loan = buildLoanRecipe({
+			intents: ['check'],
+			keywords: ['loan'],
+			mappings: [
+				{ entity: 'age', aliases: [], field: 'age' },
+				{ entity: 'amount', aliases: [], field: 'amount' },
+			],
+			definition: createLogicalDefinition('loan-layout', 'Loan Layout', []),
+			shape: objectShape({ age: numberShape(), amount: numberShape() }),
+		})
+		const extractor = createExtractor({ actions: { check: 'check' }, domains: { loan: ['loan'] } })
+		const flat = new Interpret({ recipes: [loan], extractor })
+		const flatResult = flat.interpret('check loan age: 30, amount: 1000')
+		expect(flatResult.document).toBeUndefined()
+		expect(flatResult.interrupted).toBeUndefined()
+		expect(flatResult.subject).toEqual({ age: 30, amount: 1000 })
+		const turned = flat.interpret('check loan\n\nAge\n30\n\n5000 -- Amount', { layout: true })
+		expect(turned.document?.structure).toBe('document')
+		expect(turned.subject).toEqual({ age: 30, amount: 5000 })
+		expect(isInterpretation(turned)).toBe(true)
+		expect(interpretationContract.is(projectInterpretation(turned))).toBe(true)
+		flat.destroy()
+
+		const configured = new Interpret({ recipes: [loan], extractor, layout: true })
+		const overrideOff = configured.interpret('check loan age: 30, amount: 1000', { layout: false })
+		expect(overrideOff.document).toBeUndefined()
+		expect(overrideOff.subject).toEqual({ age: 30, amount: 1000 })
+		configured.destroy()
+	})
+
+	it('interprets > 65_536 UTF-16 multi-page layout documents and preserves document/interrupted across amend', () => {
+		const loan = buildLoanRecipe({
+			intents: ['check'],
+			keywords: ['loan'],
+			mappings: [
+				{ entity: 'age', aliases: [], field: 'age' },
+				{ entity: 'amount', aliases: [], field: 'amount' },
+			],
+			definition: createLogicalDefinition('loan-layout', 'Loan Layout', []),
+			shape: objectShape({ age: numberShape(), amount: numberShape() }),
+		})
+		const extractor = createExtractor({ actions: { check: 'check' }, domains: { loan: ['loan'] } })
+		const filler = 'Standard loan terms commentary without numeric figures.\n\n'.repeat(1200)
+		const docText = [
+			'check loan',
+			'',
+			filler,
+			'5) Age: 35',
+			'',
+			'Amount',
+			'Credit Note',
+			'Manual underwriter commentary ends here.',
+			'',
+			'2500',
+			'700',
+		].join('\n')
+		expect(docText.length).toBeGreaterThan(INTERPRET_TEXT_LIMIT)
+
+		const interpret = new Interpret({ recipes: [loan], extractor, layout: true })
+		try {
+			const closed = interpret.interpret(docText)
+			expect(closed.document?.structure).toBe('document')
+			expect(closed.interrupted).toBe(true)
+			expect(closed.failures).toEqual([])
+			expect(closed.subject).toBeUndefined()
+
+			const amended = interpret.amend(closed, { entities: [{ name: 'amount', value: 2500 }] })
+			expect(amended.document?.structure).toBe('document')
+			expect(amended.interrupted).toBe(true)
+			expect(amended.subject).toEqual({ age: 35, amount: 2500 })
+			expect(isInterpretation(amended)).toBe(true)
+			expect(interpretationContract.is(projectInterpretation(amended))).toBe(true)
+		} finally {
+			interpret.destroy()
+		}
+	})
+})

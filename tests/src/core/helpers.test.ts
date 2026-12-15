@@ -131,6 +131,14 @@ import {
 	canonicalize,
 	collectReferences,
 	scopeNumbers,
+	extractDeclarationNumber,
+	matchesDeclarationLabel,
+	normalizeDeclarationLabel,
+	resolveDeclarationScanOptions,
+	resolveInterpretLayoutOptions,
+	resolveInterpretTurnOptions,
+	resolveNormalizerOptions,
+	splitDeclarationClauses,
 	canonicalizeNode,
 	classifyIntent,
 	cloneAccountSource,
@@ -5712,5 +5720,57 @@ describe('collectReferences and scopeNumbers', () => {
 		expect(scoped.map((number) => number.reference)).toEqual([undefined, 'room'])
 		expect(numbers[0]?.reference).toBe('age')
 		expect(scopeNumbers(numbers, [])).toBe(numbers)
+	})
+})
+
+describe('layout option resolvers and declaration helpers (D3)', () => {
+	it('resolves layout options cleanly and rejects invalid keys or bounds', () => {
+		expect(resolveInterpretLayoutOptions()).toBeUndefined()
+		expect(resolveInterpretLayoutOptions(false)).toBeUndefined()
+		expect(resolveInterpretLayoutOptions(true)).toEqual({})
+		expect(resolveInterpretLayoutOptions({ tab: 2, interrupted: true })).toEqual({
+			tab: 2,
+			interrupted: true,
+		})
+		expect(resolveDeclarationScanOptions({ units: ['kg'], signed: true, tab: 4 })).toEqual({
+			numbers: { units: ['kg'], signed: true },
+			tab: 4,
+			interrupted: false,
+		})
+		expect(resolveNormalizerOptions({ layout: { tab: 4 } }).layout).toEqual({ tab: 4 })
+		expect(resolveInterpretOptions({ layout: true }).layout).toBe(true)
+		expect(resolveInterpretTurnOptions({ layout: { interrupted: true } }).layout).toEqual({
+			interrupted: true,
+		})
+		expect(() => resolveNormalizerOptions({ layout: { tab: 0 } })).toThrow(
+			/Invalid option "layout"/u,
+		)
+		expect(() =>
+			Reflect.apply(resolveInterpretTurnOptions, undefined, [{ layout: { extra: 1 } }]),
+		).toThrow(/Invalid option "layout"/u)
+		expect(() => resolveInterpretLayoutOptions({ tab: 0 })).toThrow(/Invalid option "tab"/u)
+	})
+
+	it('normalizes labels, extracts stacked number lines, matches labels, and splits clauses with UTF-16 spans', () => {
+		expect(normalizeDeclarationLabel(' (a) Gross Weight: ')).toBe('gross weight')
+		expect(normalizeDeclarationLabel('• Net   Value -')).toBe('net value')
+		expect(extractDeclarationNumber('  1,250.5 kg  ')).toEqual({
+			raw: '1,250.5',
+			value: 1250.5,
+			unit: 'kg',
+		})
+		expect(extractDeclarationNumber('prose text')).toBeUndefined()
+		expect(matchesDeclarationLabel('Gross weight')).toBe(true)
+		expect(matchesDeclarationLabel('120 kg')).toBe(false)
+		expect(matchesDeclarationLabel('Ends with period.')).toBe(false)
+
+		const line = '  A: 8.4 m; B = 12 kg | C: 5. Next.'
+		const clauses = splitDeclarationClauses(line, 10)
+		expect(clauses).toEqual([
+			{ text: 'A: 8.4 m', start: 12, end: 20 },
+			{ text: 'B = 12 kg', start: 22, end: 31 },
+			{ text: 'C: 5', start: 34, end: 38 },
+			{ text: 'Next', start: 40, end: 44 },
+		])
 	})
 })

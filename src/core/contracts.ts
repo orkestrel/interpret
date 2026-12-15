@@ -4,6 +4,7 @@ import { arrayShape } from '@orkestrel/contract'
 import {
 	accountShape,
 	amendmentShape,
+	documentDeclarationShape,
 	interpretationShape,
 	readNumberShape,
 	readbackResultShape,
@@ -26,4 +27,13 @@ export const amendmentContract: ContractInterface<unknown> = createContract(amen
 /** Publishes what `scanNumbers` returns as a contract. */
 export const readNumbersContract: ContractInterface<unknown> = createContract(
 	arrayShape(readNumberShape),
+)
+
+/** Publishes one {@link DocumentDeclaration} as a contract. */
+export const documentDeclarationContract: ContractInterface<unknown> =
+	createContract(documentDeclarationShape)
+
+/** Publishes what `scanDeclarations` returns as a contract. */
+export const documentDeclarationsContract: ContractInterface<unknown> = createContract(
+	arrayShape(documentDeclarationShape),
 )

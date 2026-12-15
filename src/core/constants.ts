@@ -4,6 +4,7 @@ import type {
 	AgreementNumber,
 	BoundRelation,
 	CountKey,
+	DeclarationForm,
 	FieldStatus,
 	FrameName,
 	FramePool,
@@ -2318,3 +2319,24 @@ export const NUMBER_FOREIGN_KINDS: readonly NumberForeign[] = Object.freeze([
 	'address',
 	'year',
 ])
+
+/** Lists every {@link DeclarationForm} literal, frozen. */
+export const DECLARATION_FORMS: readonly DeclarationForm[] = Object.freeze([
+	'stacked',
+	'card',
+	'table',
+	'rotated',
+	'inline',
+])
+
+/** Matches rotated `<value [unit]> -- <label>` declaration lines. */
+export const DECLARATION_ROTATED_PATTERN =
+	/^\s*([+-]?\d[\d,]*(?:\.\d+)?(?:\s+[A-Za-z%$°]+){0,2})\s+--\s+([A-Za-z][A-Za-z0-9' ]*?)\s*[.;]?\s*$/u
+
+/** Matches punctuated `label: value`, `label = value`, or `label - value` clause prefixes. */
+export const DECLARATION_PUNCTUATED_PATTERN =
+	/((?:[A-Za-z][A-Za-z0-9']*\s+){0,5}[A-Za-z][A-Za-z0-9']*)\s*(?::|=|\s[-–—]\s)\s*$/u
+
+/** Matches natural-language worded declaration clause prefixes preceding a numeric reading. */
+export const DECLARATION_WORDED_PATTERN =
+	/((?:[A-Za-z][A-Za-z0-9']*\s+){0,7}?[A-Za-z][A-Za-z0-9']*)\s+(?:stands at|stand at|registers at|registered at|came to|comes to|(?:(?:is|are|was|were)\s+)?(?:recorded|entered|listed|shown|noted|filed|logged)\s+as|(?:(?:is|are|was|were)\s+)?(?:measured|reported|set)\s+at|is|are|was|were|reads|read|totals|totaled|reached|equals|at|of)\s+$/iu

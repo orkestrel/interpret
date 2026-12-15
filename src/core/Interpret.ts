@@ -1,5 +1,6 @@
 import type { ContractShape, FieldPath } from '@orkestrel/contract'
 import type { EmitterInterface } from '@orkestrel/emitter'
+import type { LayoutDocument } from '@orkestrel/markdown'
 import type { Definition, ReasonResult } from '@orkestrel/reason'
 import type {
 	Account,
@@ -31,6 +32,7 @@ import type {
 	InterpretErrorCode,
 	InterpretEventMap,
 	InterpretInterface,
+	InterpretLayoutOptions,
 	InterpretOptions,
 	InterpretStage,
 	InterpretTurnOptions,
@@ -65,6 +67,7 @@ import {
 	BOUND_CUES,
 	CONFIDENCE_EXACT,
 	INTERPRET_STAGES,
+	INTERPRET_TEXT_LIMIT,
 	QUANTITY_UNITS,
 	REVISION_CUES,
 } from './constants.js'
@@ -85,6 +88,7 @@ import {
 	matchRecipe,
 	matchesArrayField,
 	resolveIntent,
+	resolveInterpretLayoutOptions,
 	resolveInterpretOptions,
 	resolveInterpretTurnOptions,
 	scopeNumbers,
@@ -168,6 +172,7 @@ export class Interpret implements InterpretInterface {
 	readonly #generator: GeneratorInterface
 	readonly #floor: number
 	readonly #numbers: NumberScanOptions | undefined
+	readonly #layout: InterpretLayoutOptions | undefined
 	readonly #ownsExtractor: boolean
 	readonly #narrator: NarratorInterface
 	readonly #emitter: Emitter<InterpretEventMap>
@@ -182,7 +187,8 @@ export class Interpret implements InterpretInterface {
 		this.#context =
 			resolved.context ?? new InterpretContext(pickDefined({ history: resolved.history }))
 		this.#narrator = new Narrator(resolved.narrator)
-		this.#normalizer = resolved.normalizer ?? new Normalizer()
+		this.#layout = resolveInterpretLayoutOptions(resolved.layout)
+		this.#normalizer = resolved.normalizer ?? new Normalizer(pickDefined({ layout: this.#layout }))
 		this.#numbers = resolved.numbers === undefined ? undefined : structuredClone(resolved.numbers)
 		this.#ownsExtractor = resolved.extractor === undefined
 		this.#extractor = resolved.extractor ?? new Extractor(pickDefined({ numbers: this.#numbers }))
@@ -236,7 +242,12 @@ export class Interpret implements InterpretInterface {
 				this.#ensureAlive()
 				const entry = texts[index]
 				if (entry === undefined) continue
-				const result = this.#read(entry, batchContext ?? this.#context, resolved.numbers)
+				const result = this.#read(
+					entry,
+					batchContext ?? this.#context,
+					resolved.numbers,
+					resolved.layout,
+				)
 				if (result.subject !== undefined) this.#context.subjects.add(result.subject)
 				if (result.definition !== undefined) {
 					this.#context.definitions.add(result.definition, { id: result.definition.id })
@@ -253,6 +264,7 @@ export class Interpret implements InterpretInterface {
 			input,
 			previous === undefined ? this.#context : this.#seed(previous),
 			resolved.numbers,
+			resolved.layout,
 		)
 		if (result.subject !== undefined) this.#context.subjects.add(result.subject)
 		if (result.definition !== undefined) {
@@ -275,8 +287,16 @@ export class Interpret implements InterpretInterface {
 				entity.provenance.category === 'extracted' && entity.provenance.detail === 'revision',
 		)
 		const allRecipes = this.#recipes.recipes().map((item) => item.recipe)
+		const chunked = interpretation.document !== undefined
 		const ownIntent = hasRevision
-			? resolveIntent(this.#extractor.extract(normalized).intent, normalized, allRecipes)
+			? resolveIntent(
+					(chunked && normalized.length > INTERPRET_TEXT_LIMIT
+						? this.#extractLayout(normalized)
+						: this.#extractor.extract(normalized)
+					).intent,
+					normalized,
+					allRecipes,
+				)
 			: undefined
 		const revisionOffset = hasRevision ? this.#stripRevisionPrefix(normalized) : 0
 		const revisedBody = revisionOffset > 0 ? normalized.slice(revisionOffset) : ''
@@ -286,7 +306,7 @@ export class Interpret implements InterpretInterface {
 			ownIntent !== undefined &&
 			matchRecipe(ownIntent, allRecipes, 0) === undefined
 		const scanned = interpretation.numbers ?? record.recipe.numbers ?? this.#numbers
-		const numbers = this.#replay(activeRevision ? revisedBody : normalized, scanned)
+		const numbers = this.#replay(activeRevision ? revisedBody : normalized, scanned, chunked)
 		const rawCompiled = compileEntities(
 			numbers,
 			mappings,
@@ -392,6 +412,8 @@ export class Interpret implements InterpretInterface {
 				amendedRefusals,
 			),
 			scanned,
+			interpretation.document,
+			interpretation.interrupted,
 		)
 		this.#emitter.emit('interpret', result)
 		return result
@@ -512,10 +534,15 @@ export class Interpret implements InterpretInterface {
 		text: string,
 		context: InterpretContextInterface,
 		turn: NumberScanOptions | undefined,
+		turnLayout: boolean | InterpretLayoutOptions | undefined,
 	): Interpretation {
 		const stages: StageRecord[] = []
+		const normalizer =
+			turnLayout === undefined
+				? this.#normalizer
+				: new Normalizer(pickDefined({ layout: turnLayout }))
 
-		const normalizedResult = attempt(() => this.#normalizer.normalize(text))
+		const normalizedResult = attempt(() => normalizer.normalize(text))
 		if (!normalizedResult.success) {
 			const error = normalizedResult.error
 			return this.#fail(
@@ -535,25 +562,37 @@ export class Interpret implements InterpretInterface {
 			)
 		}
 		const normalized: NormalizeResult = normalizedResult.value
+		const doc = normalized.document
+		const interrupted = normalized.interrupted
+		const chunked = doc !== undefined
 		stages.push({ stage: 'normalize', input: text, output: normalized, failed: false })
 
-		const extractResult = attempt(() => this.#extractor.extract(normalized.text))
+		const extractResult = attempt(() =>
+			chunked && normalized.text.length > INTERPRET_TEXT_LIMIT
+				? this.#extractLayout(normalized.text)
+				: this.#extractor.extract(normalized.text),
+		)
 		if (!extractResult.success) {
 			const error = extractResult.error
-			return this.#fail(
-				text,
-				normalized.text,
-				{ confidence: 0 },
-				[],
-				[],
-				stages,
-				'extract',
-				'EXTRACT_FAILED',
-				normalized.text,
-				error,
-				['clarify', 'format', 'generate'],
+			return this.#record(
+				this.#fail(
+					text,
+					normalized.text,
+					{ confidence: 0 },
+					[],
+					[],
+					stages,
+					'extract',
+					'EXTRACT_FAILED',
+					normalized.text,
+					error,
+					['clarify', 'format', 'generate'],
+					undefined,
+					undefined,
+				),
 				undefined,
-				undefined,
+				doc,
+				interrupted,
 			)
 		}
 		const extract: ExtractResult = extractResult.value
@@ -566,7 +605,7 @@ export class Interpret implements InterpretInterface {
 
 		if (primary !== undefined) {
 			const scanned = turn ?? primary.recipe.numbers ?? this.#numbers
-			const numbers = this.#scan(normalized.text, scanned, extract.occurrences)
+			const numbers = this.#scan(normalized.text, scanned, extract.occurrences, chunked)
 			const { mappings, shape } = primary.recipe
 			const compiled = compileEntities(numbers, mappings, normalized.text, shape)
 			return this.#record(
@@ -587,6 +626,8 @@ export class Interpret implements InterpretInterface {
 					compiled.refusals,
 				),
 				scanned,
+				doc,
+				interrupted,
 			)
 		}
 
@@ -597,17 +638,14 @@ export class Interpret implements InterpretInterface {
 			context,
 			turn,
 			extract.occurrences,
+			chunked,
 		)
 		if (continued === undefined) {
-			return this.#gate(
-				text,
-				normalized.text,
-				resolved,
-				[],
-				stages,
-				'NO_RECIPE',
+			return this.#record(
+				this.#gate(text, normalized.text, resolved, [], stages, 'NO_RECIPE', undefined, undefined),
 				undefined,
-				undefined,
+				doc,
+				interrupted,
 			)
 		}
 
@@ -624,7 +662,86 @@ export class Interpret implements InterpretInterface {
 				continued.refusals,
 			),
 			continued.numbers,
+			doc,
+			interrupted,
 		)
+	}
+
+	#splitChunks(text: string): ReadonlyArray<{ readonly text: string; readonly offset: number }> {
+		const chunks: Array<{ readonly text: string; readonly offset: number }> = []
+		const state = { start: 0, cursor: 0 }
+		while (state.start < text.length) {
+			if (text.length - state.start <= INTERPRET_TEXT_LIMIT) {
+				chunks.push({ text: text.slice(state.start), offset: state.start })
+				break
+			}
+			const limit = state.start + INTERPRET_TEXT_LIMIT
+			const breakAt = text.lastIndexOf('\n', limit)
+			const end = breakAt >= state.start ? breakAt + 1 : limit
+			chunks.push({ text: text.slice(state.start, end), offset: state.start })
+			state.start = end
+		}
+		return chunks
+	}
+
+	#extractLayout(text: string): ExtractResult {
+		const chunks = this.#splitChunks(text)
+		const numbers: number[] = []
+		const occurrences: ReadNumber[] = []
+		const tally = { sentenceOffset: 0, segmentOffset: 0 }
+		const best: { intent: Intent } = { intent: { confidence: 0 } }
+		for (const chunk of chunks) {
+			const part = this.#extractor.extract(chunk.text)
+			if (
+				part.intent.confidence > best.intent.confidence ||
+				(part.intent.confidence === best.intent.confidence &&
+					part.intent.domain !== undefined &&
+					best.intent.domain === undefined)
+			) {
+				best.intent = part.intent
+			}
+			for (const num of part.numbers) numbers.push(num)
+			const partOcc = part.occurrences ?? scanNumbers(chunk.text)
+			const localMax = { sentence: -1, segment: -1 }
+			for (const entry of partOcc) {
+				if (entry.sentence > localMax.sentence) localMax.sentence = entry.sentence
+				if (entry.segment > localMax.segment) localMax.segment = entry.segment
+				occurrences.push({
+					...entry,
+					start: chunk.offset + entry.start,
+					end: chunk.offset + entry.end,
+					sentence: tally.sentenceOffset + entry.sentence,
+					segment: tally.segmentOffset + entry.segment,
+				})
+			}
+			if (localMax.sentence >= 0) tally.sentenceOffset += localMax.sentence + 1
+			if (localMax.segment >= 0) tally.segmentOffset += localMax.segment + 1
+		}
+		return { intent: best.intent, numbers, occurrences }
+	}
+
+	#scanChunked(text: string, options: NumberScanOptions | undefined): readonly ReadNumber[] {
+		const chunks = this.#splitChunks(text)
+		const occurrences: ReadNumber[] = []
+		const tally = { sentenceOffset: 0, segmentOffset: 0 }
+		for (const chunk of chunks) {
+			const partOcc = scanNumbers(chunk.text, options)
+			const localMax = { sentence: -1, segment: -1 }
+			for (const entry of partOcc) {
+				if (entry.sentence > localMax.sentence) localMax.sentence = entry.sentence
+				if (entry.segment > localMax.segment) localMax.segment = entry.segment
+				occurrences.push({
+					...entry,
+					start: chunk.offset + entry.start,
+					end: chunk.offset + entry.end,
+					sentence: tally.sentenceOffset + entry.sentence,
+					segment: tally.segmentOffset + entry.segment,
+				})
+			}
+			if (localMax.sentence >= 0) tally.sentenceOffset += localMax.sentence + 1
+			if (localMax.segment >= 0) tally.segmentOffset += localMax.segment + 1
+		}
+		return occurrences
 	}
 
 	// The numbers one text reads as under the scan options in force: a scan with them when a tier
@@ -634,23 +751,57 @@ export class Interpret implements InterpretInterface {
 		text: string,
 		numbers: NumberScanOptions | undefined,
 		occurrences: readonly ReadNumber[] | undefined,
+		chunked: boolean,
 	): readonly ReadNumber[] {
-		if (numbers === undefined) return occurrences ?? scanNumbers(text)
+		if (numbers === undefined) {
+			if (occurrences !== undefined) return occurrences
+			return chunked && text.length > INTERPRET_TEXT_LIMIT
+				? this.#scanChunked(text, undefined)
+				: scanNumbers(text)
+		}
 		if (occurrences !== undefined && this.#ownsExtractor && numbers === this.#numbers) {
 			return occurrences
 		}
-		return scanNumbers(text, numbers)
+		return chunked && text.length > INTERPRET_TEXT_LIMIT
+			? this.#scanChunked(text, numbers)
+			: scanNumbers(text, numbers)
 	}
 
 	// The same scan an earlier interpretation read under, run again over one text.
-	#replay(text: string, numbers: NumberScanOptions | undefined): readonly ReadNumber[] {
-		if (numbers !== undefined) return scanNumbers(text, numbers)
-		return this.#extractor.extract(text).occurrences ?? scanNumbers(text)
+	#replay(
+		text: string,
+		numbers: NumberScanOptions | undefined,
+		chunked: boolean,
+	): readonly ReadNumber[] {
+		if (numbers !== undefined) {
+			return chunked && text.length > INTERPRET_TEXT_LIMIT
+				? this.#scanChunked(text, numbers)
+				: scanNumbers(text, numbers)
+		}
+		const extract =
+			chunked && text.length > INTERPRET_TEXT_LIMIT
+				? this.#extractLayout(text)
+				: this.#extractor.extract(text)
+		if (extract.occurrences !== undefined) return extract.occurrences
+		return chunked && text.length > INTERPRET_TEXT_LIMIT
+			? this.#scanChunked(text, undefined)
+			: scanNumbers(text)
 	}
 
-	// A result carrying the scan options it was read under, left as it is when no tier set any.
-	#record(result: Interpretation, numbers: NumberScanOptions | undefined): Interpretation {
-		return numbers === undefined ? result : { ...result, numbers: structuredClone(numbers) }
+	// A result carrying the scan options and layout provenance it was read under.
+	#record(
+		result: Interpretation,
+		numbers: NumberScanOptions | undefined,
+		document?: LayoutDocument,
+		interrupted?: boolean,
+	): Interpretation {
+		if (numbers === undefined && document === undefined && interrupted !== true) return result
+		return {
+			...result,
+			...(numbers === undefined ? {} : { numbers: structuredClone(numbers) }),
+			...(document === undefined ? {} : { document }),
+			...(interrupted === true ? { interrupted: true } : {}),
+		}
 	}
 
 	// Continuation when no fresh domain matched: handles open single-slot compatible replies,
@@ -662,6 +813,7 @@ export class Interpret implements InterpretInterface {
 		context: InterpretContextInterface,
 		turn: NumberScanOptions | undefined,
 		occurrences?: readonly ReadNumber[],
+		chunked: boolean = false,
 	):
 		| {
 				readonly intent: Intent
@@ -711,7 +863,7 @@ export class Interpret implements InterpretInterface {
 			if (!actionCompatible) return undefined
 			const revisedBody = normalized.slice(offset)
 			if (revisedBody.trim() === '') return undefined
-			const revisedNumbers = this.#replay(revisedBody, scanned)
+			const revisedNumbers = this.#replay(revisedBody, scanned, chunked)
 			const revisedCompiled = compileEntities(revisedNumbers, mappings, revisedBody, shape)
 			if (revisedCompiled.entities.length === 0) return undefined
 			const intentForRevision: Intent =
@@ -773,7 +925,7 @@ export class Interpret implements InterpretInterface {
 		) {
 			return undefined
 		}
-		const numbers = this.#scan(normalized, scanned, occurrences)
+		const numbers = this.#scan(normalized, scanned, occurrences, chunked)
 		const compiled = compileEntities(numbers, mappings, normalized, shape)
 		const inherited = inheritIntent(resolved, latest)
 		if (matchRecipe(inherited, recipes, 0)?.id !== candidate.recipe.id) return undefined

@@ -24,6 +24,7 @@ import {
 import {
 	ACCOUNT_ROLES,
 	ACCOUNT_SHAPE_DEPTH,
+	DECLARATION_FORMS,
 	FIELD_STATUSES,
 	GAP_PARTS,
 	GAP_WORDS,
@@ -397,4 +398,38 @@ export const interpretationShape: ContractShape = objectShape({
 	failures: arrayShape(stageFailureShape),
 	confidence: numberShape(),
 	digest: stringShape(),
+	document: optionalShape(
+		objectShape({
+			structure: literalShape(['document']),
+			children: arrayShape(jsonShape()),
+		}),
+	),
+	interrupted: optionalShape(booleanShape()),
+})
+
+/** Describes {@link InterpretLayoutOptions} for pre-stage normalization and interpretation. */
+export const interpretLayoutOptionsShape: ContractShape = objectShape({
+	tab: optionalShape(numberShape({ min: 1, integer: true })),
+	interrupted: optionalShape(booleanShape()),
+})
+
+/** Describes {@link DeclarationScanOptions} for declaration extraction. */
+export const declarationScanOptionsShape: ContractShape = objectShape({
+	units: optionalShape(arrayShape(stringShape({ min: 1 }))),
+	signed: optionalShape(booleanShape()),
+	tab: optionalShape(numberShape({ min: 1, integer: true })),
+	interrupted: optionalShape(booleanShape()),
+})
+
+/** Describes one {@link DocumentDeclaration} in its JSON projection. */
+export const documentDeclarationShape: ContractShape = objectShape({
+	form: literalShape(DECLARATION_FORMS),
+	label: stringShape(),
+	value: numberShape(),
+	unit: optionalShape(stringShape()),
+	dimension: optionalShape(literalShape(QUANTITY_DIMENSIONS)),
+	interrupted: booleanShape(),
+	span: textSpanShape,
+	key: textSpanShape,
+	reading: readNumberShape,
 })

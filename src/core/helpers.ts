@@ -38,6 +38,7 @@ import type {
 	ClarifyResult,
 	ComputedField,
 	CountKey,
+	DeclarationScanOptions,
 	DefinitionManagerOptions,
 	DefinitionRecord,
 	Entity,
@@ -66,6 +67,7 @@ import type {
 	InterpretContextInterface,
 	InterpretContextOptions,
 	InterpretEventMap,
+	InterpretLayoutOptions,
 	InterpretOptions,
 	InterpretTurnOptions,
 	Interpretation,
@@ -226,6 +228,7 @@ import {
 	isGlossary,
 	isGlossaryGap,
 	isInterpretContextSnapshot,
+	isInterpretLayoutOptions,
 	isInterpretation,
 	isLexiconInput,
 	isNarrator,
@@ -2101,6 +2104,10 @@ export function resolveInterpretOptions(options?: InterpretOptions) {
 			narrator: optionalOption((value): value is NarratorOptions => isRecord(value)),
 			on: optionalOption((value): value is EmitterHooks<InterpretEventMap> => isRecord(value)),
 			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+			layout: optionalOption(
+				(value): value is boolean | InterpretLayoutOptions =>
+					isBoolean(value) || isInterpretLayoutOptions(value),
+			),
 		},
 		{
 			door: 'Interpret',
@@ -2135,6 +2142,10 @@ export function resolveInterpretTurnOptions(options?: InterpretTurnOptions) {
 		{
 			previous: optionalOption((_value): _value is unknown => true),
 			numbers: optionalOption(isNumberScanOptions),
+			layout: optionalOption(
+				(value): value is boolean | InterpretLayoutOptions =>
+					isBoolean(value) || isInterpretLayoutOptions(value),
+			),
 		},
 		{ door: 'Interpret.interpret', refuse: (fault) => buildOptionError(fault) },
 	)
@@ -2225,6 +2236,10 @@ export function resolveNormalizerOptions(options?: NormalizerOptions) {
 			abbreviations: optionalOption(matchesStringMap),
 			corrections: optionalOption(matchesStringMap),
 			defaults: defaultOption(isBoolean, true),
+			layout: optionalOption(
+				(value): value is boolean | InterpretLayoutOptions =>
+					isBoolean(value) || isInterpretLayoutOptions(value),
+			),
 		},
 		{ door: 'Normalizer', refuse: (fault) => buildOptionError(fault) },
 	)
@@ -2405,6 +2420,28 @@ export function resolveProseOptions(options?: ProseOptions) {
 	)
 }
 
+/** Checks whether a candidate string is a valid non-empty unit token without digits or whitespace. */
+/**
+ * Determines whether a value is a well-formed unit token for attached-unit scanning.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a whitespace-free unit token without digits; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { matchesScanUnit } from '@orkestrel/interpret'
+ *
+ * matchesScanUnit('kg') // true
+ * matchesScanUnit('m2') // false
+ * ```
+ */
+export function matchesScanUnit(value: unknown): value is string {
+	if (!isString(value)) return false
+	const trimmed = value.trim()
+	if (!/^\S+$/u.test(trimmed) || /\d/u.test(trimmed)) return false
+	return trimmed.toLowerCase().replace(/\.+$/u, '').length > 0
+}
+
 /** Resolves and validates `NumberScanOptions` for `scanNumbers`. */
 export function resolveNumberScanOptions(options?: NumberScanOptions): {
 	readonly units: ReadonlySet<string>
@@ -2413,14 +2450,7 @@ export function resolveNumberScanOptions(options?: NumberScanOptions): {
 	const raw = resolveOptionFields(
 		options,
 		{
-			units: optionalOption(
-				arrayOf((value): value is string => {
-					if (!isString(value)) return false
-					const trimmed = value.trim()
-					if (!/^\S+$/u.test(trimmed) || /\d/u.test(trimmed)) return false
-					return trimmed.toLowerCase().replace(/\.+$/u, '').length > 0
-				}),
-			),
+			units: optionalOption(arrayOf(matchesScanUnit)),
 			signed: defaultOption(isBoolean, false),
 		},
 		{ door: 'scanNumbers', refuse: (fault) => buildOptionError(fault, true) },
@@ -2429,6 +2459,74 @@ export function resolveNumberScanOptions(options?: NumberScanOptions): {
 	return Object.freeze({
 		units: Object.freeze(new Set(normalized)),
 		signed: raw.signed,
+	})
+}
+
+/**
+ * Resolves and validates optional `boolean | InterpretLayoutOptions` for `Normalizer` and `Interpret`.
+ *
+ * @param options - Caller layout toggle or option object
+ * @returns Normalized {@link InterpretLayoutOptions} when enabled, or `undefined` when disabled
+ *
+ * @example
+ * ```ts
+ * import { resolveInterpretLayoutOptions } from '@orkestrel/interpret'
+ *
+ * resolveInterpretLayoutOptions(true) // {}
+ * resolveInterpretLayoutOptions(false) // undefined
+ * ```
+ */
+export function resolveInterpretLayoutOptions(
+	options?: boolean | InterpretLayoutOptions,
+): InterpretLayoutOptions | undefined {
+	if (options === undefined || options === false) return undefined
+	if (options === true) return Object.freeze({})
+	return resolveOptionFields(
+		options,
+		{
+			tab: optionalOption((value): value is number => isNonNegativeInteger(value) && value >= 1),
+			interrupted: optionalOption(isBoolean),
+		},
+		{ door: 'InterpretLayout', refuse: (fault) => buildOptionError(fault) },
+	)
+}
+
+/**
+ * Resolves and validates `DeclarationScanOptions` for `scanDeclarations`.
+ *
+ * @param options - Caller declaration scan configuration
+ * @returns Resolved numeric scan options, optional tab width, and interrupted admission flag
+ *
+ * @example
+ * ```ts
+ * import { resolveDeclarationScanOptions } from '@orkestrel/interpret'
+ *
+ * resolveDeclarationScanOptions({ units: ['kg'], signed: true }).interrupted // false
+ * ```
+ */
+export function resolveDeclarationScanOptions(options?: DeclarationScanOptions): {
+	readonly numbers: NumberScanOptions | undefined
+	readonly tab: number | undefined
+	readonly interrupted: boolean
+} {
+	const raw = resolveOptionFields(
+		options,
+		{
+			units: optionalOption(arrayOf(matchesScanUnit)),
+			signed: defaultOption(isBoolean, false),
+			tab: optionalOption((value): value is number => isNonNegativeInteger(value) && value >= 1),
+			interrupted: defaultOption(isBoolean, false),
+		},
+		{ door: 'scanDeclarations', refuse: (fault) => buildOptionError(fault, true) },
+	)
+	const numbers = pickDefined({
+		units: raw.units,
+		signed: raw.signed,
+	})
+	return Object.freeze({
+		numbers: Object.keys(numbers).length === 0 ? undefined : numbers,
+		tab: raw.tab,
+		interrupted: raw.interrupted,
 	})
 }
 
@@ -8375,4 +8473,125 @@ export function extendRecipe(base: Recipe, changes: RecipeExtension): Recipe {
 		definition: changes.definition ?? base.definition,
 		shape: changes.shape ?? base.shape,
 	}
+}
+
+/**
+ * Normalizes a printed declaration label by stripping leading outline markers and trailing punctuation.
+ *
+ * @param text - Raw label text extracted from a document line or cell
+ * @returns Normalized lowercase label string
+ *
+ * @example
+ * ```ts
+ * import { normalizeDeclarationLabel } from '@orkestrel/interpret'
+ *
+ * normalizeDeclarationLabel('5) Gross Weight:') // 'gross weight'
+ * ```
+ */
+export function normalizeDeclarationLabel(text: string): string {
+	return text
+		.toLowerCase()
+		.replace(/\s+/gu, ' ')
+		.trim()
+		.replace(/^(?:[-*•]\s+|\(?[a-z0-9]{1,2}[).]\s+|\[[a-z0-9]{1,2}\]\s*)/u, '')
+		.replace(/[\s:.–—-]+$/u, '')
+		.trim()
+}
+
+/**
+ * Extracts a leading signed numeric literal and optional unit text from a single stacked value line.
+ *
+ * @param line - Candidate value line text
+ * @returns Parsed `raw`, finite `value`, and optional `unit`, or `undefined` when no number matches
+ *
+ * @example
+ * ```ts
+ * import { extractDeclarationNumber } from '@orkestrel/interpret'
+ *
+ * extractDeclarationNumber('120 kg') // { raw: '120', value: 120, unit: 'kg' }
+ * ```
+ */
+export function extractDeclarationNumber(
+	line: string,
+): { readonly raw: string; readonly value: number; readonly unit?: string } | undefined {
+	const match = /^([+-]?\d[\d,]*(?:\.\d+)?)(?:\s+([A-Za-z%$°][A-Za-z%.\s/°'-]*))?$/u.exec(
+		line.trim(),
+	)
+	if (match?.[1] === undefined) return undefined
+	const value = Number(match[1].replace(/,/gu, ''))
+	if (!Number.isFinite(value)) return undefined
+	const unit = match[2]?.trim()
+	return Object.freeze({
+		raw: match[1],
+		value,
+		...(unit !== undefined && unit.length > 0 ? { unit } : {}),
+	})
+}
+
+/**
+ * Checks whether a line reads as a concise field label rather than a number, value, or prose sentence.
+ *
+ * @param line - Candidate label line or cell text
+ * @returns True if the trimmed text shapes cleanly as a declaration label; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { matchesDeclarationLabel } from '@orkestrel/interpret'
+ *
+ * matchesDeclarationLabel('Gross weight') // true
+ * matchesDeclarationLabel('120 kg') // false
+ * ```
+ */
+export function matchesDeclarationLabel(line: string): boolean {
+	const trimmed = line.trim()
+	if (extractDeclarationNumber(trimmed) !== undefined || trimmed.endsWith('.')) return false
+	const normalized = normalizeDeclarationLabel(trimmed)
+	return (
+		normalized.length > 0 &&
+		/^[a-z][a-z0-9 '/&()-]{0,60}$/u.test(normalized) &&
+		normalized.split(' ').length <= 6
+	)
+}
+
+/**
+ * Splits a single line into clause slices with exact raw UTF-16 offsets, keeping decimal points intact.
+ *
+ * @param line - Single line of text to segment
+ * @param baseOffset - UTF-16 character offset added to every clause span. Default: `0`
+ * @returns Immutable array of trimmed clauses carrying raw `start` and `end` UTF-16 offsets
+ *
+ * @example
+ * ```ts
+ * import { splitDeclarationClauses } from '@orkestrel/interpret'
+ *
+ * splitDeclarationClauses('Weight: 120 kg; Target: 100 kg').map((clause) => clause.text)
+ * // ['Weight: 120 kg', 'Target: 100 kg']
+ * ```
+ */
+export function splitDeclarationClauses(
+	line: string,
+	baseOffset: number = 0,
+): ReadonlyArray<{ readonly text: string; readonly start: number; readonly end: number }> {
+	const clauses: Array<{ readonly text: string; readonly start: number; readonly end: number }> = []
+	const re = /\s*(?:;|\s+\/\s+|\|)\s*|\.(?=\s|$)/gu
+	const state = { cursor: 0 }
+	for (let match = re.exec(line); match !== null; match = re.exec(line)) {
+		const sliceEnd = match.index
+		const rawSlice = line.slice(state.cursor, sliceEnd)
+		const trimmed = rawSlice.trim()
+		if (trimmed.length > 0) {
+			const lead = rawSlice.length - rawSlice.trimStart().length
+			const start = baseOffset + state.cursor + lead
+			clauses.push(Object.freeze({ text: trimmed, start, end: start + trimmed.length }))
+		}
+		state.cursor = match.index + match[0].length
+	}
+	const tail = line.slice(state.cursor)
+	const trimmedTail = tail.trim()
+	if (trimmedTail.length > 0) {
+		const lead = tail.length - tail.trimStart().length
+		const start = baseOffset + state.cursor + lead
+		clauses.push(Object.freeze({ text: trimmedTail, start, end: start + trimmedTail.length }))
+	}
+	return Object.freeze(clauses)
 }

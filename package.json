@@ -73,6 +73,7 @@
 	"dependencies": {
 		"@orkestrel/contract": "^0.0.31",
 		"@orkestrel/emitter": "^0.0.23",
+		"@orkestrel/markdown": "^0.0.30",
 		"@orkestrel/reason": "^0.0.30",
 		"@orkestrel/template": "^0.0.24"
 	},

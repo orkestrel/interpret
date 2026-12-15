@@ -8,6 +8,7 @@ import type {
 	Result,
 } from '@orkestrel/contract'
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
+import type { LayoutDocument } from '@orkestrel/markdown'
 import type {
 	Aggregation,
 	Check,
@@ -827,11 +828,13 @@ export interface StageFailure {
 
 // === Stage result shapes
 
-/** Represents the `Normalizer` stage's output: the cleaned text plus every substitution applied. */
+/** Represents the `Normalizer` stage's output: the cleaned text, substitutions applied, and optional layout provenance. */
 export interface NormalizeResult {
 	readonly text: string
 	readonly changes: readonly TextChange[]
 	readonly edits?: readonly TextEdit[]
+	readonly document?: LayoutDocument
+	readonly interrupted?: boolean
 }
 
 /**
@@ -900,6 +903,8 @@ export interface GenerateResult {
  * `numbers` is the {@link NumberScanOptions} this interpretation's text was scanned with, so
  * `amend` replays the same scan. It is absent when no scan tier applied (the turn, the matched
  * recipe, and the orchestrator all omitted `numbers`), and it does not enter the digest either.
+ * When `layout` normalization runs, `document` holds the parsed `LayoutDocument` AST and `interrupted`
+ * records whether any interrupted stacked block was encountered.
  */
 export interface Interpretation {
 	readonly refusals?: NumberRefusals
@@ -921,6 +926,8 @@ export interface Interpretation {
 	readonly failures: readonly StageFailure[]
 	readonly confidence: number
 	readonly digest: string
+	readonly document?: LayoutDocument
+	readonly interrupted?: boolean
 }
 
 // === Continuing and building on an interpretation
@@ -939,6 +946,7 @@ export interface Interpretation {
 export interface InterpretTurnOptions {
 	readonly previous?: Interpretation
 	readonly numbers?: NumberScanOptions
+	readonly layout?: boolean | InterpretLayoutOptions
 }
 
 /**
@@ -2243,6 +2251,7 @@ export interface NormalizerOptions {
 	readonly abbreviations?: Readonly<Record<string, string>>
 	readonly corrections?: Readonly<Record<string, string>>
 	readonly defaults?: boolean
+	readonly layout?: boolean | InterpretLayoutOptions
 }
 
 /**
@@ -2572,6 +2581,7 @@ export interface InterpretOptions {
 	readonly narrator?: NarratorOptions
 	readonly on?: EmitterHooks<InterpretEventMap>
 	readonly error?: EmitterErrorHandler
+	readonly layout?: boolean | InterpretLayoutOptions
 }
 
 // === Class interfaces — an exact bijection with the implementing class
@@ -3274,4 +3284,60 @@ export interface InterpretInterface {
 	 * constructed itself, then the emitter last.
 	 */
 	destroy(): void
+}
+
+// === Plain-text / PDF document layout pre-stage and declaration contracts (D3)
+
+/** Names the source block shape from which a {@link DocumentDeclaration} was scanned. */
+export type DeclarationForm = 'stacked' | 'card' | 'table' | 'rotated' | 'inline'
+
+/**
+ * Configures the opt-in `@orkestrel/markdown` layout pre-stage inside `Normalizer` and
+ * `Interpret` before `collapseWhitespace`.
+ *
+ * @remarks
+ * `tab` passes the column tab-stop width to `parseLayoutProvenance` (default 4).
+ * `interrupted` controls the `held-f11` reconciled stack rule: defaults `false` (fail-closed on
+ * stacked label blocks spanning an interjected prose note); `true` admits those entries while
+ * propagating `interrupted: true` on the scanned declarations and stage/interpretation results.
+ */
+export interface InterpretLayoutOptions {
+	readonly tab?: number
+	readonly interrupted?: boolean
+}
+
+/**
+ * Configures `scanDeclarations`, extending {@link NumberScanOptions} with layout tab width and
+ * `interrupted` stacked-block admission controls.
+ */
+export interface DeclarationScanOptions {
+	readonly units?: readonly string[]
+	readonly signed?: boolean
+	readonly tab?: number
+	readonly interrupted?: boolean
+}
+
+/**
+ * Represents one label-bound numeric declaration scanned from a `stacked`, `card`, `table`,
+ * `rotated` (`value -- label`), or `inline` structure with exact raw UTF-16 provenance.
+ */
+export interface DocumentDeclaration {
+	/** Holds the structural block form that bound the label to its reading. */
+	readonly form: DeclarationForm
+	/** Holds the normalized lowercased label text. */
+	readonly label: string
+	/** Holds the exact finite numeric value from `reading`. */
+	readonly value: number
+	/** Holds the canonical resolved unit when present. */
+	readonly unit?: string
+	/** Holds the resolved physical quantity dimension when present. */
+	readonly dimension?: QuantityDimension
+	/** Holds `true` when sourced from an interrupted `LayoutStacked` block; `false` otherwise. */
+	readonly interrupted: boolean
+	/** Holds the half-open raw UTF-16 span enclosing the whole declaration. */
+	readonly span: TextSpan
+	/** Holds the half-open raw UTF-16 span enclosing the raw label text. */
+	readonly key: TextSpan
+	/** Holds the underlying `ReadNumber` carrying value offsets and flags. */
+	readonly reading: ReadNumber
 }

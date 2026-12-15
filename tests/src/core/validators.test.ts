@@ -46,6 +46,10 @@ import {
 	isAmbiguity,
 	isBoundRelation,
 	isComputedField,
+	isDeclarationForm,
+	isDeclarationScanOptions,
+	isDocumentDeclaration,
+	isInterpretLayoutOptions,
 	isEntity,
 	isEntityMeasure,
 	isEntityRule,
@@ -2115,5 +2119,83 @@ describe('isNumberScanOptions', () => {
 		const held = { ...buildInterpretation(), numbers: { signed: true } }
 		expect(isInterpretation(held)).toBe(true)
 		expect(isInterpretation({ ...held, numbers: { units: [1] } })).toBe(false)
+		expect(isInterpretation({ ...held, interrupted: true })).toBe(true)
+		expect(isInterpretation({ ...held, interrupted: 'yes' })).toBe(false)
+		expect(isInterpretation({ ...held, document: { structure: 'document', children: [] } })).toBe(
+			true,
+		)
+		expect(isInterpretation({ ...held, document: { structure: 'paragraph' } })).toBe(false)
+	})
+})
+
+describe('document structure guards (D3)', () => {
+	it.each([
+		['stacked', true],
+		['card', true],
+		['table', true],
+		['rotated', true],
+		['inline', true],
+		['other', false],
+		[42, false],
+	])('judges isDeclarationForm(%j) as %s', (value, expected) => {
+		expect(isDeclarationForm(value)).toBe(expected)
+	})
+
+	it.each([
+		[{}, true],
+		[{ tab: 4, interrupted: false }, true],
+		[{ tab: 2 }, true],
+		[{ interrupted: true }, true],
+		[{ tab: 0 }, false],
+		[{ tab: -1 }, false],
+		[{ tab: 1.5 }, false],
+		[{ interrupted: 'yes' }, false],
+		[{ extra: 1 }, false],
+		[true, false],
+		[undefined, false],
+	])('judges isInterpretLayoutOptions(%j) as %s', (value, expected) => {
+		expect(isInterpretLayoutOptions(value)).toBe(expected)
+	})
+
+	it.each([
+		[{}, true],
+		[{ units: ['hour', 'kg'], signed: true, tab: 4, interrupted: true }, true],
+		[{ units: ['m2'] }, false],
+		[{ tab: 0 }, false],
+		[{ interrupted: 'no' }, false],
+		[{ extra: 1 }, false],
+		[null, false],
+	])('judges isDeclarationScanOptions(%j) as %s', (value, expected) => {
+		expect(isDeclarationScanOptions(value)).toBe(expected)
+	})
+
+	it('validates DocumentDeclaration and returns false on hostile values', () => {
+		const valid = {
+			form: 'inline' as const,
+			label: 'weight',
+			value: 120,
+			unit: 'kg',
+			dimension: 'mass' as const,
+			interrupted: false,
+			span: { start: 0, end: 14 },
+			key: { start: 0, end: 6 },
+			reading: {
+				raw: '120 kg',
+				start: 8,
+				end: 14,
+				value: 120,
+				unit: 'kg',
+				sentence: 0,
+				segment: 0,
+			},
+		}
+		expect(isDocumentDeclaration(valid)).toBe(true)
+		expect(isDocumentDeclaration({ ...valid, form: 'bogus' })).toBe(false)
+		expect(isDocumentDeclaration({ ...valid, interrupted: 'no' })).toBe(false)
+		for (const hostile of createHostileValues()) {
+			expect(typeof isInterpretLayoutOptions(hostile)).toBe('boolean')
+			expect(typeof isDeclarationScanOptions(hostile)).toBe('boolean')
+			expect(isDocumentDeclaration(hostile)).toBe(false)
+		}
 	})
 })

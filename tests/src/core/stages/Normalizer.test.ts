@@ -1,4 +1,10 @@
-import { Normalizer, isInterpretError, INTERPRET_TEXT_LIMIT } from '@src/core'
+import {
+	computeTextSpan,
+	INTERPRET_TEXT_LIMIT,
+	isInterpretError,
+	isTextEdit,
+	Normalizer,
+} from '@src/core'
 import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
@@ -195,5 +201,108 @@ describe('Normalizer', () => {
 			contractions: { "b'c": 'Y', "a'b": 'X' },
 		}).normalize("a'b'c")
 		expect(reverseApostropheOverlap.text).toBe("a'Y")
+	})
+})
+
+describe('Normalizer (layout pre-stage)', () => {
+	it('keeps default flat normalization unchanged and rejects > 65_536 UTF-16 units', () => {
+		const flat = new Normalizer()
+		const simple = flat.normalize("I'm ready")
+		expect(simple.document).toBeUndefined()
+		expect(simple.interrupted).toBeUndefined()
+		const oversized = `${'hello '.repeat(11_000)}`
+		const thrown = captureError(() => flat.normalize(oversized))
+		expect(isInterpretError(thrown) && thrown.code).toBe('TEXT_LIMIT')
+	})
+
+	it('normalizes per structural unit, isolates outline markers, unwraps wraps/hyphens, and maps exact UTF-16 spans', () => {
+		const raw = [
+			'5) 14934',
+			'6) Speci-',
+			'   fication weight: 120 kg',
+			'',
+			'Net weight',
+			'95 kg',
+			'',
+			'42 kg -- Tare weight',
+			'',
+			'Metric   Value',
+			'Height   180 cm',
+		].join('\n')
+		const normalizer = new Normalizer({ layout: true })
+		const result = normalizer.normalize(raw)
+		expect(result.document?.structure).toBe('document')
+		expect(result.interrupted).toBeUndefined()
+		expect(result.text).toBe(
+			[
+				'14934',
+				'Specification weight: 120 kg',
+				'Net weight: 95 kg',
+				'Tare weight: 42 kg',
+				'Metric: Value',
+				'Height: 180 cm',
+			].join('\n'),
+		)
+		for (const edit of result.edits ?? []) {
+			expect(isTextEdit(edit)).toBe(true)
+		}
+		const edits = result.edits ?? []
+		const idx14934 = result.text.indexOf('14934')
+		expect(
+			raw.slice(
+				computeTextSpan({ start: idx14934, end: idx14934 + 5 }, edits).start,
+				computeTextSpan({ start: idx14934, end: idx14934 + 5 }, edits).end,
+			),
+		).toBe('14934')
+		const idxSpec = result.text.indexOf('Specification')
+		const mappedSpec = computeTextSpan(
+			{ start: idxSpec, end: idxSpec + 'Specification'.length },
+			edits,
+		)
+		expect(raw.slice(mappedSpec.start, mappedSpec.end)).toBe('Speci-\n   fication')
+		const idx95 = result.text.indexOf('95 kg')
+		const mapped95 = computeTextSpan({ start: idx95, end: idx95 + '95 kg'.length }, edits)
+		expect(raw.slice(mapped95.start, mapped95.end)).toBe('95 kg')
+		const idx180 = result.text.indexOf('180 cm')
+		const mapped180 = computeTextSpan({ start: idx180, end: idx180 + '180 cm'.length }, edits)
+		expect(raw.slice(mapped180.start, mapped180.end)).toBe('180 cm')
+	})
+
+	it('rejects interrupted stacked blocks fail-closed by default and admits them only on opt-in', () => {
+		const raw = [
+			'Gross Weight',
+			'Tare Weight',
+			'See schedule B for carrier adjustments.',
+			'',
+			'120 kg',
+			'42 kg',
+			'',
+			'Final check complete.',
+		].join('\n')
+		const closed = new Normalizer({ layout: true }).normalize(raw)
+		expect(closed.interrupted).toBe(true)
+		expect(closed.document?.structure).toBe('document')
+		expect(closed.text).toBe('Final check complete.')
+
+		const open = new Normalizer({ layout: { interrupted: true } }).normalize(raw)
+		expect(open.interrupted).toBe(true)
+		expect(open.text).toBe('Gross Weight: 120 kg\nTare Weight: 42 kg\nFinal check complete.')
+	})
+
+	it('normalizes > 65_536 UTF-16 multi-page documents per unit while still refusing an oversized single unit', () => {
+		const page = '5) Gross weight: 120 kg\n\nNet weight\n80 kg\n\nSummary section line.\n\n'
+		const largeDoc = page.repeat(1200)
+		expect(largeDoc.length).toBeGreaterThan(INTERPRET_TEXT_LIMIT)
+		const normalizer = new Normalizer({ layout: true, corrections: { section: 'unit' } })
+		const result = normalizer.normalize(largeDoc)
+		expect(result.document?.structure).toBe('document')
+		expect(result.changes).toEqual([{ from: 'section', to: 'unit' }])
+		expect(
+			result.text.startsWith('Gross weight: 120 kg\nNet weight: 80 kg\nSummary unit line.'),
+		).toBe(true)
+
+		const hugeParagraph = 'word '.repeat(14_000)
+		const thrown = captureError(() => normalizer.normalize(hugeParagraph))
+		expect(isInterpretError(thrown) && thrown.code).toBe('TEXT_LIMIT')
 	})
 })

@@ -18,6 +18,8 @@ import {
 	buildAccountLine,
 	createAccountLineShape,
 	createNarrator,
+	documentDeclarationContract,
+	documentDeclarationsContract,
 	entityMeasureShape,
 	entityRuleShape,
 	entityValueShape,
@@ -523,5 +525,49 @@ describe('Wave 3C contracts, shapes, and scanRecipeShape validation', () => {
 				}),
 			).length,
 		).toBe(1)
+	})
+
+	it('admits DocumentDeclaration arrays and interrupted Interpretation wire round-trips', () => {
+		const declaration = {
+			form: 'stacked' as const,
+			label: 'gross weight',
+			value: 120,
+			unit: 'kg',
+			dimension: 'mass' as const,
+			interrupted: true,
+			span: { start: 0, end: 18 },
+			key: { start: 0, end: 12 },
+			reading: {
+				raw: '120 kg',
+				start: 13,
+				end: 18,
+				value: 120,
+				unit: 'kg',
+				dimension: 'mass' as const,
+				sentence: 0,
+				segment: 0,
+			},
+		}
+		expect(documentDeclarationContract.is(declaration)).toBe(true)
+		expect(documentDeclarationsContract.is([declaration])).toBe(true)
+		expect(documentDeclarationContract.is({ ...declaration, form: 'other' })).toBe(false)
+
+		const interpret = buildCorpusInterpret()
+		try {
+			const base = projectInterpretation(interpret.interpret('age is 25'))
+			if (!isRecord(base)) {
+				throw new Error('Expected Interpretation projection record.')
+			}
+			expect(interpretationContract.is({ ...base, interrupted: true })).toBe(true)
+			expect(interpretationContract.is({ ...base, interrupted: 'yes' })).toBe(false)
+			expect(
+				interpretationContract.is({ ...base, document: { structure: 'document', children: [] } }),
+			).toBe(true)
+			expect(
+				interpretationContract.is({ ...base, document: { structure: 'other', children: [] } }),
+			).toBe(false)
+		} finally {
+			interpret.destroy()
+		}
 	})
 })

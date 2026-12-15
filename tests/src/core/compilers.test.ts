@@ -19,8 +19,11 @@ import {
 	compileEntities,
 	createNarrator,
 	INTERPRET_TEXT_LIMIT,
+	isDocumentDeclaration,
 	isInterpretError,
 	isReadbackResult,
+	documentDeclarationContract,
+	documentDeclarationsContract,
 	matchesCleanSubject,
 	NARRATOR_REGISTERS,
 	NUMBER_REFUSAL_LIMIT,
@@ -28,8 +31,11 @@ import {
 	readbackResultContract,
 	renderAccount,
 	scanAccountNarration,
+	scanDeclarations,
+	scanInlineDeclarations,
 	scanNumbers,
 } from '@src/core'
+import { parseLayoutProvenance } from '@orkestrel/markdown'
 import { describe, expect, it } from 'vitest'
 import {
 	ADMITTED_CLAIMS,
@@ -2325,5 +2331,308 @@ describe('matchesCleanSubject and the recipe numbers option', () => {
 		expect(matchesCleanSubject('drift: -0.8', drift)).toBe(false)
 		expect(matchesCleanSubject('drift: -0.8', { ...drift, numbers: { signed: true } })).toBe(true)
 		expect(matchesCleanSubject('drift: 0.8', drift)).toBe(true)
+	})
+})
+
+describe('scanInlineDeclarations (D3)', () => {
+	it('extracts inline and rotated declarations with exact raw UTF-16 spans and excludes ranges', () => {
+		const text =
+			'5) Gross weight: 120 kg; Target = -4.5\n' +
+			'42 kg -- Tare weight.\n' +
+			'The window spans 8 hours to 33 hours.\n' +
+			'Peak load stands at 95'
+		const decls = scanInlineDeclarations(text, { units: ['kg', 'hour'], signed: true })
+		expect(
+			decls.map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				slice: text.slice(item.span.start, item.span.end),
+				keySlice: text.slice(item.key.start, item.key.end),
+				readSlice: text.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{
+				form: 'inline',
+				label: 'gross weight',
+				value: 120,
+				unit: 'kg',
+				slice: 'Gross weight: 120',
+				keySlice: 'Gross weight',
+				readSlice: '120',
+			},
+			{
+				form: 'inline',
+				label: 'target',
+				value: -4.5,
+				unit: undefined,
+				slice: 'Target = -4.5',
+				keySlice: 'Target',
+				readSlice: '-4.5',
+			},
+			{
+				form: 'rotated',
+				label: 'tare weight',
+				value: 42,
+				unit: 'kg',
+				slice: '42 kg -- Tare weight.',
+				keySlice: 'Tare weight',
+				readSlice: '42',
+			},
+			{
+				form: 'inline',
+				label: 'peak load',
+				value: 95,
+				unit: undefined,
+				slice: 'Peak load stands at 95',
+				keySlice: 'Peak load',
+				readSlice: '95',
+			},
+		])
+	})
+
+	it('enforces INTERPRET_TEXT_LIMIT on oversized input', () => {
+		const thrown = captureError(() => {
+			scanInlineDeclarations(' '.repeat(INTERPRET_TEXT_LIMIT + 1))
+		})
+		expect(isInterpretError(thrown) && thrown.code === 'TEXT_LIMIT').toBe(true)
+	})
+})
+
+describe('scanDeclarations (D3)', () => {
+	it('binds held-f3 outlines, sections, tables, cards, rotated pairs, and inline clauses with exact UTF-16 spans', () => {
+		const raw = [
+			'Part I Measurements',
+			'A. Summary overview',
+			'  1. Base metrics',
+			'     5) 14934',
+			'     6) Gross weight: 120 kg',
+			'',
+			'42 kg -- Tare weight',
+			'',
+			'Net mass',
+			'78 kg',
+			'',
+			'Parameter   Value',
+			'Target      95',
+			'',
+			'| Metric | Reading | Unit |',
+			'| ------ | ------- | ---- |',
+			'| Offset | -4.5    | m    |',
+			'',
+			'Schedule: 8 hours to 33 hours',
+			'Multi: 10 kg; Backup = 20 kg',
+		].join('\n')
+
+		const found = scanDeclarations(raw, { units: ['kg', 'm', 'hour'], signed: true })
+		for (const item of found) {
+			expect(isDocumentDeclaration(item)).toBe(true)
+			expect(documentDeclarationContract.is(item)).toBe(true)
+		}
+		expect(documentDeclarationsContract.is(found)).toBe(true)
+
+		expect(
+			found.map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				interrupted: item.interrupted,
+				spanText: raw.slice(item.span.start, item.span.end),
+				keyText: raw.slice(item.key.start, item.key.end),
+				readText: raw.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{
+				form: 'inline',
+				label: 'gross weight',
+				value: 120,
+				unit: 'kg',
+				interrupted: false,
+				spanText: 'Gross weight: 120',
+				keyText: 'Gross weight',
+				readText: '120',
+			},
+			{
+				form: 'rotated',
+				label: 'tare weight',
+				value: 42,
+				unit: 'kg',
+				interrupted: false,
+				spanText: '42 kg -- Tare weight',
+				keyText: 'Tare weight',
+				readText: '42',
+			},
+			{
+				form: 'card',
+				label: 'net mass',
+				value: 78,
+				unit: 'kg',
+				interrupted: false,
+				spanText: 'Net mass\n78 kg',
+				keyText: 'Net mass',
+				readText: '78',
+			},
+			{
+				form: 'table',
+				label: 'target',
+				value: 95,
+				unit: undefined,
+				interrupted: false,
+				spanText: 'Target      95',
+				keyText: 'Target',
+				readText: '95',
+			},
+			{
+				form: 'table',
+				label: 'offset',
+				value: -4.5,
+				unit: 'm',
+				interrupted: false,
+				spanText: 'Offset | -4.5    | m',
+				keyText: 'Offset',
+				readText: '-4.5',
+			},
+			{
+				form: 'inline',
+				label: 'multi',
+				value: 10,
+				unit: 'kg',
+				interrupted: false,
+				spanText: 'Multi: 10 kg',
+				keyText: 'Multi',
+				readText: '10',
+			},
+			{
+				form: 'inline',
+				label: 'backup',
+				value: 20,
+				unit: 'kg',
+				interrupted: false,
+				spanText: 'Backup = 20',
+				keyText: 'Backup',
+				readText: '20',
+			},
+		])
+
+		const [doc] = parseLayoutProvenance(raw)
+		expect(scanDeclarations(doc, { units: ['kg', 'm', 'hour'], signed: true })).toEqual(found)
+	})
+
+	it('rejects held-f11 interrupted stacked blocks fail-closed by default and flags opt-in admission', () => {
+		const interruptedRaw = [
+			'Gross Weight',
+			'Tare Weight',
+			'Interjected reviewer note ends here.',
+			'',
+			'120 kg',
+			'42 kg',
+		].join('\n')
+		expect(scanDeclarations(interruptedRaw, { units: ['kg'] })).toEqual([])
+		const admitted = scanDeclarations(interruptedRaw, { units: ['kg'], interrupted: true })
+		expect(
+			admitted.map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				interrupted: item.interrupted,
+				keyText: interruptedRaw.slice(item.key.start, item.key.end),
+				readText: interruptedRaw.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{
+				form: 'stacked',
+				label: 'gross weight',
+				value: 120,
+				unit: 'kg',
+				interrupted: true,
+				keyText: 'Gross Weight',
+				readText: '120',
+			},
+			{
+				form: 'stacked',
+				label: 'tare weight',
+				value: 42,
+				unit: 'kg',
+				interrupted: true,
+				keyText: 'Tare Weight',
+				readText: '42',
+			},
+		])
+
+		const cleanStacked = ['Gross Weight', 'Tare Weight', '', '120 kg', '42 kg'].join('\n')
+		expect(
+			scanDeclarations(cleanStacked, { units: ['kg'] }).map((item) => item.interrupted),
+		).toEqual([false, false])
+
+		const stackedNoBlank = ['Gross Weight', 'Tare Weight', '120 kg', '42 kg'].join('\n')
+		expect(
+			scanDeclarations(stackedNoBlank, { units: ['kg'] }).map((item) => [
+				item.form,
+				item.label,
+				item.value,
+				item.interrupted,
+			]),
+		).toEqual([
+			['stacked', 'gross weight', 120, false],
+			['stacked', 'tare weight', 42, false],
+		])
+
+		const twoCards = ['Net mass', '78 kg', '', 'Gross mass', '120 kg'].join('\n')
+		expect(
+			scanDeclarations(twoCards, { units: ['kg'] }).map((item) => [
+				item.form,
+				item.label,
+				item.value,
+			]),
+		).toEqual([
+			['card', 'net mass', 78],
+			['card', 'gross mass', 120],
+		])
+
+		const splitLabelHeldF11 = [
+			'Gross Weight',
+			'Note: values were verified after recalibration.',
+			'Tare Weight',
+			'120 kg',
+			'42 kg',
+		].join('\n')
+		expect(scanDeclarations(splitLabelHeldF11, { units: ['kg'] })).toEqual([])
+		expect(
+			scanDeclarations(splitLabelHeldF11, { units: ['kg'], interrupted: true }).map((item) => [
+				item.form,
+				item.label,
+				item.value,
+				item.interrupted,
+			]),
+		).toEqual([
+			['stacked', 'gross weight', 120, true],
+			['stacked', 'tare weight', 42, true],
+		])
+	})
+
+	it('scans > 65_536 UTF-16 multi-page documents cleanly with exact raw offsets and rejects invalid input', () => {
+		const filler = 'Section commentary without numbers repeats here for length.\n\n'.repeat(1200)
+		const raw = `First Limit: 10 kg\n\n${filler}Final Limit: 25 kg`
+		expect(raw.length).toBeGreaterThan(INTERPRET_TEXT_LIMIT)
+		const found = scanDeclarations(raw, { units: ['kg'] })
+		expect(
+			found.map((item) => ({
+				label: item.label,
+				value: item.value,
+				read: raw.slice(item.reading.start, item.reading.end),
+				key: raw.slice(item.key.start, item.key.end),
+			})),
+		).toEqual([
+			{ label: 'first limit', value: 10, read: '10', key: 'First Limit' },
+			{ label: 'final limit', value: 25, read: '25', key: 'Final Limit' },
+		])
+
+		const badInput = captureError(() => invokeUnchecked(undefined, scanDeclarations, [123]))
+		expect(isInterpretError(badInput) && badInput.code === 'OPTIONS').toBe(true)
+		const badTab = captureError(() => scanDeclarations(raw, { tab: 0 }))
+		expect(isInterpretError(badTab) && badTab.code === 'OPTIONS').toBe(true)
 	})
 })

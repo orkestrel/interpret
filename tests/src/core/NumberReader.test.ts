@@ -471,6 +471,45 @@ describe('scanNumbers — the contract', () => {
 			unreadable: 'range',
 			bound: { relation: 'between', minimum: 10, maximum: 20 },
 		})
+		expect(scanNumbers('8 hours to 33 hours')).toMatchObject([
+			{
+				raw: '8',
+				unit: 'hour',
+				dimension: 'duration',
+				unreadable: 'range',
+				bound: { relation: 'between', minimum: 8, maximum: 33 },
+			},
+			{ raw: '33', unit: 'hour', dimension: 'duration', unreadable: 'range' },
+		])
+		expect(scanNumbers('between 8 hours and 33 hours')).toMatchObject([
+			{
+				raw: '8',
+				unit: 'hour',
+				dimension: 'duration',
+				unreadable: 'range',
+				bound: { relation: 'between', minimum: 8, maximum: 33 },
+			},
+			{ raw: '33', unit: 'hour', dimension: 'duration', unreadable: 'range' },
+		])
+		expect(
+			scanNumbers('5 hours and 30 minutes').every((entry) => entry.unreadable === undefined),
+		).toBe(true)
+		expect(scanNumbers('5) 14934')).toMatchObject([
+			{ raw: '5', value: 5, start: 0, end: 1, foreign: 'list' },
+			{ raw: '14934', value: 14934, start: 3, end: 8 },
+		])
+		expect(scanNumbers('  12) item (note)\n5) 42')).toMatchObject([
+			{ raw: '12', value: 12, foreign: 'list' },
+			{ raw: '5', value: 5, foreign: 'list' },
+			{ raw: '42', value: 42 },
+		])
+		expect(scanNumbers('5) 14934')[0]?.unreadable).toBeUndefined()
+		expect(scanNumbers('5)')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('5)\n14934')).toMatchObject([
+			{ raw: '5', value: 5, foreign: 'list' },
+			{ raw: '14934', value: 14934 },
+		])
+		expect(scanNumbers('3.')[0]).toMatchObject({ raw: '3', value: 3, start: 0, end: 1 })
 		expect(scanNumbers('$500')[0]?.dimension).toBe('currency')
 		expect(scanNumbers('6%')[0]?.dimension).toBe('ratio')
 	})

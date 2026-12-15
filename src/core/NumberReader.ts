@@ -167,6 +167,33 @@ export class NumberReader implements NumberReaderInterface {
 			}
 			const rawRun = /^\S+/.exec(source.slice(index))?.[0] ?? ''
 			if (this.#close === 0) {
+				const listMatch = /^(\d{1,3})([.)])$/.exec(rawRun)
+				if (
+					listMatch?.[1] !== undefined &&
+					listMatch[2] !== undefined &&
+					index + rawRun.length < source.length &&
+					/\s/.test(source.charAt(index + rawRun.length)) &&
+					this.#opensLine(source, index)
+				) {
+					const digits = listMatch[1]
+					const marker = listMatch[2]
+					const digitsEnd = index + digits.length
+					const markerEnd = index + rawRun.length
+					const token = this.#numberToken(digits, index, digitsEnd)
+					token.mark({ value: Number(digits), foreign: 'list' })
+					tokens.push(token)
+					tokens.push(
+						new ReaderToken({
+							form: 'mark',
+							raw: marker,
+							lower: marker,
+							canon: marker,
+							start: digitsEnd,
+							end: markerEnd,
+						}),
+					)
+					return markerEnd
+				}
 				const md = /^(\*\*|\*|`)(.+?)\1([.,!?;)\]]*)$/.exec(rawRun)
 				if (md?.[1] !== undefined && md[2] !== undefined && !/[*`()[\]\s]/.test(md[2])) {
 					const tail = md[3] ?? ''
@@ -807,8 +834,21 @@ export class NumberReader implements NumberReaderInterface {
 	#markPairs(tokens: readonly ReaderTokenInterface[]): readonly ReaderTokenInterface[] {
 		for (const [index, first] of tokens.entries()) {
 			if (first.form !== 'number') continue
-			const joiner = tokens[index + 1]?.lower ?? ''
-			const second = tokens[index + 2]
+			const unitFirst = tokens[index + 1]
+			const unitSecond = tokens[index + 4]
+			const spacedUnitPair =
+				unitFirst?.form === 'word' &&
+				!READER_WORDS.alternatives.has(unitFirst.lower) &&
+				!READER_WORDS.dimensions.has(unitFirst.lower) &&
+				!READER_WORDS.functions.has(unitFirst.lower) &&
+				unitFirst.lower !== 'and' &&
+				unitSecond?.form === 'word' &&
+				unitFirst.canon === unitSecond.canon &&
+				tokens[index + 3]?.form === 'number'
+			const joiner = spacedUnitPair
+				? (tokens[index + 2]?.lower ?? '')
+				: (tokens[index + 1]?.lower ?? '')
+			const second = spacedUnitPair ? tokens[index + 3] : tokens[index + 2]
 			if (
 				second?.form !== 'number' ||
 				first.marks.foreign !== undefined ||
@@ -1298,6 +1338,15 @@ export class NumberReader implements NumberReaderInterface {
 		count: number,
 	): readonly ReaderTokenInterface[] {
 		return tokens.slice(Math.max(0, index - count), index).reverse()
+	}
+
+	#opensLine(source: string, index: number): boolean {
+		for (let pos = index - 1; pos >= 0; pos -= 1) {
+			const ch = source.charAt(pos)
+			if (ch === '\n') return true
+			if (ch !== ' ' && ch !== '\t') return false
+		}
+		return true
 	}
 
 	#isLetter(char: string | undefined): boolean {

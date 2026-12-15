@@ -1,7 +1,11 @@
 import type { ContractShape } from '@orkestrel/contract'
+import type { LayoutDocument, LayoutTreeNode, MarkdownSource } from '@orkestrel/markdown'
 import type { ReasonResult } from '@orkestrel/reason'
 import type {
 	AccountDefinition,
+	DeclarationForm,
+	DeclarationScanOptions,
+	DocumentDeclaration,
 	Entity,
 	EntityCompilation,
 	EntityRule,
@@ -13,14 +17,31 @@ import type {
 	Recipe,
 } from './types.js'
 import { holds, isString, pickDefined } from '@orkestrel/contract'
+import {
+	isLayoutDocument,
+	parseLayoutProvenance,
+	projectMarkdownSpan,
+	sliceSource,
+	walkLayoutNodes,
+} from '@orkestrel/markdown'
 import { formatField } from '@orkestrel/reason'
-import { INTERPRET_TEXT_LIMIT } from './constants.js'
+import {
+	DECLARATION_PUNCTUATED_PATTERN,
+	DECLARATION_ROTATED_PATTERN,
+	DECLARATION_WORDED_PATTERN,
+	INTERPRET_TEXT_LIMIT,
+} from './constants.js'
+import { InterpretError } from './errors.js'
 import {
 	collapseWhitespace,
 	findEntityField,
 	findUnclaimedNumbers,
+	matchesDeclarationLabel,
+	normalizeDeclarationLabel,
+	resolveDeclarationScanOptions,
 	resolveReadbackOptions,
 	scopeNumbers,
+	splitDeclarationClauses,
 } from './helpers.js'
 import { isRecipe } from './validators.js'
 import { EntityCompiler } from './EntityCompiler.js'
@@ -322,4 +343,422 @@ export function matchesCleanSubject(text: string, recipe: Recipe): boolean {
 		)
 		return clarified.ambiguities.length === 0 && clarified.repairs.length === 0
 	})
+}
+
+/**
+ * Scans inline (`label: value`, `label = value`, worded cues) and rotated (`value [unit] -- label`)
+ * declarations from raw text while preserving exact UTF-16 `span`, `key`, and `reading` bounds.
+ *
+ * @param text - Raw input text to inspect (within {@link INTERPRET_TEXT_LIMIT})
+ * @param options - Optional attached-unit and signed-literal scanning configuration
+ * @returns Immutable array of scanned {@link DocumentDeclaration} entries in document order
+ * @throws {@link InterpretError} with `TEXT_LIMIT` when `text` exceeds {@link INTERPRET_TEXT_LIMIT} UTF-16 units
+ *
+ * @example
+ * ```ts
+ * import { scanInlineDeclarations } from '@orkestrel/interpret'
+ *
+ * const items = scanInlineDeclarations('Weight: 120 kg\n42 -- Tare weight', { units: ['kg'] })
+ * items.map((item) => [item.form, item.label, item.value])
+ * // [['inline', 'weight', 120], ['rotated', 'tare weight', 42]]
+ * ```
+ */
+export function scanInlineDeclarations(
+	text: string,
+	options?: NumberScanOptions,
+): readonly DocumentDeclaration[] {
+	if (text.length > INTERPRET_TEXT_LIMIT) {
+		scanNumbers(text, options)
+	}
+	const results: DocumentDeclaration[] = []
+	const pos = { offset: 0 }
+	while (pos.offset < text.length) {
+		const nl = text.indexOf('\n', pos.offset)
+		const lineEnd = nl === -1 ? text.length : nl
+		const rawLine = text.slice(pos.offset, lineEnd)
+		const lineText = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+		const lineStart = pos.offset
+		pos.offset = lineEnd + 1
+
+		const rotated = DECLARATION_ROTATED_PATTERN.exec(lineText)
+		if (rotated?.[1] !== undefined && rotated[2] !== undefined) {
+			const valRelStart = lineText.indexOf(rotated[1])
+			const labelRelStart = lineText.lastIndexOf(rotated[2])
+			const readings = scanNumbers(rotated[1], options)
+			const entry = readings.find(
+				(item) =>
+					item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
+			)
+			if (
+				entry !== undefined &&
+				entry.value !== undefined &&
+				valRelStart >= 0 &&
+				labelRelStart >= 0
+			) {
+				const lead = lineText.length - lineText.trimStart().length
+				const trimmed = lineText.trim()
+				const label = normalizeDeclarationLabel(rotated[2])
+				if (label.length > 0) {
+					const valStart = lineStart + valRelStart
+					const reading: ReadNumber = Object.freeze({
+						...entry,
+						start: valStart + entry.start,
+						end: valStart + entry.end,
+					})
+					const keyStart = lineStart + labelRelStart
+					const rotatedForm: DeclarationForm = 'rotated'
+					results.push(
+						Object.freeze({
+							form: rotatedForm,
+							label,
+							value: entry.value,
+							...(entry.unit === undefined ? {} : { unit: entry.unit }),
+							...(entry.dimension === undefined ? {} : { dimension: entry.dimension }),
+							interrupted: false,
+							span: Object.freeze({
+								start: lineStart + lead,
+								end: lineStart + lead + trimmed.length,
+							}),
+							key: Object.freeze({ start: keyStart, end: keyStart + rotated[2].length }),
+							reading,
+						}),
+					)
+				}
+			}
+			continue
+		}
+
+		for (const clause of splitDeclarationClauses(lineText, lineStart)) {
+			const entries = scanNumbers(clause.text, options)
+			for (const entry of entries) {
+				if (
+					entry.value === undefined ||
+					entry.unreadable !== undefined ||
+					entry.foreign !== undefined
+				) {
+					continue
+				}
+				const prefix = clause.text.slice(0, entry.start)
+				const punctuated = DECLARATION_PUNCTUATED_PATTERN.exec(prefix)
+				const worded = punctuated === null ? DECLARATION_WORDED_PATTERN.exec(prefix) : null
+				const rawLabel = punctuated?.[1] ?? worded?.[1]
+				if (rawLabel === undefined) continue
+				const label = normalizeDeclarationLabel(rawLabel)
+				if (label.length === 0) continue
+				const matchStart = punctuated !== null ? punctuated.index : (worded?.index ?? 0)
+				const relKeyStart = prefix.indexOf(rawLabel, matchStart)
+				const keyStart = clause.start + (relKeyStart >= 0 ? relKeyStart : matchStart)
+				const reading: ReadNumber = Object.freeze({
+					...entry,
+					start: clause.start + entry.start,
+					end: clause.start + entry.end,
+				})
+				const inlineForm: DeclarationForm = 'inline'
+				results.push(
+					Object.freeze({
+						form: inlineForm,
+						label,
+						value: entry.value,
+						...(entry.unit === undefined ? {} : { unit: entry.unit }),
+						...(entry.dimension === undefined ? {} : { dimension: entry.dimension }),
+						interrupted: false,
+						span: Object.freeze({ start: keyStart, end: reading.end }),
+						key: Object.freeze({ start: keyStart, end: keyStart + rawLabel.length }),
+						reading,
+					}),
+				)
+			}
+		}
+	}
+	return Object.freeze(results)
+}
+
+/**
+ * Scans plain text, PDF-extracted text, or a pre-parsed `@orkestrel/markdown` `LayoutDocument` for
+ * label-bound numeric declarations across stacked blocks, cards, tables, rotated `value -- label`
+ * pairs, inline clauses, and isolated outline entries while preserving exact raw UTF-16 `span`,
+ * `key`, and `reading` coordinates.
+ *
+ * @remarks
+ * Interrupted stacked blocks (`LayoutStacked.interrupted === true`) are rejected fail-closed by
+ * default to prevent off-by-N misalignment across interjected prose notes; pass
+ * `{ interrupted: true }` to opt in and retain their `interrupted: true` flag.
+ *
+ * @param input - Raw document string (of any length) or pre-parsed `LayoutDocument`
+ * @param options - Optional unit, signed-literal, layout tab-stop, and interrupted-stack settings
+ * @returns Immutable array of scanned {@link DocumentDeclaration} entries in structural traversal order
+ * @throws {@link InterpretError} with `OPTIONS` when `input` or `options` is malformed
+ *
+ * @example
+ * ```ts
+ * import { scanDeclarations } from '@orkestrel/interpret'
+ *
+ * const found = scanDeclarations('Weight\n120 kg\n\n42 -- Tare weight', { units: ['kg'] })
+ * found.map((entry) => [entry.form, entry.label, entry.value])
+ * // [['card', 'weight', 120], ['rotated', 'tare weight', 42]]
+ * ```
+ */
+export function scanDeclarations(
+	input: string | LayoutDocument,
+	options?: DeclarationScanOptions,
+): readonly DocumentDeclaration[] {
+	const resolved = resolveDeclarationScanOptions(options)
+	if (!isString(input) && !isLayoutDocument(input)) {
+		throw new InterpretError('OPTIONS', 'Declaration scan input must be a string or LayoutDocument')
+	}
+	const document: LayoutDocument = isString(input)
+		? parseLayoutProvenance(input, pickDefined({ tab: resolved.tab }))[0]
+		: input
+
+	const nodes: LayoutTreeNode[] = []
+	walkLayoutNodes(document, (node) => {
+		nodes.push(node)
+	})
+
+	const results: DocumentDeclaration[] = []
+	for (const node of nodes) {
+		const pairs: Array<{
+			readonly form: DeclarationForm
+			readonly labelSource: MarkdownSource
+			readonly valueSource: MarkdownSource
+			readonly unitSource?: MarkdownSource
+			readonly interrupted: boolean
+		}> = []
+		const inlineTargets: Array<{
+			readonly source: MarkdownSource
+			readonly sliceStart: number
+			readonly sliceText: string
+		}> = []
+
+		if (node.structure === 'stacked') {
+			if (node.interrupted && !resolved.interrupted) continue
+			for (const entry of node.entries) {
+				if (!matchesDeclarationLabel(entry.label.text)) continue
+				pairs.push({
+					form: 'stacked',
+					labelSource: entry.label,
+					valueSource: entry.value,
+					interrupted: node.interrupted,
+				})
+			}
+		} else if (node.structure === 'card') {
+			if (matchesDeclarationLabel(node.label.text)) {
+				pairs.push({
+					form: 'card',
+					labelSource: node.label,
+					valueSource: node.value,
+					interrupted: false,
+				})
+			}
+		} else if (node.structure === 'pair') {
+			if (node.direction === 'rotated') {
+				pairs.push({
+					form: 'rotated',
+					labelSource: node.label,
+					valueSource: node.value,
+					interrupted: false,
+				})
+			} else {
+				const clauses = splitDeclarationClauses(node.value.text, 0)
+				const firstClause = clauses[0]
+				if (firstClause !== undefined) {
+					const innerFirst = scanInlineDeclarations(firstClause.text, resolved.numbers)
+					if (innerFirst.length > 0) {
+						inlineTargets.push({
+							source: node.value,
+							sliceStart: firstClause.start,
+							sliceText: firstClause.text,
+						})
+					} else if (matchesDeclarationLabel(node.label.text)) {
+						pairs.push({
+							form: 'inline',
+							labelSource: node.label,
+							valueSource: sliceSource(node.value, firstClause.start, firstClause.end),
+							interrupted: false,
+						})
+					}
+					for (let idx = 1; idx < clauses.length; idx += 1) {
+						const tailClause = clauses[idx]
+						if (tailClause !== undefined) {
+							inlineTargets.push({
+								source: node.value,
+								sliceStart: tailClause.start,
+								sliceText: tailClause.text,
+							})
+						}
+					}
+				}
+			}
+		} else if (node.structure === 'table') {
+			for (const row of [node.header, ...node.rows]) {
+				const labelCell = row[0]
+				if (row.length < 2 || labelCell === undefined || !matchesDeclarationLabel(labelCell.text)) {
+					continue
+				}
+				const numericCols: number[] = []
+				for (let colIdx = 1; colIdx < row.length; colIdx += 1) {
+					const cell = row[colIdx]
+					if (cell === undefined) continue
+					const cellNums = scanNumbers(cell.text, resolved.numbers).filter(
+						(item) =>
+							item.value !== undefined &&
+							item.unreadable === undefined &&
+							item.foreign === undefined,
+					)
+					const only = cellNums.length === 1 ? cellNums[0] : undefined
+					if (only === undefined) continue
+					const pre = cell.text.slice(0, only.start)
+					const post = cell.text.slice(only.end)
+					if (
+						/^[([\s]*$/u.test(pre) &&
+						!/[.?!]\s+\S/u.test(post) &&
+						post.trim().split(/\s+/).filter(Boolean).length <= 3
+					) {
+						numericCols.push(colIdx)
+					}
+				}
+				if (numericCols.length !== 1) continue
+				const colIdx = numericCols[0]
+				const numCell = colIdx === undefined ? undefined : row[colIdx]
+				if (colIdx === undefined || numCell === undefined) continue
+				const maybeUnit = row[colIdx + 1]
+				const unitSource =
+					maybeUnit !== undefined && maybeUnit.text.trim().length > 0 ? maybeUnit : undefined
+				pairs.push({
+					form: 'table',
+					labelSource: labelCell,
+					valueSource: numCell,
+					...(unitSource === undefined ? {} : { unitSource }),
+					interrupted: false,
+				})
+			}
+		} else if (node.structure === 'paragraph' || node.structure === 'entry') {
+			const source = node.structure === 'paragraph' ? node.source : node.content
+			if (source.text.trim().length > 0) {
+				inlineTargets.push({ source, sliceStart: 0, sliceText: source.text })
+			}
+		}
+
+		for (const pair of pairs) {
+			const label = normalizeDeclarationLabel(pair.labelSource.text)
+			if (label.length === 0) continue
+			const readable = scanNumbers(pair.valueSource.text, resolved.numbers).filter(
+				(item) =>
+					item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
+			)
+			const entry = readable.length === 1 ? readable[0] : undefined
+			if (entry === undefined || entry.value === undefined) continue
+			const pre = pair.valueSource.text.slice(0, entry.start)
+			const post = pair.valueSource.text.slice(entry.end)
+			if (
+				!/^[([\s]*$/u.test(pre) ||
+				/[.?!]\s+\S/u.test(post) ||
+				post.trim().split(/\s+/).filter(Boolean).length > 3
+			) {
+				continue
+			}
+
+			const combinedProbe =
+				entry.unit === undefined &&
+				pair.unitSource !== undefined &&
+				pair.unitSource.text.trim().length > 0
+					? scanNumbers(
+							`${pair.valueSource.text.trim()} ${pair.unitSource.text.trim()}`,
+							resolved.numbers,
+						).find(
+							(item) =>
+								item.value !== undefined &&
+								item.unreadable === undefined &&
+								item.foreign === undefined,
+						)
+					: undefined
+			const resolvedUnit = entry.unit ?? combinedProbe?.unit
+			const resolvedDimension = entry.dimension ?? combinedProbe?.dimension
+
+			const keySpan = projectMarkdownSpan(pair.labelSource, 0, pair.labelSource.text.length) ?? {
+				start: 0,
+				end: pair.labelSource.text.length,
+			}
+			const readSpan = projectMarkdownSpan(pair.valueSource, entry.start, entry.end) ?? {
+				start: entry.start,
+				end: entry.end,
+			}
+			const valueFullSpan = projectMarkdownSpan(
+				pair.valueSource,
+				0,
+				pair.valueSource.text.length,
+			) ?? { start: 0, end: pair.valueSource.text.length }
+			const unitFullSpan =
+				combinedProbe?.unit !== undefined && pair.unitSource !== undefined
+					? (projectMarkdownSpan(pair.unitSource, 0, pair.unitSource.text.length) ?? {
+							start: 0,
+							end: pair.unitSource.text.length,
+						})
+					: undefined
+
+			const spanStart = Math.min(keySpan.start, valueFullSpan.start)
+			const spanEnd = Math.max(keySpan.end, valueFullSpan.end, unitFullSpan?.end ?? 0)
+			const reading: ReadNumber = Object.freeze({
+				...entry,
+				start: readSpan.start,
+				end: readSpan.end,
+				...(resolvedUnit === undefined ? {} : { unit: resolvedUnit }),
+				...(resolvedDimension === undefined ? {} : { dimension: resolvedDimension }),
+			})
+			results.push(
+				Object.freeze({
+					form: pair.form,
+					label,
+					value: entry.value,
+					...(resolvedUnit === undefined ? {} : { unit: resolvedUnit }),
+					...(resolvedDimension === undefined ? {} : { dimension: resolvedDimension }),
+					interrupted: pair.interrupted,
+					span: Object.freeze({ start: spanStart, end: spanEnd }),
+					key: Object.freeze({ start: keySpan.start, end: keySpan.end }),
+					reading,
+				}),
+			)
+		}
+
+		for (const target of inlineTargets) {
+			const inner = scanInlineDeclarations(target.sliceText, resolved.numbers)
+			for (const decl of inner) {
+				const projSpan = projectMarkdownSpan(
+					target.source,
+					target.sliceStart + decl.span.start,
+					target.sliceStart + decl.span.end,
+				) ?? { start: decl.span.start, end: decl.span.end }
+				const projKey = projectMarkdownSpan(
+					target.source,
+					target.sliceStart + decl.key.start,
+					target.sliceStart + decl.key.end,
+				) ?? { start: decl.key.start, end: decl.key.end }
+				const projRead = projectMarkdownSpan(
+					target.source,
+					target.sliceStart + decl.reading.start,
+					target.sliceStart + decl.reading.end,
+				) ?? { start: decl.reading.start, end: decl.reading.end }
+				const reading: ReadNumber = Object.freeze({
+					...decl.reading,
+					start: projRead.start,
+					end: projRead.end,
+				})
+				results.push(
+					Object.freeze({
+						form: decl.form,
+						label: decl.label,
+						value: decl.value,
+						...(decl.unit === undefined ? {} : { unit: decl.unit }),
+						...(decl.dimension === undefined ? {} : { dimension: decl.dimension }),
+						interrupted: decl.interrupted,
+						span: Object.freeze({ start: projSpan.start, end: projSpan.end }),
+						key: Object.freeze({ start: projKey.start, end: projKey.end }),
+						reading,
+					}),
+				)
+			}
+		}
+	}
+
+	return Object.freeze(results)
 }
