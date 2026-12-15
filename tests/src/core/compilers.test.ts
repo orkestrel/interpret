@@ -2728,4 +2728,153 @@ describe('scanDeclarations (D3)', () => {
 			['inline', 'rate', 5],
 		])
 	})
+
+	it('selects the descriptive label column left of the numeric column on >=3-column tables', () => {
+		const codePrefixedPipe = [
+			'| Code | Parameter    | Value | Unit |',
+			'| ---- | ------------ | ----- | ---- |',
+			'| AB-1 | Gross weight | 120   | kg   |',
+			'| CD-2 | Offset       | -4.5  | m    |',
+		].join('\n')
+		expect(
+			scanDeclarations(codePrefixedPipe, { units: ['kg', 'm'], signed: true }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				key: codePrefixedPipe.slice(item.key.start, item.key.end),
+				read: codePrefixedPipe.slice(item.reading.start, item.reading.end),
+				span: codePrefixedPipe.slice(item.span.start, item.span.end),
+			})),
+		).toEqual([
+			{
+				form: 'table',
+				label: 'gross weight',
+				value: 120,
+				unit: 'kg',
+				key: 'Gross weight',
+				read: '120',
+				span: 'Gross weight | 120   | kg',
+			},
+			{
+				form: 'table',
+				label: 'offset',
+				value: -4.5,
+				unit: 'm',
+				key: 'Offset',
+				read: '-4.5',
+				span: 'Offset       | -4.5  | m',
+			},
+		])
+
+		const indexedPipe = [
+			'| # | Metric   | Reading | Unit |',
+			'| - | -------- | ------- | ---- |',
+			'| 1 | Net mass | 78      | kg   |',
+		].join('\n')
+		expect(
+			scanDeclarations(indexedPipe, { units: ['kg'] }).map((item) => [
+				item.form,
+				item.label,
+				item.value,
+				item.unit,
+			]),
+		).toEqual([['table', 'net mass', 78, 'kg']])
+
+		const whitespaceFourCol = [
+			'Ref   Parameter      Reading   Unit',
+			'X-1   Peak load      95        kg',
+			'X-2   Tare weight    42        kg',
+		].join('\n')
+		expect(
+			scanDeclarations(whitespaceFourCol, { units: ['kg'] }).map((item) => [
+				item.form,
+				item.label,
+				item.value,
+				item.unit,
+			]),
+		).toEqual([
+			['table', 'peak load', 95, 'kg'],
+			['table', 'tare weight', 42, 'kg'],
+		])
+
+		const reversedCodePipe = [
+			'| Parameter    | Code | Value | Unit |',
+			'| ------------ | ---- | ----- | ---- |',
+			'| Gross weight | AB-1 | 120   | kg   |',
+		].join('\n')
+		expect(
+			scanDeclarations(reversedCodePipe, { units: ['kg'] }).map((item) => [
+				item.form,
+				item.label,
+				item.value,
+				item.unit,
+			]),
+		).toEqual([['table', 'gross weight', 120, 'kg']])
+
+		const tiedMultiCol = [
+			'| Group         | Sub metric   | Value |',
+			'| ------------- | ------------ | ----- |',
+			'| Primary group | Gross weight | 120   |',
+		].join('\n')
+		expect(
+			scanDeclarations(tiedMultiCol).map((item) => [item.form, item.label, item.value]),
+		).toEqual([['table', 'gross weight', 120]])
+
+		const bridgedWhitespaceRows = ['Gross weight   120 kg', '', 'Tare weight    42 kg'].join('\n')
+		expect(
+			scanDeclarations(bridgedWhitespaceRows, { units: ['kg'] }).map((item) => [
+				item.form,
+				item.label,
+				item.value,
+				item.unit,
+			]),
+		).toEqual([
+			['table', 'gross weight', 120, 'kg'],
+			['table', 'tare weight', 42, 'kg'],
+		])
+
+		const indexedWorksheet = ['1) Gross weight   120 kg', '2) Tare weight    42 kg'].join('\n')
+		expect(
+			scanDeclarations(indexedWorksheet, { units: ['kg'] }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				key: indexedWorksheet.slice(item.key.start, item.key.end),
+				read: indexedWorksheet.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{
+				form: 'table',
+				label: 'gross weight',
+				value: 120,
+				unit: 'kg',
+				key: '1) Gross weight',
+				read: '120',
+			},
+			{
+				form: 'table',
+				label: 'tare weight',
+				value: 42,
+				unit: 'kg',
+				key: '2) Tare weight',
+				read: '42',
+			},
+		])
+
+		const wrappedColonProse = [
+			'Summary note: values were verified',
+			'across both readings before final sign-off.',
+			'',
+			'Net mass: 78 kg',
+		].join('\n')
+		expect(
+			scanDeclarations(wrappedColonProse, { units: ['kg'] }).map((item) => [
+				item.label,
+				item.value,
+				item.unit,
+			]),
+		).toEqual([['net mass', 78, 'kg']])
+	})
 })

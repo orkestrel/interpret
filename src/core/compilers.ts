@@ -619,10 +619,7 @@ export function scanDeclarations(
 			}
 		} else if (node.structure === 'table') {
 			for (const row of [node.header, ...node.rows]) {
-				const labelCell = row[0]
-				if (row.length < 2 || labelCell === undefined || !matchesDeclarationLabel(labelCell.text)) {
-					continue
-				}
+				if (row.length < 2) continue
 				const numericCols: number[] = []
 				for (let colIdx = 1; colIdx < row.length; colIdx += 1) {
 					const cell = row[colIdx]
@@ -646,10 +643,37 @@ export function scanDeclarations(
 					}
 				}
 				if (numericCols.length !== 1) continue
-				const colIdx = numericCols[0]
-				const numCell = colIdx === undefined ? undefined : row[colIdx]
-				if (colIdx === undefined || numCell === undefined) continue
-				const maybeUnit = row[colIdx + 1]
+				const numColIdx = numericCols[0]
+				const numCell = numColIdx === undefined ? undefined : row[numColIdx]
+				if (numColIdx === undefined || numCell === undefined) continue
+				const best = { index: -1, tier: -1 }
+				for (let candidateIdx = 0; candidateIdx < numColIdx; candidateIdx += 1) {
+					const candidate = row[candidateIdx]
+					if (candidate === undefined || !matchesDeclarationLabel(candidate.text)) continue
+					const trimmedLabel = candidate.text.trim()
+					const normalizedLabel = normalizeDeclarationLabel(trimmedLabel)
+					const wordCount = normalizedLabel.split(' ').length
+					const hasLower = /\p{Ll}/u.test(trimmedLabel)
+					const isCodeToken =
+						!hasLower &&
+						((/[\d/_-]/u.test(trimmedLabel) && trimmedLabel.length <= 16) ||
+							/^[A-Z]{1,3}$/u.test(trimmedLabel))
+					const tier = isCodeToken
+						? 1
+						: wordCount >= 2 && hasLower
+							? 4
+							: (hasLower && /^[A-Za-z]{2,}(?:'[A-Za-z]+)?$/u.test(trimmedLabel)) || wordCount >= 2
+								? 3
+								: 2
+					if (tier >= best.tier) {
+						best.index = candidateIdx
+						best.tier = tier
+					}
+				}
+				if (best.index < 0) continue
+				const labelCell = row[best.index]
+				if (labelCell === undefined) continue
+				const maybeUnit = row[numColIdx + 1]
 				const unitSource =
 					maybeUnit !== undefined && maybeUnit.text.trim().length > 0 ? maybeUnit : undefined
 				pairs.push({
