@@ -152,6 +152,42 @@ export class NumberReader implements NumberReaderInterface {
 		}
 		const char = source.charAt(index)
 		if (index >= this.#boundary) {
+			if (this.#close === 0 && (char === '(' || char === '[') && this.#opensLine(source, index)) {
+				const enclosedRun = /^\S+/.exec(source.slice(index))?.[0] ?? ''
+				const enclosedMatch =
+					char === '('
+						? /^\(([1-9]\d{0,2})\)$/.exec(enclosedRun)
+						: /^\[([1-9]\d{0,2})\]$/.exec(enclosedRun)
+				const digits = enclosedMatch?.[1]
+				if (digits !== undefined && this.#hasEnclosedListBody(source, index + enclosedRun.length)) {
+					const markerEnd = index + enclosedRun.length
+					const closeChar = char === '(' ? ')' : ']'
+					tokens.push(
+						new ReaderToken({
+							form: 'mark',
+							raw: char,
+							lower: char,
+							canon: char,
+							start: index,
+							end: index + 1,
+						}),
+					)
+					const token = this.#numberToken(digits, index + 1, markerEnd - 1)
+					token.mark({ value: Number(digits), foreign: 'list' })
+					tokens.push(token)
+					tokens.push(
+						new ReaderToken({
+							form: 'mark',
+							raw: closeChar,
+							lower: closeChar,
+							canon: closeChar,
+							start: markerEnd - 1,
+							end: markerEnd,
+						}),
+					)
+					return markerEnd
+				}
+			}
 			if (this.#close === 0 && (char === '(' || char === '[') && this.#matchedOpen.has(index)) {
 				tokens.push(
 					new ReaderToken({
@@ -1345,6 +1381,33 @@ export class NumberReader implements NumberReaderInterface {
 			const ch = source.charAt(pos)
 			if (ch === '\n') return true
 			if (ch !== ' ' && ch !== '\t') return false
+		}
+		return true
+	}
+
+	#hasEnclosedListBody(source: string, markerEnd: number): boolean {
+		const nl = source.indexOf('\n', markerEnd)
+		const rawTail = source.slice(markerEnd, nl === -1 ? source.length : nl)
+		const tail = rawTail.endsWith('\r') ? rawTail.slice(0, -1) : rawTail
+		const bodyMatch = /^[ \t]+(\S.*)$/.exec(tail)
+		if (bodyMatch?.[1] === undefined) return false
+		if (/^[ \t]{2,}[(\d+-]/.test(tail)) return false
+		const firstToken = /^\S+/.exec(bodyMatch[1])?.[0] ?? ''
+		if (firstToken === '--' || firstToken.startsWith('--')) return false
+		if (/^[%$€£¥]/.test(firstToken)) return false
+		const cleaned = firstToken.replace(/[.,;:!?)]+$/, '')
+		const lower = cleaned.toLowerCase()
+		const canon = this.#canon(cleaned)
+		if (
+			/^(?:usd|eur|gbp|cad|aud|chf|jpy|cny)$/.test(lower) ||
+			parseQuantityUnit(cleaned) !== undefined ||
+			READER_WORDS.generalUnits.has(canon) ||
+			READER_WORDS.dollars.has(canon) ||
+			READER_WORDS.foreignCurrency.has(canon) ||
+			this.#units.has(lower) ||
+			this.#units.has(canon)
+		) {
+			return false
 		}
 		return true
 	}

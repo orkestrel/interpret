@@ -750,4 +750,52 @@ describe('scanNumbers — declared attached units and signed literals', () => {
 			expect(isInterpretError(thrown) && thrown.code === 'OPTIONS').toBe(true)
 		}
 	})
+
+	it('marks line-opening enclosed integer list items (1..999)/[1..999] foreign list with exact UTF-16 spans', () => {
+		const sample = '(1) Gross weight: 120 kg\n  [12] Pressure: 40 bar\n(999) Final entry: 5 kg'
+		const read = scanNumbers(sample, { units: ['kg', 'bar'] })
+		expect(
+			read.map((item) => ({
+				raw: item.raw,
+				slice: sample.slice(item.start, item.end),
+				value: item.value,
+				foreign: item.foreign,
+			})),
+		).toEqual([
+			{ raw: '1', slice: '1', value: 1, foreign: 'list' },
+			{ raw: '120', slice: '120', value: 120, foreign: undefined },
+			{ raw: '12', slice: '12', value: 12, foreign: 'list' },
+			{ raw: '40', slice: '40', value: 40, foreign: undefined },
+			{ raw: '999', slice: '999', value: 999, foreign: 'list' },
+			{ raw: '5', slice: '5', value: 5, foreign: undefined },
+		])
+	})
+
+	it('leaves out-of-range, non-list enclosed numbers, standalone cells, numeric gutters, units, and mid-sentence (N) untagged', () => {
+		for (const nonList of [
+			'(0) Zero index: 5',
+			'(1000) Over limit: 5',
+			'(12.50) Decimal item: 5',
+			'($500) Currency item: 5',
+			'(-3) Negative item: 5',
+			'(1,250) Grouped item: 5',
+			'(500)\nNext line',
+			'(500)   120',
+			'(500)  (42)',
+			'(500)  -12',
+			'(500) -- Net loss',
+			'(500) kg remainder',
+			'(500) USD total',
+			'(500) CNY total',
+			'(500) % margin',
+			'(500) $ total',
+			'Factor (3) applies to [4] units',
+		]) {
+			const first = scanNumbers(nonList, { units: ['kg'], signed: true })[0]
+			expect([nonList, first?.foreign]).toEqual([nonList, undefined])
+		}
+
+		const customUnit = scanNumbers('(500) kPa reading', { units: ['kPa'] })[0]
+		expect(customUnit?.foreign).toBeUndefined()
+	})
 })

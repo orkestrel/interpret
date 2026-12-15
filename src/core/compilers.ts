@@ -30,6 +30,7 @@ import {
 	DECLARATION_ROTATED_PATTERN,
 	DECLARATION_WORDED_PATTERN,
 	INTERPRET_TEXT_LIMIT,
+	READER_WORDS,
 } from './constants.js'
 import { InterpretError } from './errors.js'
 import {
@@ -39,10 +40,12 @@ import {
 	matchesDeclarationLabel,
 	normalizeDeclarationLabel,
 	resolveDeclarationScanOptions,
+	resolveNumberScanOptions,
 	resolveReadbackOptions,
 	scopeNumbers,
 	splitDeclarationClauses,
 } from './helpers.js'
+import { parseQuantityUnit } from './parsers.js'
 import { isRecipe } from './validators.js'
 import { EntityCompiler } from './EntityCompiler.js'
 import { Narrator } from './Narrator.js'
@@ -370,6 +373,7 @@ export function scanInlineDeclarations(
 	if (text.length > INTERPRET_TEXT_LIMIT) {
 		scanNumbers(text, options)
 	}
+	const resolvedScan = resolveNumberScanOptions(options)
 	const results: DocumentDeclaration[] = []
 	const pos = { offset: 0 }
 	while (pos.offset < text.length) {
@@ -430,7 +434,31 @@ export function scanInlineDeclarations(
 
 		for (const clause of splitDeclarationClauses(lineText, lineStart)) {
 			const entries = scanNumbers(clause.text, options)
+			const prev = { offset: 0 }
 			for (const entry of entries) {
+				const sliceFrom = Math.min(prev.offset, entry.start)
+				const trailing =
+					entry.foreign === undefined
+						? /^([ \t]+)([^\s,;:.!?()[\]]+)/.exec(clause.text.slice(entry.end))
+						: null
+				const unitTok = trailing?.[2]
+				const unitLower = unitTok?.toLowerCase() ?? ''
+				const unitStem = unitLower.replace(/s$/, '')
+				const isAttachedUnit =
+					trailing !== null &&
+					unitTok !== undefined &&
+					(parseQuantityUnit(unitTok) !== undefined ||
+						READER_WORDS.generalUnits.has(unitLower) ||
+						READER_WORDS.generalUnits.has(unitStem) ||
+						READER_WORDS.dollars.has(unitLower) ||
+						READER_WORDS.foreignCurrency.has(unitLower) ||
+						resolvedScan.units.has(unitLower) ||
+						resolvedScan.units.has(unitStem) ||
+						(entry.unit !== undefined && unitLower === entry.unit.toLowerCase()) ||
+						/^[%$€£¥]$/.test(unitTok) ||
+						/^(?:usd|eur|gbp|cad|aud|chf|jpy|cny)$/i.test(unitTok))
+				prev.offset =
+					isAttachedUnit && trailing !== null ? entry.end + trailing[0].length : entry.end
 				if (
 					entry.value === undefined ||
 					entry.unreadable !== undefined ||
@@ -438,7 +466,7 @@ export function scanInlineDeclarations(
 				) {
 					continue
 				}
-				const prefix = clause.text.slice(0, entry.start)
+				const prefix = clause.text.slice(sliceFrom, entry.start)
 				const punctuated = DECLARATION_PUNCTUATED_PATTERN.exec(prefix)
 				const worded = punctuated === null ? DECLARATION_WORDED_PATTERN.exec(prefix) : null
 				const rawLabel = punctuated?.[1] ?? worded?.[1]
@@ -447,7 +475,7 @@ export function scanInlineDeclarations(
 				if (label.length === 0) continue
 				const matchStart = punctuated !== null ? punctuated.index : (worded?.index ?? 0)
 				const relKeyStart = prefix.indexOf(rawLabel, matchStart)
-				const keyStart = clause.start + (relKeyStart >= 0 ? relKeyStart : matchStart)
+				const keyStart = clause.start + sliceFrom + (relKeyStart >= 0 ? relKeyStart : matchStart)
 				const reading: ReadNumber = Object.freeze({
 					...entry,
 					start: clause.start + entry.start,

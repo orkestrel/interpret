@@ -2594,7 +2594,7 @@ describe('scanDeclarations (D3)', () => {
 
 		const splitLabelInterrupted = [
 			'Gross Weight',
-			'Note: values were verified after recalibration.',
+			'Values were verified after recalibration.',
 			'Tare Weight',
 			'120 kg',
 			'42 kg',
@@ -2611,6 +2611,15 @@ describe('scanDeclarations (D3)', () => {
 			['stacked', 'gross weight', 120, true],
 			['stacked', 'tare weight', 42, true],
 		])
+
+		const pairBetweenLabels = [
+			'Gross Weight',
+			'Status: confirmed',
+			'Tare Weight',
+			'120 kg',
+			'42 kg',
+		].join('\n')
+		expect(scanDeclarations(pairBetweenLabels, { units: ['kg'], interrupted: true })).toEqual([])
 	})
 
 	it('scans > 65_536 UTF-16 multi-page documents cleanly with exact raw offsets and rejects invalid input', () => {
@@ -2634,5 +2643,89 @@ describe('scanDeclarations (D3)', () => {
 		expect(isInterpretError(badInput) && badInput.code === 'OPTIONS').toBe(true)
 		const badTab = captureError(() => scanDeclarations(raw, { tab: 0 }))
 		expect(isInterpretError(badTab) && badTab.code === 'OPTIONS').toBe(true)
+	})
+
+	it('slices consecutive inline declaration prefixes past prior readings and enclosed list markers without unit bleed', () => {
+		const adjacentUnits = [
+			'Gross weight is 120 kg Tare weight is 42 kg',
+			'Beam is 8.5 m Draft is 3.2 m',
+			'Margin is 12 percent Rate is 5 percent',
+			'Budget is 500 USD Reserve is 100 USD',
+			'Count is 120 Weight is 42 kg',
+		]
+		const expected: ReadonlyArray<ReadonlyArray<readonly [string, number]>> = [
+			[
+				['gross weight', 120],
+				['tare weight', 42],
+			],
+			[
+				['beam', 8.5],
+				['draft', 3.2],
+			],
+			[
+				['margin', 12],
+				['rate', 5],
+			],
+			[
+				['budget', 500],
+				['reserve', 100],
+			],
+			[
+				['count', 120],
+				['weight', 42],
+			],
+		]
+		for (let idx = 0; idx < adjacentUnits.length; idx += 1) {
+			const sample = adjacentUnits[idx] ?? ''
+			const found = scanDeclarations(sample, { units: ['kg', 'm'] })
+			expect(found.map((item) => [item.label, item.value])).toEqual(expected[idx])
+			for (const item of found) {
+				expect(sample.slice(item.span.start, item.span.end)).toContain(
+					sample.slice(item.key.start, item.key.end),
+				)
+				expect(item.label).toBe(item.key.start >= 0 ? item.label : '')
+				expect(sample.slice(item.key.start, item.key.end).toLowerCase()).toContain(
+					item.label.split(' ')[0] ?? '',
+				)
+			}
+		}
+
+		const listDoc = '(1) Gross weight: 120 kg\n[2] Tare weight: 42 kg'
+		const fromList = scanDeclarations(listDoc, { units: ['kg'] })
+		expect(
+			fromList.map((item) => ({
+				label: item.label,
+				value: item.value,
+				key: listDoc.slice(item.key.start, item.key.end),
+				span: listDoc.slice(item.span.start, item.span.end),
+			})),
+		).toEqual([
+			{ label: 'gross weight', value: 120, key: 'Gross weight', span: 'Gross weight: 120' },
+			{ label: 'tare weight', value: 42, key: 'Tare weight', span: 'Tare weight: 42' },
+		])
+
+		const combinedDoc = [
+			'2.1 Overview',
+			'Span is 9.7 meters; ratio is 35.2 percent;',
+			'Width = 14 kg',
+			'42 kg -- Tare weight',
+			'(1) Net weight: 78 kg',
+			'Margin is 12 percent Rate is 5 percent',
+		].join('\n')
+		expect(
+			scanDeclarations(combinedDoc, { units: ['kg', 'm'] }).map((item) => [
+				item.form,
+				item.label,
+				item.value,
+			]),
+		).toEqual([
+			['inline', 'span', 9.7],
+			['inline', 'ratio', 35.2],
+			['inline', 'width', 14],
+			['rotated', 'tare weight', 42],
+			['inline', 'net weight', 78],
+			['inline', 'margin', 12],
+			['inline', 'rate', 5],
+		])
 	})
 })

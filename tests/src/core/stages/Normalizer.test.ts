@@ -305,4 +305,10 @@ describe('Normalizer (layout pre-stage)', () => {
 		const thrown = captureError(() => normalizer.normalize(hugeParagraph))
 		expect(isInterpretError(thrown) && thrown.code).toBe('TEXT_LIMIT')
 	})
+
+	it('preserves decimal lines such as 9.7 meters and 35.2 percent when layout normalization is enabled', () => {
+		const raw = '2.1 Overview\n9.7 meters\n35.2 percent;\n\nGross weight: 120 kg'
+		const result = new Normalizer({ layout: true }).normalize(raw)
+		expect(result.text).toBe('Overview\n9.7 meters 35.2 percent;\nGross weight: 120 kg')
+	})
 })
