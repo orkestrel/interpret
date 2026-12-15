@@ -64,17 +64,17 @@ so network-controlled descriptions never enter agent instruction context.
 | `@orkestrel/indexeddb`  | `0.0.25`  | L1    |
 | `@orkestrel/infer`      | `0.0.17`  | L6    |
 | `@orkestrel/intake`     | `0.0.3`   | L1    |
-| `@orkestrel/interpret`  | `0.0.43`  | L4    |
+| `@orkestrel/interpret`  | `0.0.44`  | L4    |
 | `@orkestrel/jsonrpc`    | `0.0.10`  | L1    |
 | `@orkestrel/lsp`        | `0.0.22`  | L3    |
-| `@orkestrel/markdown`   | `0.0.32`  | L2    |
+| `@orkestrel/markdown`   | `0.0.33`  | L2    |
 | `@orkestrel/mcp`        | `0.0.51`  | L4    |
 | `@orkestrel/memory`     | `0.0.5`   | L4    |
 | `@orkestrel/middleware` | `0.0.44`  | L4    |
 | `@orkestrel/msg`        | `0.0.29`  | L2    |
 | `@orkestrel/ndjson`     | `0.0.26`  | L1    |
 | `@orkestrel/ollama`     | `0.0.56`  | L6    |
-| `@orkestrel/pdf`        | `0.0.10`  | L5    |
+| `@orkestrel/pdf`        | `0.0.11`  | L5    |
 | `@orkestrel/pool`       | `0.0.28`  | L2    |
 | `@orkestrel/probe`      | `0.0.38`  | L5    |
 | `@orkestrel/process`    | `0.0.27`  | L2    |
@@ -125,7 +125,7 @@ so network-controlled descriptions never enter agent instruction context.
 - `@orkestrel/indexeddb`: runtime `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/infer`: runtime `@orkestrel/pdf` `^0.0.10`, `@orkestrel/pool` `^0.0.28`, `@orkestrel/wgsl` `^0.0.11`, `@orkestrel/agent` `^0.0.61`, `@orkestrel/codec` `^0.0.19`, `@orkestrel/image` `^0.0.5`, `@orkestrel/server` `^0.0.36`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/timeout` `^0.0.24`, `@orkestrel/contract` `^0.0.31`, `@orkestrel/template` `^0.0.25`, `@orkestrel/indexeddb` `^0.0.25`
 - `@orkestrel/intake`: runtime `@orkestrel/contract` `^0.0.31`
-- `@orkestrel/interpret`: runtime `@orkestrel/reason` `^0.0.30`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/contract` `^0.0.31`, `@orkestrel/markdown` `^0.0.31`, `@orkestrel/template` `^0.0.25`
+- `@orkestrel/interpret`: runtime `@orkestrel/reason` `^0.0.30`, `@orkestrel/emitter` `^0.0.23`, `@orkestrel/contract` `^0.0.31`, `@orkestrel/markdown` `^0.0.32`, `@orkestrel/template` `^0.0.25`
 - `@orkestrel/jsonrpc`: runtime `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/lsp`: runtime `@orkestrel/emitter` `^0.0.23`, `@orkestrel/jsonrpc` `^0.0.10`, `@orkestrel/process` `^0.0.27`, `@orkestrel/contract` `^0.0.31`
 - `@orkestrel/markdown`: runtime `@orkestrel/html` `^0.0.27`, `@orkestrel/contract` `^0.0.31`
