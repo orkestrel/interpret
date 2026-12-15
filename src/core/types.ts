@@ -3297,7 +3297,7 @@ export type DeclarationForm = 'stacked' | 'card' | 'table' | 'rotated' | 'inline
  *
  * @remarks
  * `tab` passes the column tab-stop width to `parseLayoutProvenance` (default 4).
- * `interrupted` controls the `held-f11` reconciled stack rule: defaults `false` (fail-closed on
+ * `interrupted` controls the interrupted stacked-block rule: defaults `false` (fail-closed on
  * stacked label blocks spanning an interjected prose note); `true` admits those entries while
  * propagating `interrupted: true` on the scanned declarations and stage/interpretation results.
  */

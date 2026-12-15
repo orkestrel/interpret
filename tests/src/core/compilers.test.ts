@@ -2401,7 +2401,7 @@ describe('scanInlineDeclarations (D3)', () => {
 })
 
 describe('scanDeclarations (D3)', () => {
-	it('binds held-f3 outlines, sections, tables, cards, rotated pairs, and inline clauses with exact UTF-16 spans', () => {
+	it('binds mixed outlines, sections, tables, cards, rotated pairs, and inline clauses with exact UTF-16 spans', () => {
 		const raw = [
 			'Part I Measurements',
 			'A. Summary overview',
@@ -2520,7 +2520,7 @@ describe('scanDeclarations (D3)', () => {
 		expect(scanDeclarations(doc, { units: ['kg', 'm', 'hour'], signed: true })).toEqual(found)
 	})
 
-	it('rejects held-f11 interrupted stacked blocks fail-closed by default and flags opt-in admission', () => {
+	it('rejects interrupted stacked blocks fail-closed by default and flags opt-in admission', () => {
 		const interruptedRaw = [
 			'Gross Weight',
 			'Tare Weight',
@@ -2592,16 +2592,16 @@ describe('scanDeclarations (D3)', () => {
 			['card', 'gross mass', 120],
 		])
 
-		const splitLabelHeldF11 = [
+		const splitLabelInterrupted = [
 			'Gross Weight',
 			'Note: values were verified after recalibration.',
 			'Tare Weight',
 			'120 kg',
 			'42 kg',
 		].join('\n')
-		expect(scanDeclarations(splitLabelHeldF11, { units: ['kg'] })).toEqual([])
+		expect(scanDeclarations(splitLabelInterrupted, { units: ['kg'] })).toEqual([])
 		expect(
-			scanDeclarations(splitLabelHeldF11, { units: ['kg'], interrupted: true }).map((item) => [
+			scanDeclarations(splitLabelInterrupted, { units: ['kg'], interrupted: true }).map((item) => [
 				item.form,
 				item.label,
 				item.value,
