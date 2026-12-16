@@ -8597,3 +8597,82 @@ export function splitDeclarationClauses(
 	}
 	return Object.freeze(clauses)
 }
+
+/**
+ * Replaces single-line GFM strikethrough (`~~...~~`) spans with equal-length spaces so surviving
+ * characters keep their exact original UTF-16 offsets.
+ *
+ * @remarks
+ * Double-tilde runs adjacent to additional tildes (`~~~`) or escaped by an odd backslash run are
+ * ignored, opening delimiters reject immediate following spaces/tabs, closing delimiters reject
+ * immediate preceding spaces/tabs, and unclosed or multi-line tilde pairs are left untouched.
+ *
+ * @param text - The raw source string to scan
+ * @returns Text of identical length with matched single-line strikethrough spans space-masked
+ *
+ * @example
+ * ```ts
+ * import { maskStrikethrough } from '@orkestrel/interpret'
+ *
+ * maskStrikethrough('Target: ~~100~~ 120') // 'Target:         120'
+ * ```
+ */
+export function maskStrikethrough(text: string): string {
+	if (!text.includes('~~')) return text
+	const chunks: string[] = []
+	const state = { index: 0, open: -1, lastCopied: 0 }
+	while (state.index < text.length) {
+		const code = text.charCodeAt(state.index)
+		if (code === 10 || code === 13) {
+			state.open = -1
+			state.index += 1
+			continue
+		}
+		if (code !== 126) {
+			state.index += 1
+			continue
+		}
+		const runEnd = { at: state.index + 1 }
+		while (runEnd.at < text.length && text.charCodeAt(runEnd.at) === 126) {
+			runEnd.at += 1
+		}
+		const runLen = runEnd.at - state.index
+		const slashCheck = { count: 0, pos: state.index - 1 }
+		while (slashCheck.pos >= 0 && text.charCodeAt(slashCheck.pos) === 92) {
+			slashCheck.count += 1
+			slashCheck.pos -= 1
+		}
+		if (runLen === 2 && slashCheck.count % 2 === 0) {
+			const before = state.index > 0 ? text.charCodeAt(state.index - 1) : -1
+			const after = runEnd.at < text.length ? text.charCodeAt(runEnd.at) : -1
+			const canClose =
+				state.open >= 0 &&
+				state.index > state.open + 2 &&
+				before !== 32 &&
+				before !== 9 &&
+				before !== 10 &&
+				before !== 13
+			if (canClose) {
+				if (state.open > state.lastCopied) {
+					chunks.push(text.slice(state.lastCopied, state.open))
+				}
+				chunks.push(' '.repeat(runEnd.at - state.open))
+				state.lastCopied = runEnd.at
+				state.open = -1
+				state.index = runEnd.at
+				continue
+			}
+			const canOpen =
+				state.open < 0 && after >= 0 && after !== 32 && after !== 9 && after !== 10 && after !== 13
+			if (canOpen) {
+				state.open = state.index
+			}
+		}
+		state.index = runEnd.at
+	}
+	if (chunks.length === 0) return text
+	if (state.lastCopied < text.length) {
+		chunks.push(text.slice(state.lastCopied))
+	}
+	return chunks.join('')
+}

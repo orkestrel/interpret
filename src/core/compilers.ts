@@ -38,6 +38,7 @@ import {
 	extractDeclarationNumber,
 	findEntityField,
 	findUnclaimedNumbers,
+	maskStrikethrough,
 	matchesDeclarationLabel,
 	normalizeDeclarationLabel,
 	resolveDeclarationScanOptions,
@@ -374,13 +375,14 @@ export function scanInlineDeclarations(
 	if (text.length > INTERPRET_TEXT_LIMIT) {
 		scanNumbers(text, options)
 	}
+	const maskedText = maskStrikethrough(text)
 	const resolvedScan = resolveNumberScanOptions(options)
 	const results: DocumentDeclaration[] = []
 	const pos = { offset: 0 }
-	while (pos.offset < text.length) {
-		const nl = text.indexOf('\n', pos.offset)
-		const lineEnd = nl === -1 ? text.length : nl
-		const rawLine = text.slice(pos.offset, lineEnd)
+	while (pos.offset < maskedText.length) {
+		const nl = maskedText.indexOf('\n', pos.offset)
+		const lineEnd = nl === -1 ? maskedText.length : nl
+		const rawLine = maskedText.slice(pos.offset, lineEnd)
 		const lineText = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
 		const lineStart = pos.offset
 		pos.offset = lineEnd + 1
@@ -704,7 +706,7 @@ export function scanDeclarations(
 		if (node.structure === 'stacked') {
 			if (node.interrupted && !resolved.interrupted) continue
 			for (const entry of node.entries) {
-				if (!matchesDeclarationLabel(entry.label.text)) continue
+				if (!matchesDeclarationLabel(maskStrikethrough(entry.label.text))) continue
 				pairs.push({
 					form: 'stacked',
 					labelSource: entry.label,
@@ -713,7 +715,7 @@ export function scanDeclarations(
 				})
 			}
 		} else if (node.structure === 'card') {
-			if (matchesDeclarationLabel(node.label.text)) {
+			if (matchesDeclarationLabel(maskStrikethrough(node.label.text))) {
 				pairs.push({
 					form: 'card',
 					labelSource: node.label,
@@ -730,7 +732,7 @@ export function scanDeclarations(
 					interrupted: false,
 				})
 			} else {
-				const clauses = splitDeclarationClauses(node.value.text, 0)
+				const clauses = splitDeclarationClauses(maskStrikethrough(node.value.text), 0)
 				const firstClause = clauses[0]
 				if (firstClause !== undefined) {
 					const innerFirst = scanInlineDeclarations(firstClause.text, resolved.numbers)
@@ -740,7 +742,7 @@ export function scanDeclarations(
 							sliceStart: firstClause.start,
 							sliceText: firstClause.text,
 						})
-					} else if (matchesDeclarationLabel(node.label.text)) {
+					} else if (matchesDeclarationLabel(maskStrikethrough(node.label.text))) {
 						pairs.push({
 							form: 'inline',
 							labelSource: node.label,
@@ -761,9 +763,11 @@ export function scanDeclarations(
 				}
 			}
 		} else if (node.structure === 'table') {
+			const header0Masked =
+				node.header[0] !== undefined ? maskStrikethrough(node.header[0].text) : ''
 			const headerNums =
 				node.header[0] !== undefined
-					? scanNumbers(node.header[0].text, resolved.numbers).filter(
+					? scanNumbers(header0Masked, resolved.numbers).filter(
 							(item) =>
 								item.value !== undefined &&
 								item.unreadable === undefined &&
@@ -775,12 +779,12 @@ export function scanDeclarations(
 				headerNums[0] !== undefined &&
 				headerNums[1] !== undefined &&
 				headerNums[0].value === headerNums[1].value &&
-				(node.header[0]?.text.slice(headerNums[0].end).trim().startsWith('(') ?? false)
+				header0Masked.slice(headerNums[0].end).trim().startsWith('(')
 			const headerFirstEntry =
 				headerNums.length === 1 ? headerNums[0] : headerFirstEcho ? headerNums[0] : undefined
 			const headerFirstPost =
 				headerFirstEntry !== undefined && node.header[0] !== undefined
-					? node.header[0].text.slice(
+					? header0Masked.slice(
 							headerFirstEcho && headerNums[1] !== undefined
 								? headerNums[1].end
 								: headerFirstEntry.end,
@@ -789,11 +793,11 @@ export function scanDeclarations(
 			const headerFirstNumeric =
 				headerFirstEntry !== undefined &&
 				node.header[0] !== undefined &&
-				/^[([\s]*[$€£¥]?[([\s]*$/u.test(node.header[0].text.slice(0, headerFirstEntry.start)) &&
+				/^[([\s]*[$€£¥]?[([\s]*$/u.test(header0Masked.slice(0, headerFirstEntry.start)) &&
 				!/[.?!]\s+\S/u.test(headerFirstPost) &&
 				headerFirstPost.trim().split(/\s+/).filter(Boolean).length <= 3 &&
 				node.header.slice(1).every((cell) => {
-					const nums = scanNumbers(cell.text, resolved.numbers).filter(
+					const nums = scanNumbers(maskStrikethrough(cell.text), resolved.numbers).filter(
 						(item) =>
 							item.value !== undefined &&
 							item.unreadable === undefined &&
@@ -803,7 +807,7 @@ export function scanDeclarations(
 				})
 			const headerFirstIsValueWord =
 				/^(?:value|amount|reading|metric|measure|quantity|total|cost|price|rate|score|count|figure|number|result|output|input|size|weight|duration|distance|capacity|balance|limit|budget|deposit|revenue|term|fee|tax|yield)$/iu.test(
-					normalizeDeclarationLabel(node.header[0]?.text ?? ''),
+					normalizeDeclarationLabel(header0Masked),
 				)
 			const tableRows = [node.header, ...node.rows]
 			for (let rowIndex = 0; rowIndex < tableRows.length; rowIndex += 1) {
@@ -811,8 +815,9 @@ export function scanDeclarations(
 				if (row === undefined || row.length === 0) continue
 				if (row.length === 1) {
 					const onlyCell = row[0]
-					if (onlyCell !== undefined && onlyCell.text.trim().length > 0) {
-						inlineTargets.push({ source: onlyCell, sliceStart: 0, sliceText: onlyCell.text })
+					const onlyMasked = onlyCell !== undefined ? maskStrikethrough(onlyCell.text) : ''
+					if (onlyCell !== undefined && onlyMasked.trim().length > 0) {
+						inlineTargets.push({ source: onlyCell, sliceStart: 0, sliceText: onlyMasked })
 					}
 					continue
 				}
@@ -822,7 +827,8 @@ export function scanDeclarations(
 				for (let colIdx = 1; colIdx < row.length; colIdx += 1) {
 					const cell = row[colIdx]
 					if (cell === undefined) continue
-					const cellNums = scanNumbers(cell.text, resolved.numbers).filter(
+					const cellMasked = maskStrikethrough(cell.text)
+					const cellNums = scanNumbers(cellMasked, resolved.numbers).filter(
 						(item) =>
 							item.value !== undefined &&
 							item.unreadable === undefined &&
@@ -838,14 +844,14 @@ export function scanDeclarations(
 								cellNums[0].value < 0 &&
 								cellNums[1].value === -cellNums[0].value &&
 								cellNums[1].value >= 10 &&
-								cell.text.trim().endsWith(')'))) &&
-						cell.text.slice(cellNums[0].end).trim().startsWith('(')
+								cellMasked.trim().endsWith(')'))) &&
+						cellMasked.slice(cellNums[0].end).trim().startsWith('(')
 					const only =
 						cellNums.length === 1 ? cellNums[0] : isRedundantEcho ? cellNums[0] : undefined
 					if (only === undefined) continue
-					const pre = cell.text.slice(0, only.start)
+					const pre = cellMasked.slice(0, only.start)
 					const postEnd = isRedundantEcho && cellNums[1] !== undefined ? cellNums[1].end : only.end
-					const post = cell.text.slice(postEnd)
+					const post = cellMasked.slice(postEnd)
 					if (
 						/^[([\s]*[$€£¥]?[([\s]*$/u.test(pre) &&
 						!/[.?!]\s+\S/u.test(post) &&
@@ -858,7 +864,8 @@ export function scanDeclarations(
 				if (numericCols.length === 0) {
 					const firstCell = row[0]
 					if (firstCell !== undefined) {
-						const firstNums = scanNumbers(firstCell.text, resolved.numbers).filter(
+						const firstMasked = maskStrikethrough(firstCell.text)
+						const firstNums = scanNumbers(firstMasked, resolved.numbers).filter(
 							(item) =>
 								item.value !== undefined &&
 								item.unreadable === undefined &&
@@ -869,13 +876,13 @@ export function scanDeclarations(
 							firstNums[0] !== undefined &&
 							firstNums[1] !== undefined &&
 							firstNums[0].value === firstNums[1].value &&
-							firstCell.text.slice(firstNums[0].end).trim().startsWith('(')
+							firstMasked.slice(firstNums[0].end).trim().startsWith('(')
 						const onlyFirst =
 							firstNums.length === 1 ? firstNums[0] : firstEcho ? firstNums[0] : undefined
-						const preFirst = onlyFirst !== undefined ? firstCell.text.slice(0, onlyFirst.start) : ''
+						const preFirst = onlyFirst !== undefined ? firstMasked.slice(0, onlyFirst.start) : ''
 						const postFirst =
 							onlyFirst !== undefined
-								? firstCell.text.slice(
+								? firstMasked.slice(
 										firstEcho && firstNums[1] !== undefined ? firstNums[1].end : onlyFirst.end,
 									)
 								: ''
@@ -891,14 +898,14 @@ export function scanDeclarations(
 								headerFirstNumeric ||
 								headerFirstIsValueWord ||
 								onlyFirst.unit !== undefined ||
-								/^\s*[$€£¥]/u.test(firstCell.text) ||
+								/^\s*[$€£¥]/u.test(firstMasked) ||
 								postFirst.trim().length > 0)
 						if (allowReversed && onlyFirst !== undefined) {
 							const bestReversed = { index: -1, tier: -1 }
 							for (let candidateIdx = 1; candidateIdx < row.length; candidateIdx += 1) {
 								const candidate = row[candidateIdx]
 								if (candidate === undefined) continue
-								const trimmedCandidate = candidate.text.trim()
+								const trimmedCandidate = maskStrikethrough(candidate.text).trim()
 								if (/[.?!]\s+\S/u.test(trimmedCandidate)) continue
 								const noDot = trimmedCandidate.replace(/\.$/u, '')
 								if (!matchesDeclarationLabel(noDot)) continue
@@ -939,17 +946,20 @@ export function scanDeclarations(
 					}
 					for (let cellIdx = 0; cellIdx < row.length; cellIdx += 1) {
 						const cell = row[cellIdx]
-						if (cell === undefined || cell.text.trim().length === 0) continue
+						if (cell === undefined) continue
+						const cellMasked = maskStrikethrough(cell.text)
+						if (cellMasked.trim().length === 0) continue
 						const nextCell = row[cellIdx + 1]
+						const nextMasked = nextCell !== undefined ? maskStrikethrough(nextCell.text) : ''
 						const canProbeNext =
 							nextCell !== undefined &&
-							nextCell.text.trim().length > 0 &&
-							scanInlineDeclarations(nextCell.text, resolved.numbers).length === 0 &&
-							scanNumbers(nextCell.text, resolved.numbers).length === 0
+							nextMasked.trim().length > 0 &&
+							scanInlineDeclarations(nextMasked, resolved.numbers).length === 0 &&
+							scanNumbers(nextMasked, resolved.numbers).length === 0
 						inlineTargets.push({
 							source: cell,
 							sliceStart: 0,
-							sliceText: cell.text,
+							sliceText: cellMasked,
 							...(canProbeNext ? { unitSource: nextCell } : {}),
 						})
 					}
@@ -959,11 +969,15 @@ export function scanDeclarations(
 					const numColIdx = numericCols[0]
 					const numCell = numColIdx === undefined ? undefined : row[numColIdx]
 					if (numColIdx === undefined || numCell === undefined) continue
-					const best = { index: -1, tier: -1 }
+					const best = { index: -1, tier: -1, struckLabel: false }
 					for (let candidateIdx = 0; candidateIdx < numColIdx; candidateIdx += 1) {
 						const candidate = row[candidateIdx]
 						if (candidate === undefined) continue
-						const trimmedLabel = candidate.text.trim()
+						const trimmedLabel = maskStrikethrough(candidate.text).trim()
+						if (candidate.text.trim().length > 0 && trimmedLabel.length === 0) {
+							best.struckLabel = true
+							continue
+						}
 						if (
 							extractDeclarationNumber(trimmedLabel) !== undefined ||
 							trimmedLabel.endsWith('.')
@@ -996,8 +1010,8 @@ export function scanDeclarations(
 							best.tier = tier
 						}
 					}
-					const headerFallback = !isHeader ? node.header[numColIdx] : undefined
-					const headerFallbackTrimmed = headerFallback?.text.trim() ?? ''
+					const headerFallback = !isHeader && !best.struckLabel ? node.header[numColIdx] : undefined
+					const headerFallbackTrimmed = maskStrikethrough(headerFallback?.text ?? '').trim()
 					const headerFallbackNormalized = normalizeDeclarationLabel(headerFallbackTrimmed)
 					const headerFallbackValid =
 						headerFallback !== undefined &&
@@ -1008,11 +1022,13 @@ export function scanDeclarations(
 								/^\p{L}[\p{L}\p{N} '’_/&(),%$*–—.-]{0,99}$/u.test(headerFallbackNormalized) &&
 								headerFallbackNormalized.split(' ').length <= 12))
 					const yearFallbackCell =
-						best.index < 0 && !headerFallbackValid && numColIdx >= 1 ? row[0] : undefined
+						best.index < 0 && !best.struckLabel && !headerFallbackValid && numColIdx >= 1
+							? row[0]
+							: undefined
 					const yearFallbackValid =
 						yearFallbackCell !== undefined &&
 						/^(?:19|20)\d{2}(?:(?:\s*[-–—/]\s*|\s+)(?:19|20)\d{2})?$/u.test(
-							yearFallbackCell.text.trim(),
+							maskStrikethrough(yearFallbackCell.text).trim(),
 						)
 					const labelCell =
 						best.index >= 0
@@ -1025,7 +1041,9 @@ export function scanDeclarations(
 					if (labelCell === undefined) continue
 					const maybeUnit = row[numColIdx + 1]
 					const unitSource =
-						maybeUnit !== undefined && maybeUnit.text.trim().length > 0 ? maybeUnit : undefined
+						maybeUnit !== undefined && maskStrikethrough(maybeUnit.text).trim().length > 0
+							? maybeUnit
+							: undefined
 					const preEntry = cellEntries.get(numColIdx)
 					pairs.push({
 						form: 'table',
@@ -1040,11 +1058,15 @@ export function scanDeclarations(
 				if (isHeader) continue
 				const firstNumCol = numericCols[0]
 				if (firstNumCol === undefined) continue
-				const bestRow = { index: -1, tier: -1 }
+				const bestRow = { index: -1, tier: -1, struckLabel: false }
 				for (let candidateIdx = 0; candidateIdx < firstNumCol; candidateIdx += 1) {
 					const candidate = row[candidateIdx]
 					if (candidate === undefined) continue
-					const trimmedLabel = candidate.text.trim()
+					const trimmedLabel = maskStrikethrough(candidate.text).trim()
+					if (candidate.text.trim().length > 0 && trimmedLabel.length === 0) {
+						bestRow.struckLabel = true
+						continue
+					}
 					if (extractDeclarationNumber(trimmedLabel) !== undefined || trimmedLabel.endsWith('.')) {
 						continue
 					}
@@ -1077,8 +1099,9 @@ export function scanDeclarations(
 				for (const numColIdx of numericCols) {
 					const numCell = row[numColIdx]
 					if (numCell === undefined) continue
-					const headerCandidate = rowLabelCell === undefined ? node.header[numColIdx] : undefined
-					const headerTrimmed = headerCandidate?.text.trim() ?? ''
+					const headerCandidate =
+						rowLabelCell === undefined && !bestRow.struckLabel ? node.header[numColIdx] : undefined
+					const headerTrimmed = maskStrikethrough(headerCandidate?.text ?? '').trim()
 					const headerNormalized = normalizeDeclarationLabel(headerTrimmed)
 					const headerValid =
 						headerCandidate !== undefined &&
@@ -1102,17 +1125,20 @@ export function scanDeclarations(
 			}
 		} else if (node.structure === 'paragraph' || node.structure === 'entry') {
 			const source = node.structure === 'paragraph' ? node.source : node.content
-			if (source.text.trim().length > 0) {
-				inlineTargets.push({ source, sliceStart: 0, sliceText: source.text })
+			const maskedSource = maskStrikethrough(source.text)
+			if (maskedSource.trim().length > 0) {
+				inlineTargets.push({ source, sliceStart: 0, sliceText: maskedSource })
 			}
 		}
 
 		for (const pair of pairs) {
-			const label = normalizeDeclarationLabel(pair.labelSource.text)
+			const maskedLabel = maskStrikethrough(pair.labelSource.text)
+			const label = normalizeDeclarationLabel(maskedLabel)
 			if (label.length === 0) continue
+			const maskedValue = maskStrikethrough(pair.valueSource.text)
 			const readable =
 				pair.entry === undefined
-					? scanNumbers(pair.valueSource.text, resolved.numbers).filter(
+					? scanNumbers(maskedValue, resolved.numbers).filter(
 							(item) =>
 								item.value !== undefined &&
 								item.unreadable === undefined &&
@@ -1123,8 +1149,8 @@ export function scanDeclarations(
 				pair.entry ?? (readable !== undefined && readable.length === 1 ? readable[0] : undefined)
 			if (entry === undefined || entry.value === undefined) continue
 			if (pair.entry === undefined) {
-				const pre = pair.valueSource.text.slice(0, entry.start)
-				const post = pair.valueSource.text.slice(entry.end)
+				const pre = maskedValue.slice(0, entry.start)
+				const post = maskedValue.slice(entry.end)
 				if (
 					!/^[([\s]*$/u.test(pre) ||
 					/[.?!]\s+\S/u.test(post) ||
@@ -1134,14 +1160,11 @@ export function scanDeclarations(
 				}
 			}
 
+			const maskedUnit =
+				pair.unitSource !== undefined ? maskStrikethrough(pair.unitSource.text).trim() : ''
 			const combinedProbe =
-				entry.unit === undefined &&
-				pair.unitSource !== undefined &&
-				pair.unitSource.text.trim().length > 0
-					? scanNumbers(
-							`${pair.valueSource.text.trim()} ${pair.unitSource.text.trim()}`,
-							resolved.numbers,
-						).find(
+				entry.unit === undefined && pair.unitSource !== undefined && maskedUnit.length > 0
+					? scanNumbers(`${maskedValue.trim()} ${maskedUnit}`, resolved.numbers).find(
 							(item) =>
 								item.value !== undefined &&
 								item.unreadable === undefined &&
@@ -1199,15 +1222,14 @@ export function scanDeclarations(
 		for (const target of inlineTargets) {
 			const inner = scanInlineDeclarations(target.sliceText, resolved.numbers)
 			for (const decl of inner) {
+				const maskedTargetUnit =
+					target.unitSource !== undefined ? maskStrikethrough(target.unitSource.text).trim() : ''
 				const combinedProbe =
 					decl.unit === undefined &&
 					inner.length === 1 &&
 					target.unitSource !== undefined &&
-					target.unitSource.text.trim().length > 0
-						? scanNumbers(
-								`${target.sliceText.trim()} ${target.unitSource.text.trim()}`,
-								resolved.numbers,
-							).find(
+					maskedTargetUnit.length > 0
+						? scanNumbers(`${target.sliceText.trim()} ${maskedTargetUnit}`, resolved.numbers).find(
 								(item) =>
 									item.value === decl.value &&
 									item.unreadable === undefined &&

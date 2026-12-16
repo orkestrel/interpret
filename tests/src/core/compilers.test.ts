@@ -36,7 +36,8 @@ import {
 	scanInlineDeclarations,
 	scanNumbers,
 } from '@src/core'
-import { parseLayoutProvenance } from '@orkestrel/markdown'
+import type { LayoutDocument } from '@orkestrel/markdown'
+import { parseCSVLayout, parseLayoutProvenance } from '@orkestrel/markdown'
 import { describe, expect, it } from 'vitest'
 import {
 	ADMITTED_CLAIMS,
@@ -3546,5 +3547,57 @@ describe('scanDeclarations (D3)', () => {
 			{ form: 'stacked', label: 'metric a', value: 50 },
 			{ form: 'stacked', label: 'metric b', value: 75 },
 		])
+	})
+
+	it('excludes strikethrough spans while preserving exact UTF-16 spans and accepts CSV layouts', () => {
+		expect(scanInlineDeclarations('~~Target: 100~~')).toEqual([])
+
+		const struckLine = 'Target: ~~100~~ 120 kg'
+		const inlineResult = scanInlineDeclarations(struckLine, { units: ['kg'] })
+		expect(inlineResult.length).toBe(1)
+		const first = inlineResult[0]
+		if (first === undefined) throw new Error('expected declaration after strikethrough')
+		expect(first.label).toBe('target')
+		expect(first.value).toBe(120)
+		expect(first.unit).toBe('kg')
+		expect(struckLine.slice(first.span.start, first.span.end)).toBe('Target: ~~100~~ 120')
+		expect(struckLine.slice(first.key.start, first.key.end)).toBe('Target')
+		expect(struckLine.slice(first.reading.start, first.reading.end)).toBe('120')
+
+		const struckSource = [
+			'| Metric | Value |',
+			'| ------ | ----- |',
+			'| Output | ~~100~~ 120 |',
+			'| ~~Old Metric~~ | 50 |',
+			'',
+			'~~Target~~\n200',
+			'',
+			'~~Limit~~: 300',
+			'',
+			'Single tilde ~note',
+			'Baseline: 42',
+		].join('\n')
+		const sourceDecls = scanDeclarations(struckSource)
+		expect(sourceDecls.map((entry) => [entry.label, entry.value])).toEqual([
+			['output', 120],
+			['baseline', 42],
+		])
+		const outputDecl = sourceDecls[0]
+		if (outputDecl === undefined) throw new Error('expected output declaration')
+		expect(struckSource.slice(outputDecl.reading.start, outputDecl.reading.end)).toBe('120')
+
+		const tsvInput = 'code\tload\nalpha\t45\nbeta\t90\n'
+		const csvParsed = parseCSVLayout(tsvInput, { delimiter: '\t' })
+		if (csvParsed === undefined) throw new Error('expected TSV layout table')
+		const csvLayoutInput: LayoutDocument = { structure: 'document', children: [csvParsed.table] }
+		const csvDecls = scanDeclarations(csvLayoutInput)
+		expect(csvDecls.map((entry) => [entry.label, entry.value])).toEqual([
+			['alpha', 45],
+			['beta', 90],
+		])
+		const firstCsvDecl = csvDecls[0]
+		if (firstCsvDecl === undefined) throw new Error('expected TSV declaration')
+		expect(tsvInput.slice(firstCsvDecl.key.start, firstCsvDecl.key.end)).toBe('alpha')
+		expect(tsvInput.slice(firstCsvDecl.reading.start, firstCsvDecl.reading.end)).toBe('45')
 	})
 })

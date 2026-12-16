@@ -133,6 +133,7 @@ import {
 	scopeNumbers,
 	extractDeclarationNumber,
 	matchesDeclarationLabel,
+	maskStrikethrough,
 	normalizeDeclarationLabel,
 	resolveDeclarationScanOptions,
 	resolveInterpretLayoutOptions,
@@ -5772,5 +5773,20 @@ describe('layout option resolvers and declaration helpers (D3)', () => {
 			{ text: 'C: 5', start: 34, end: 38 },
 			{ text: 'Next', start: 40, end: 44 },
 		])
+	})
+
+	it('masks single-line strikethrough spans with equal-length spaces while leaving single tildes, fences, and unclosed runs intact', () => {
+		expect(maskStrikethrough('Target: 100')).toBe('Target: 100')
+		expect(maskStrikethrough('~~Target: 100~~')).toBe('               ')
+		expect(maskStrikethrough('Target: ~~100~~ 120')).toBe('Target:         120')
+		expect(maskStrikethrough('Approx ~100 units\n~~~\ncode 1\n~~~')).toBe(
+			'Approx ~100 units\n~~~\ncode 1\n~~~',
+		)
+		expect(maskStrikethrough('Unclosed ~~100 and ~~multi\nline~~ tail')).toBe(
+			'Unclosed ~~100 and ~~multi\nline~~ tail',
+		)
+		expect(maskStrikethrough('\\~~100\\~~')).toBe('\\~~100\\~~')
+		expect(maskStrikethrough('\\\\~~100~~')).toBe('\\\\       ')
+		expect(maskStrikethrough('Spaced ~~ 100 ~~ stays')).toBe('Spaced ~~ 100 ~~ stays')
 	})
 })
