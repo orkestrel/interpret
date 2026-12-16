@@ -3222,15 +3222,22 @@ describe('scanDeclarations (D3)', () => {
 			scanDeclarations(emptyCornerPipeText).map((item) => ({
 				form: item.form,
 				label: item.label,
+				column: item.column?.label,
 				value: item.value,
 				money: item.reading.money,
 				read: emptyCornerPipeText.slice(item.reading.start, item.reading.end),
 			})),
 		).toEqual([
-			{ form: 'table', label: 'cycle', value: 2018, money: undefined, read: '2018' },
-			{ form: 'table', label: 'metric a', value: 27, money: true, read: '$  27' },
-			{ form: 'table', label: 'metric a', value: 5228, money: true, read: '$  5,228' },
-			{ form: 'table', label: 'metric a', value: 100, money: true, read: '$ 100' },
+			{ form: 'table', label: 'metric a', column: '2019', value: 27, money: true, read: '$  27' },
+			{
+				form: 'table',
+				label: 'metric a',
+				column: '2018',
+				value: 5228,
+				money: true,
+				read: '$  5,228',
+			},
+			{ form: 'table', label: 'metric a', column: '2017', value: 100, money: true, read: '$ 100' },
 		])
 
 		const indexedWorksheetText = [
@@ -3829,10 +3836,121 @@ describe('scanDeclarations — table column headers and period bands', () => {
 		expect(bandDecls.map((entry) => [entry.label, entry.column?.label, entry.value])).toEqual([
 			['first', '2019', 10],
 			['first', '2020', 20],
-			['section', undefined, 2021],
-			['section', undefined, 2022],
+			['second', '2021', 30],
+			['second', '2022', 40],
+		])
+		const secondRowCols = bandDecls.slice(2)
+		expect(
+			secondRowCols.map((entry) =>
+				entry.column === undefined
+					? undefined
+					: redeclaredBand.slice(entry.column.key.start, entry.column.key.end),
+			),
+		).toEqual(['2021', '2022'])
+
+		const duplicateBand = [
+			'| Item | 2019 | 2020 |',
+			'| --- | ---: | ---: |',
+			'| First | 10 | 20 |',
+			'| Section | 2021 | 2021 |',
+			'| Second | 30 | 40 |',
+		].join('\n')
+		expect(
+			scanDeclarations(duplicateBand).map((entry) => [
+				entry.label,
+				entry.column?.label,
+				entry.value,
+			]),
+		).toEqual([
+			['first', '2019', 10],
+			['first', '2020', 20],
 			['second', undefined, 30],
 			['second', undefined, 40],
+		])
+
+		for (const periodLabel of [
+			'September 2021',
+			'Sep. 2024',
+			'September 26, 2026',
+			'June 30,2026',
+			'As of December 31, 2025',
+			'As of September 30, 2026 (unaudited)',
+			'FY 2026',
+			'Fiscal Year 2025',
+			'Q3 2025',
+			'2025 Q4',
+			'2026 M09',
+		]) {
+			expect(DECLARATION_PERIOD_PATTERN.test(periodLabel)).toBe(true)
+		}
+		for (const nonPeriod of ['Q5 2025', '2026 M13', 'Metric (2025)']) {
+			expect(DECLARATION_PERIOD_PATTERN.test(nonPeriod)).toBe(false)
+		}
+
+		const abbrevRowLabelTable = [
+			'| Entity | 2025 | 2026 |',
+			'| --- | ---: | ---: |',
+			'| North Co. | 100 | 120 |',
+			'| South Corp. | 80 | 90 |',
+			'| U.S. | 50 | 60 |',
+			'| Oct. | 25 | 30 |',
+			'| Total output increased. | 10 | 20 |',
+		].join('\n')
+		const abbrevDecls = scanDeclarations(abbrevRowLabelTable)
+		expect(abbrevDecls.map((entry) => [entry.label, entry.column?.label, entry.value])).toEqual([
+			['north co', '2025', 100],
+			['north co', '2026', 120],
+			['south corp', '2025', 80],
+			['south corp', '2026', 90],
+			['u.s', '2025', 50],
+			['u.s', '2026', 60],
+			['oct', '2025', 25],
+			['oct', '2026', 30],
+		])
+		expect(
+			abbrevDecls.map((entry) => abbrevRowLabelTable.slice(entry.key.start, entry.key.end)),
+		).toEqual([
+			'North Co.',
+			'North Co.',
+			'South Corp.',
+			'South Corp.',
+			'U.S.',
+			'U.S.',
+			'Oct.',
+			'Oct.',
+		])
+
+		const yearRowMetricTable = [
+			'| | Category A | Category B | Total |',
+			'| --- | ---: | ---: | ---: |',
+			'| 2027 | 1,980 | 725 | 2,705 |',
+		].join('\n')
+		expect(
+			scanDeclarations(yearRowMetricTable).map((entry) => [
+				entry.label,
+				entry.column?.label,
+				entry.value,
+			]),
+		).toEqual([
+			['category a', undefined, 1980],
+			['category b', undefined, 725],
+			['total', undefined, 2705],
+		])
+
+		const unlabeledYearRowTable = [
+			'| | | |',
+			'| --- | ---: | ---: |',
+			'| 2027 | 1,980 | 725 |',
+		].join('\n')
+		expect(
+			scanDeclarations(unlabeledYearRowTable).map((entry) => [
+				entry.label,
+				entry.column?.label,
+				entry.value,
+			]),
+		).toEqual([
+			['2027', undefined, 1980],
+			['2027', undefined, 725],
 		])
 
 		const abbrevFootnoteTable = [
@@ -4309,5 +4427,78 @@ describe('scanBindings — discrete schema-declared bindings', () => {
 						struckRotatedBindings[0].match.end,
 					),
 		).toBe('Manual')
+
+		const uniqueBandBindingsDoc = [
+			'| Metric | 2023 | 2024 |',
+			'| --- | --- | --- |',
+			'| State | Disabled | Active |',
+			'| Phase Two | 2025 | 2026 |',
+			'| State | Active | Disabled |',
+		].join('\n')
+		expect(
+			scanBindings(uniqueBandBindingsDoc, STATUS_RULES).map((entry) => [
+				entry.label,
+				entry.column?.label,
+				entry.value,
+			]),
+		).toEqual([
+			['state', '2023', 'inactive'],
+			['state', '2024', 'active'],
+			['state', '2025', 'active'],
+			['state', '2026', 'inactive'],
+		])
+
+		const duplicateBandBindingsDoc = [
+			'| Metric | 2023 | 2024 |',
+			'| --- | --- | --- |',
+			'| State | Disabled | Active |',
+			'| Phase Two | 2025 | 2025 |',
+			'| State | Active | Disabled |',
+		].join('\n')
+		expect(
+			scanBindings(duplicateBandBindingsDoc, STATUS_RULES).map((entry) => [
+				entry.label,
+				entry.column?.label,
+				entry.value,
+			]),
+		).toEqual([
+			['state', '2023', 'inactive'],
+			['state', '2024', 'active'],
+			['state', undefined, 'active'],
+			['state', undefined, 'inactive'],
+		])
+
+		const abbrevBindingRules = [
+			{
+				entity: 'status',
+				aliases: ['st'],
+				field: 'status',
+				values: [{ value: 'active', aliases: ['on'] }],
+			},
+			{
+				entity: 'mode',
+				aliases: [],
+				field: 'mode',
+				values: [{ value: 'auto', aliases: ['automatic'] }],
+			},
+		]
+		const abbrevBindingDoc = [
+			'| Metric | 2025 | Mode. | St. |',
+			'| --- | --- | --- | --- |',
+			'| St. | On | Auto | Auto |',
+			'| Batch | Off | Auto | On |',
+			'| State value. | On | Auto | Auto |',
+		].join('\n')
+		expect(
+			scanBindings(abbrevBindingDoc, abbrevBindingRules).map((entry) => [
+				entry.entity,
+				entry.label,
+				entry.column?.label,
+				entry.value,
+			]),
+		).toEqual([
+			['status', 'st', '2025', 'active'],
+			['status', 'st', undefined, 'active'],
+		])
 	})
 })

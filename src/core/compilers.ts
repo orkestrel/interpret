@@ -40,13 +40,16 @@ import {
 import { InterpretError } from './errors.js'
 import {
 	collapseWhitespace,
+	computeNumericHeaderColumns,
 	extractDeclarationNumber,
 	findDeclarationColumn,
 	findEntityField,
 	findUnclaimedNumbers,
+	hasTableSentenceBreak,
 	maskStrikethrough,
 	maskTableFootnotes,
 	matchesDeclarationLabel,
+	matchesPeriodBandRow,
 	normalizeDeclarationLabel,
 	resolveDeclarationScanOptions,
 	resolveInterpretLayoutOptions,
@@ -828,42 +831,31 @@ export function scanDeclarations(
 				/^(?:value|amount|reading|metric|measure|quantity|total|cost|price|rate|score|count|figure|number|result|output|input|size|weight|duration|distance|capacity|balance|limit|budget|deposit|revenue|term|fee|tax|yield)$/iu.test(
 					normalizeDeclarationLabel(header0Masked),
 				)
-			const headerNumeric: number[] = []
-			for (let colIdx = 0; colIdx < node.header.length; colIdx += 1) {
-				const hCell = node.header[colIdx]
-				if (hCell === undefined) continue
-				const hMasked = maskTableFootnotes(hCell.text)
-				const hNums = scanNumbers(hMasked, resolved.numbers).filter(
-					(item) =>
-						item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
-				)
-				const hOnly = hNums.length === 1 ? hNums[0] : undefined
-				if (hOnly === undefined) continue
-				const hPre = hMasked.slice(0, hOnly.start)
-				const hPost = hMasked.slice(hOnly.end)
-				if (
-					/^[([\s]*[$€£¥]?[([\s]*$/u.test(hPre) &&
-					!/[.?!]\s+\S/u.test(hPost) &&
-					hPost.trim().split(/\s+/).filter(Boolean).length <= 3
-				) {
-					headerNumeric.push(colIdx)
-				}
-			}
-			const periodBandRowIndex = node.rows.findIndex((bodyRow) => {
-				const nonEmpty = bodyRow
-					.slice(1)
-					.map((c) => maskStrikethrough(c.text).trim())
-					.filter((t) => t.length > 0)
-				return (
-					nonEmpty.length >= 2 &&
-					nonEmpty.every((t) => DECLARATION_PERIOD_PATTERN.test(normalizeDeclarationLabel(t)))
-				)
-			})
 			const tableRows = [node.header, ...node.rows]
+			let activeHeader: readonly MarkdownSource[] | undefined = node.header
+			let activeHeaderNumeric: readonly number[] = computeNumericHeaderColumns(
+				node.header,
+				(text) => scanNumbers(text, resolved.numbers),
+			)
 			for (let rowIndex = 0; rowIndex < tableRows.length; rowIndex += 1) {
 				const row = tableRows[rowIndex]
 				if (row === undefined || row.length === 0) continue
-				const afterPeriodBand = periodBandRowIndex >= 0 && rowIndex - 1 >= periodBandRowIndex
+				if (rowIndex > 0 && matchesPeriodBandRow(row)) {
+					const normPeriods = row
+						.slice(1)
+						.map((c) => normalizeDeclarationLabel(maskStrikethrough(c.text).trim()))
+						.filter((t) => t.length > 0)
+					if (new Set(normPeriods).size === normPeriods.length) {
+						activeHeader = row
+						activeHeaderNumeric = computeNumericHeaderColumns(row, (text) =>
+							scanNumbers(text, resolved.numbers),
+						)
+					} else {
+						activeHeader = undefined
+						activeHeaderNumeric = []
+					}
+					continue
+				}
 				if (row.length === 1) {
 					const onlyCell = row[0]
 					const onlyMasked = onlyCell !== undefined ? maskStrikethrough(onlyCell.text) : ''
@@ -1045,7 +1037,7 @@ export function scanDeclarations(
 						}
 						if (
 							extractDeclarationNumber(trimmedLabel) !== undefined ||
-							trimmedLabel.endsWith('.')
+							hasTableSentenceBreak(trimmedLabel)
 						) {
 							continue
 						}
@@ -1075,19 +1067,33 @@ export function scanDeclarations(
 							best.tier = tier
 						}
 					}
-					const headerFallback = !isHeader && !best.struckLabel ? node.header[numColIdx] : undefined
+					const headerFallback =
+						!isHeader && !best.struckLabel && activeHeader !== undefined
+							? activeHeader[numColIdx]
+							: undefined
 					const headerFallbackTrimmed = maskStrikethrough(headerFallback?.text ?? '').trim()
 					const headerFallbackNormalized = normalizeDeclarationLabel(headerFallbackTrimmed)
 					const headerFallbackValid =
 						headerFallback !== undefined &&
 						extractDeclarationNumber(headerFallbackTrimmed) === undefined &&
-						!headerFallbackTrimmed.endsWith('.') &&
+						!hasTableSentenceBreak(headerFallbackTrimmed) &&
 						(matchesDeclarationLabel(headerFallbackTrimmed) ||
 							(headerFallbackNormalized.length > 0 &&
 								/^\p{L}[\p{L}\p{N} '’_/&(),%$*–—.-]{0,99}$/u.test(headerFallbackNormalized) &&
 								headerFallbackNormalized.split(' ').length <= 12))
 					const yearFallbackCell =
-						best.index < 0 && !best.struckLabel && !headerFallbackValid && numColIdx >= 1
+						best.index < 0 &&
+						!best.struckLabel &&
+						!headerFallbackValid &&
+						numColIdx >= 1 &&
+						activeHeader !== undefined &&
+						!activeHeader
+							.slice(1)
+							.some((cell) =>
+								DECLARATION_PERIOD_PATTERN.test(
+									normalizeDeclarationLabel(maskStrikethrough(cell.text).trim()),
+								),
+							)
 							? row[0]
 							: undefined
 					const yearFallbackValid =
@@ -1111,8 +1117,8 @@ export function scanDeclarations(
 							: undefined
 					const preEntry = cellEntries.get(numColIdx)
 					const columnSource =
-						!isHeader && best.index >= 0 && !best.struckLabel && !afterPeriodBand
-							? findDeclarationColumn(node.header, row, numColIdx, headerNumeric)
+						!isHeader && best.index >= 0 && !best.struckLabel && activeHeader !== undefined
+							? findDeclarationColumn(activeHeader, row, numColIdx, activeHeaderNumeric)
 							: undefined
 					pairs.push({
 						form: 'table',
@@ -1137,7 +1143,10 @@ export function scanDeclarations(
 						bestRow.struckLabel = true
 						continue
 					}
-					if (extractDeclarationNumber(trimmedLabel) !== undefined || trimmedLabel.endsWith('.')) {
+					if (
+						extractDeclarationNumber(trimmedLabel) !== undefined ||
+						hasTableSentenceBreak(trimmedLabel)
+					) {
 						continue
 					}
 					const normalizedLabel = normalizeDeclarationLabel(trimmedLabel)
@@ -1166,27 +1175,50 @@ export function scanDeclarations(
 					}
 				}
 				const rowLabelCell = bestRow.index >= 0 ? row[bestRow.index] : undefined
+				const yearRowFallback =
+					rowLabelCell === undefined &&
+					!bestRow.struckLabel &&
+					firstNumCol >= 1 &&
+					activeHeader !== undefined &&
+					!activeHeader
+						.slice(1)
+						.some((cell) =>
+							DECLARATION_PERIOD_PATTERN.test(
+								normalizeDeclarationLabel(maskStrikethrough(cell.text).trim()),
+							),
+						)
+						? row[0]
+						: undefined
+				const yearRowValid =
+					yearRowFallback !== undefined &&
+					/^(?:19|20)\d{2}(?:(?:\s*[-–—/]\s*|\s+)(?:19|20)\d{2})?$/u.test(
+						maskStrikethrough(yearRowFallback.text).trim(),
+					)
 				for (const numColIdx of numericCols) {
 					const numCell = row[numColIdx]
 					if (numCell === undefined) continue
 					const headerCandidate =
-						rowLabelCell === undefined && !bestRow.struckLabel ? node.header[numColIdx] : undefined
+						rowLabelCell === undefined && !bestRow.struckLabel && activeHeader !== undefined
+							? activeHeader[numColIdx]
+							: undefined
 					const headerTrimmed = maskStrikethrough(headerCandidate?.text ?? '').trim()
 					const headerNormalized = normalizeDeclarationLabel(headerTrimmed)
 					const headerValid =
 						headerCandidate !== undefined &&
 						extractDeclarationNumber(headerTrimmed) === undefined &&
-						!headerTrimmed.endsWith('.') &&
+						!hasTableSentenceBreak(headerTrimmed) &&
 						(matchesDeclarationLabel(headerTrimmed) ||
 							(headerNormalized.length > 0 &&
 								/^\p{L}[\p{L}\p{N} '’_/&(),%$*–—.-]{0,99}$/u.test(headerNormalized) &&
 								headerNormalized.split(' ').length <= 12))
-					const labelCell = rowLabelCell ?? (headerValid ? headerCandidate : undefined)
+					const labelCell =
+						rowLabelCell ??
+						(headerValid ? headerCandidate : yearRowValid ? yearRowFallback : undefined)
 					if (labelCell === undefined) continue
 					const preEntry = cellEntries.get(numColIdx)
 					const columnSource =
-						rowLabelCell !== undefined && !bestRow.struckLabel && !afterPeriodBand
-							? findDeclarationColumn(node.header, row, numColIdx, headerNumeric)
+						rowLabelCell !== undefined && !bestRow.struckLabel && activeHeader !== undefined
+							? findDeclarationColumn(activeHeader, row, numColIdx, activeHeaderNumeric)
 							: undefined
 					pairs.push({
 						form: 'table',
@@ -1587,37 +1619,6 @@ export function scanBindings(
 				})
 			}
 		} else if (node.structure === 'table') {
-			const headerNumeric: number[] = []
-			for (let colIdx = 0; colIdx < node.header.length; colIdx += 1) {
-				const hCell = node.header[colIdx]
-				if (hCell === undefined) continue
-				const hMasked = maskTableFootnotes(hCell.text)
-				const hNums = scanNumbers(hMasked, undefined).filter(
-					(item) =>
-						item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
-				)
-				const hOnly = hNums.length === 1 ? hNums[0] : undefined
-				if (hOnly === undefined) continue
-				const hPre = hMasked.slice(0, hOnly.start)
-				const hPost = hMasked.slice(hOnly.end)
-				if (
-					/^[([\s]*[$€£¥]?[([\s]*$/u.test(hPre) &&
-					!/[.?!]\s+\S/u.test(hPost) &&
-					hPost.trim().split(/\s+/).filter(Boolean).length <= 3
-				) {
-					headerNumeric.push(colIdx)
-				}
-			}
-			const periodBandRowIndex = node.rows.findIndex((bodyRow) => {
-				const nonEmpty = bodyRow
-					.slice(1)
-					.map((c) => maskStrikethrough(c.text).trim())
-					.filter((t) => t.length > 0)
-				return (
-					nonEmpty.length >= 2 &&
-					nonEmpty.every((t) => DECLARATION_PERIOD_PATTERN.test(normalizeDeclarationLabel(t)))
-				)
-			})
 			if (node.header.length === 1) {
 				const hdrOnly = node.header[0]
 				if (hdrOnly !== undefined) {
@@ -1630,6 +1631,11 @@ export function scanBindings(
 					}
 				}
 			}
+			let activeBindingHeader: readonly MarkdownSource[] | undefined = node.header
+			let activeBindingHeaderNumeric: readonly number[] = computeNumericHeaderColumns(
+				node.header,
+				(text) => scanNumbers(text, undefined),
+			)
 			for (let rowIndex = 0; rowIndex < node.rows.length; rowIndex += 1) {
 				const row = node.rows[rowIndex]
 				if (row === undefined || row.length === 0) continue
@@ -1646,10 +1652,29 @@ export function scanBindings(
 					}
 					continue
 				}
-				const afterPeriodBand = periodBandRowIndex >= 0 && rowIndex >= periodBandRowIndex
-				const matchedRowIdx = row
-					.slice(0, -1)
-					.findIndex((cell) => byLabel.has(normalizeDeclarationLabel(maskStrikethrough(cell.text))))
+				if (matchesPeriodBandRow(row)) {
+					const normPeriods = row
+						.slice(1)
+						.map((c) => normalizeDeclarationLabel(maskStrikethrough(c.text).trim()))
+						.filter((t) => t.length > 0)
+					if (new Set(normPeriods).size === normPeriods.length) {
+						activeBindingHeader = row
+						activeBindingHeaderNumeric = computeNumericHeaderColumns(row, (text) =>
+							scanNumbers(text, undefined),
+						)
+					} else {
+						activeBindingHeader = undefined
+						activeBindingHeaderNumeric = []
+					}
+					continue
+				}
+				const matchedRowIdx = row.slice(0, -1).findIndex((cell) => {
+					const cellTrimmed = maskStrikethrough(cell.text).trim()
+					return (
+						!hasTableSentenceBreak(cellTrimmed) &&
+						byLabel.has(normalizeDeclarationLabel(cellTrimmed))
+					)
+				})
 				const matchedRowCell = matchedRowIdx >= 0 ? row[matchedRowIdx] : undefined
 				const matchedRowRule =
 					matchedRowCell === undefined
@@ -1665,9 +1690,15 @@ export function scanBindings(
 							.toLowerCase()
 							.replace(/\s+/gu, ' ')
 						if (!matchedRowRule.tokens.has(normToken)) continue
-						const colSource = !afterPeriodBand
-							? findDeclarationColumn(node.header, row, colIdx, headerNumeric)
-							: undefined
+						const colSource =
+							activeBindingHeader !== undefined
+								? findDeclarationColumn(
+										activeBindingHeader,
+										row,
+										colIdx,
+										activeBindingHeaderNumeric,
+									)
+								: undefined
 						rawPairs.push({
 							form: 'table',
 							rule: matchedRowRule,
@@ -1679,13 +1710,16 @@ export function scanBindings(
 						boundCols.add(colIdx)
 					}
 				}
-				if (row.length === node.header.length) {
+				if (activeBindingHeader !== undefined && row.length === activeBindingHeader.length) {
 					for (let colIdx = 0; colIdx < row.length; colIdx += 1) {
 						if (boundCols.has(colIdx)) continue
-						const hdrCell = node.header[colIdx]
+						const hdrCell = activeBindingHeader[colIdx]
 						const valCell = row[colIdx]
 						if (hdrCell === undefined || valCell === undefined) continue
-						const hdrRule = byLabel.get(normalizeDeclarationLabel(maskStrikethrough(hdrCell.text)))
+						const hdrTrimmed = maskStrikethrough(hdrCell.text).trim()
+						const hdrRule = hasTableSentenceBreak(hdrTrimmed)
+							? undefined
+							: byLabel.get(normalizeDeclarationLabel(hdrTrimmed))
 						if (hdrRule !== undefined) {
 							rawPairs.push({
 								form: 'table',

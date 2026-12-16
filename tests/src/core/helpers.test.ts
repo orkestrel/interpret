@@ -131,9 +131,12 @@ import {
 	canonicalize,
 	collectReferences,
 	scopeNumbers,
+	computeNumericHeaderColumns,
 	extractDeclarationNumber,
 	findDeclarationColumn,
+	hasTableSentenceBreak,
 	matchesDeclarationLabel,
+	matchesPeriodBandRow,
 	maskStrikethrough,
 	maskTableFootnotes,
 	normalizeDeclarationLabel,
@@ -6005,5 +6008,32 @@ describe('layout option resolvers and declaration helpers (D3)', () => {
 				[],
 			),
 		).toBeUndefined()
+
+		expect(hasTableSentenceBreak('Oct. 2026')).toBe(false)
+		expect(hasTableSentenceBreak('Total value.')).toBe(true)
+		const numericCols = computeNumericHeaderColumns(
+			[
+				{ text: 'Item', segments: [] },
+				{ text: '2025', segments: [] },
+				{ text: 'North', segments: [] },
+			],
+			(text) => scanNumbers(text),
+		)
+		expect(Object.isFrozen(numericCols)).toBe(true)
+		expect(numericCols).toEqual([1])
+		expect(
+			matchesPeriodBandRow([
+				{ text: 'Section', segments: [] },
+				{ text: 'September 2021', segments: [] },
+				{ text: 'September 2022', segments: [] },
+			]),
+		).toBe(true)
+		expect(
+			matchesPeriodBandRow([
+				{ text: '2025', segments: [] },
+				{ text: '100', segments: [] },
+				{ text: '200', segments: [] },
+			]),
+		).toBe(false)
 	})
 })

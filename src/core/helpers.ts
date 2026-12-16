@@ -8701,6 +8701,113 @@ export function maskTableFootnotes(text: string): string {
 }
 
 /**
+ * Reports whether a table header or cell contains a sentence boundary outside recognized months,
+ * abbreviations, and single-letter dotted initials.
+ *
+ * @param text - Masked cell or header text
+ * @returns True if an internal or trailing sentence terminator indicates prose rather than a label; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { hasTableSentenceBreak } from '@orkestrel/interpret'
+ *
+ * hasTableSentenceBreak('Oct. 2026') // false
+ * hasTableSentenceBreak('Summary value.') // true
+ * ```
+ */
+export function hasTableSentenceBreak(text: string): boolean {
+	return (
+		/[?!]\s+\S/u.test(text) ||
+		Array.from(text.matchAll(/(?:^|[^\p{L}])\.(?=\s+\S|$)|(\p{L}+)\.(?=\s+\S|$)/gu)).some(
+			(match) => {
+				const rawToken = match[1]
+				if (rawToken === undefined) return true
+				const token = rawToken.toLowerCase()
+				return (
+					token.length > 1 &&
+					!READER_WORDS.months.has(token) &&
+					!READER_WORDS.abbreviations.has(token) &&
+					!READER_WORDS.columnAbbreviations.has(token)
+				)
+			},
+		)
+	)
+}
+
+/**
+ * Computes zero-based header column indices whose text scans as a standalone numeric header token.
+ *
+ * @param header - Header row cell sources
+ * @param scan - Number scanner bound to the active scan options
+ * @returns Frozen sorted zero-based column indices holding standalone numeric header tokens
+ *
+ * @example
+ * ```ts
+ * import { computeNumericHeaderColumns } from '@orkestrel/interpret'
+ *
+ * computeNumericHeaderColumns([{ text: 'Item', segments: [] }], () => []) // []
+ * ```
+ */
+export function computeNumericHeaderColumns(
+	header: readonly MarkdownSource[],
+	scan: (text: string) => readonly ReadNumber[],
+): readonly number[] {
+	const numeric: number[] = []
+	for (let colIdx = 0; colIdx < header.length; colIdx += 1) {
+		const hCell = header[colIdx]
+		if (hCell === undefined) continue
+		const hMasked = maskTableFootnotes(hCell.text)
+		const hNums = scan(hMasked).filter(
+			(item) =>
+				item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
+		)
+		const hOnly = hNums.length === 1 ? hNums[0] : undefined
+		if (hOnly === undefined) continue
+		const hPre = hMasked.slice(0, hOnly.start)
+		const hPost = hMasked.slice(hOnly.end)
+		if (
+			/^[([\s]*[$€£¥]?[([\s]*$/u.test(hPre) &&
+			!/[.?!]\s+\S/u.test(hPost) &&
+			hPost.trim().split(/\s+/).filter(Boolean).length <= 3
+		) {
+			numeric.push(colIdx)
+		}
+	}
+	return Object.freeze(numeric)
+}
+
+/**
+ * Reports whether a table body row re-declares period labels across at least two value columns.
+ *
+ * @param row - Body row cell sources from a parsed layout table
+ * @returns True if `row` functions as an in-body period band rather than a numeric data row; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { matchesPeriodBandRow } from '@orkestrel/interpret'
+ *
+ * matchesPeriodBandRow([
+ * 	{ text: 'Section', segments: [] },
+ * 	{ text: '2025', segments: [] },
+ * 	{ text: '2026', segments: [] },
+ * ]) // true
+ * ```
+ */
+export function matchesPeriodBandRow(row: readonly MarkdownSource[]): boolean {
+	if (row.length < 3) return false
+	const lead = maskStrikethrough(row[0]?.text ?? '').trim()
+	if (lead.length > 0 && extractDeclarationNumber(lead) !== undefined) return false
+	const nonEmpty = row
+		.slice(1)
+		.map((cell) => maskStrikethrough(cell.text).trim())
+		.filter((text) => text.length > 0)
+	return (
+		nonEmpty.length >= 2 &&
+		nonEmpty.every((text) => DECLARATION_PERIOD_PATTERN.test(normalizeDeclarationLabel(text)))
+	)
+}
+
+/**
  * Finds an unambiguous table column header source for a row-labeled cell at `index`.
  *
  * @param header - Header cell sources from a parsed table node
@@ -8744,26 +8851,11 @@ export function findDeclarationColumn(
 	const masked = maskStrikethrough(cell.text).trim()
 	if (masked.length === 0) return undefined
 	const normalized = normalizeDeclarationLabel(masked)
-	const hasSentenceBreak =
-		/[?!]\s+\S/u.test(masked) ||
-		Array.from(masked.matchAll(/(?:^|[^\p{L}])\.(?=\s+\S|$)|(\p{L}+)\.(?=\s+\S|$)/gu)).some(
-			(match) => {
-				const rawToken = match[1]
-				if (rawToken === undefined) return true
-				const token = rawToken.toLowerCase()
-				return (
-					token.length > 1 &&
-					!READER_WORDS.months.has(token) &&
-					!READER_WORDS.abbreviations.has(token) &&
-					!READER_WORDS.columnAbbreviations.has(token)
-				)
-			},
-		)
 	if (
 		normalized.length === 0 ||
 		normalized.length > 100 ||
 		normalized.split(' ').length > 12 ||
-		hasSentenceBreak
+		hasTableSentenceBreak(masked)
 	) {
 		return undefined
 	}

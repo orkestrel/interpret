@@ -2348,9 +2348,9 @@ export const DECLARATION_PUNCTUATED_PATTERN =
 export const DECLARATION_WORDED_PATTERN =
 	/((?:[A-Za-z][A-Za-z0-9'_]*\s+){0,7}?[A-Za-z][A-Za-z0-9'_]*)\s+(?:stands at|stand at|registers at|registered at|came to|comes to|(?:(?:is|are|was|were)\s+)?(?:recorded|entered|listed|shown|noted|filed|logged)\s+(?:as|at)|(?:(?:is|are|was|were)\s+)?(?:measured|reported|set)\s+at|is|are|was|were|reads|read|marks|marked|shows|posts|posted|totals|totaled|reached|reaches|measures|measured|notes|noted|lists|listed|sets|equals|at|of)\s+$/iu
 
-/** Matches a normalized year or year-range header with an optional parenthesized qualifier. */
+/** Matches a normalized calendar period header with an optional parenthesized qualifier. */
 export const DECLARATION_PERIOD_PATTERN =
-	/^(?:19|20)\d{2}(?:\s*[-–—/]\s*(?:(?:19|20)\d{2}|\d{2}))?(?:\s*\([^()]{1,40}\))?$/u
+	/^(?:(?:19|20)\d{2}(?:\s*[-–—/]\s*(?:(?:19|20)\d{2}|\d{2}))?|(?:as\s+of\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(?:(?:[12]\d|3[01]|0?[1-9])(?:\s*,\s*|\s+))?(?:19|20)\d{2}|(?:fy|fiscal\s+year)\s*(?:19|20)\d{2}|q[1-4]\s*[-–—/]?\s*(?:19|20)\d{2}|(?:19|20)\d{2}\s*q[1-4]|(?:19|20)\d{2}\s*m(?:0[1-9]|1[0-2]))(?:\s*\([^()]{1,40}\))?$/iu
 
 /** Matches bounded inline Markdown footnote markers (`[^label]`) inside table cells. */
 export const TABLE_FOOTNOTE_PATTERN = /\[\^[^\]\r\n]{1,16}\]/gu
