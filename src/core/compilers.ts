@@ -433,6 +433,76 @@ export function scanInlineDeclarations(
 			continue
 		}
 
+		const firstPipe = lineText.indexOf('|')
+		if (
+			!lineText.includes('::') &&
+			!lineText.includes('=>') &&
+			firstPipe > 0 &&
+			firstPipe === lineText.lastIndexOf('|')
+		) {
+			const pipeRot =
+				/^\s*([+-]?[$€£¥]?\s*\d[\d,]*(?:\.\d+)?(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2})[ \t]+\|[ \t]+([A-Za-z][A-Za-z0-9'_ -]{0,60}?)\s*[.;]?\s*$/u.exec(
+					lineText,
+				)
+			if (pipeRot?.[1] !== undefined && pipeRot[2] !== undefined) {
+				const leftText = pipeRot[1]
+				const rawRight = pipeRot[2].trim()
+				const readable = scanNumbers(leftText, options).filter(
+					(item) =>
+						item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
+				)
+				const entry = readable.length === 1 ? readable[0] : undefined
+				const valRelStart = lineText.indexOf(leftText)
+				const labelRelStart = lineText.indexOf(rawRight, firstPipe + 1)
+				const antiIndexOk =
+					entry !== undefined &&
+					(entry.unit !== undefined ||
+						/^\s*[$€£¥]/u.test(leftText) ||
+						leftText.slice(entry.end).trim().length > 0 ||
+						(!/^(?:19|20)\d{2}$/u.test(leftText.trim()) &&
+							normalizeDeclarationLabel(rawRight).split(' ').length >= 2))
+				if (
+					entry !== undefined &&
+					entry.value !== undefined &&
+					antiIndexOk &&
+					valRelStart >= 0 &&
+					labelRelStart >= 0 &&
+					matchesDeclarationLabel(rawRight)
+				) {
+					const lead = lineText.length - lineText.trimStart().length
+					const trimmed = lineText.trim()
+					const label = normalizeDeclarationLabel(rawRight)
+					if (label.length > 0) {
+						const valStart = lineStart + valRelStart
+						const reading: ReadNumber = Object.freeze({
+							...entry,
+							start: valStart + entry.start,
+							end: valStart + entry.end,
+						})
+						const keyStart = lineStart + labelRelStart
+						const rotatedForm: DeclarationForm = 'rotated'
+						results.push(
+							Object.freeze({
+								form: rotatedForm,
+								label,
+								value: entry.value,
+								...(entry.unit === undefined ? {} : { unit: entry.unit }),
+								...(entry.dimension === undefined ? {} : { dimension: entry.dimension }),
+								interrupted: false,
+								span: Object.freeze({
+									start: lineStart + lead,
+									end: lineStart + lead + trimmed.length,
+								}),
+								key: Object.freeze({ start: keyStart, end: keyStart + rawRight.length }),
+								reading,
+							}),
+						)
+						continue
+					}
+				}
+			}
+		}
+
 		for (const clause of splitDeclarationClauses(lineText, lineStart)) {
 			const entries = scanNumbers(clause.text, options)
 			const prev = { offset: 0 }
@@ -476,7 +546,7 @@ export function scanInlineDeclarations(
 				if (rawLabel === undefined) {
 					const suffix = clause.text.slice(entry.end)
 					const colonMatch =
-						/^(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*::[ \t]*([A-Za-z][A-Za-z0-9'_ -]{0,60}?)(?=[ \t]*[,.;]|[ \t]+(?:[+-]?[$€£¥]?\d[\d,]*(?:\.\d+)?(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*(?:::|\())|[ \t]*$)/u.exec(
+						/^(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*(?:::|->)[ \t]*([A-Za-z][A-Za-z0-9'_ -]{0,60}?)(?=[ \t]*[,.;]|[ \t]+(?:[+-]?[$€£¥]?\d[\d,]*(?:\.\d+)?(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*(?:::|->|\())|[ \t]*$)/u.exec(
 							suffix,
 						)
 					const parenMatch =
@@ -505,9 +575,10 @@ export function scanInlineDeclarations(
 					if (matchedRawLabel !== undefined && activeMatch !== null) {
 						const label = normalizeDeclarationLabel(matchedRawLabel)
 						if (label.length > 0) {
-							const delimIdx = isValidColon
+							const sepPos = activeMatch[0].includes('::')
 								? activeMatch[0].indexOf('::') + 2
-								: activeMatch[0].indexOf('(') + 1
+								: activeMatch[0].indexOf('->') + 2
+							const delimIdx = isValidColon ? sepPos : activeMatch[0].indexOf('(') + 1
 							const relLabelOffset = suffix.indexOf(matchedRawLabel, Math.max(0, delimIdx))
 							const keyStart = clause.start + entry.end + relLabelOffset
 							const matchEndOffset = entry.end + activeMatch[0].length

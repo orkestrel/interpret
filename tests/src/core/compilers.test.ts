@@ -3377,5 +3377,84 @@ describe('scanDeclarations (D3)', () => {
 			{ form: 'stacked', label: 'measured vessel temperature', value: 8.5 },
 			{ form: 'stacked', label: 'measured vessel mass', value: 400 },
 		])
+
+		const presentVerbsText = [
+			'The checked vessel draft reaches 7.5 meters.',
+			'Primary span measures 203 meters.',
+			'Saved gauge notes 42 kg; sensor A lists 18 kg; threshold sets 90 kg.',
+		].join('\n')
+		expect(
+			scanDeclarations(presentVerbsText, { units: ['m', 'kg'] }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+			})),
+		).toEqual([
+			{ form: 'inline', label: 'the checked vessel draft', value: 7.5 },
+			{ form: 'inline', label: 'primary span', value: 203 },
+			{ form: 'inline', label: 'saved gauge', value: 42 },
+			{ form: 'inline', label: 'sensor a', value: 18 },
+			{ form: 'inline', label: 'threshold', value: 90 },
+		])
+
+		const arrowRotatedText = [
+			'55 months -> Primary span',
+			'* 3053 square meters -> Measured zone',
+		].join('\n')
+		expect(
+			scanDeclarations(arrowRotatedText, { units: ['month'] }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				span: arrowRotatedText.slice(item.span.start, item.span.end),
+				key: arrowRotatedText.slice(item.key.start, item.key.end),
+				read: arrowRotatedText.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{
+				form: 'rotated',
+				label: 'primary span',
+				value: 55,
+				span: '55 months -> Primary span',
+				key: 'Primary span',
+				read: '55',
+			},
+			{
+				form: 'rotated',
+				label: 'measured zone',
+				value: 3053,
+				span: '3053 square meters -> Measured zone',
+				key: 'Measured zone',
+				read: '3053',
+			},
+		])
+
+		const standalonePipeText = '57 months | Active cycle term\n\n4610 USD | Base deposit.'
+		expect(
+			scanDeclarations(standalonePipeText, { units: ['month'] }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				key: standalonePipeText.slice(item.key.start, item.key.end),
+				read: standalonePipeText.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{
+				form: 'rotated',
+				label: 'active cycle term',
+				value: 57,
+				key: 'Active cycle term',
+				read: '57',
+			},
+			{
+				form: 'rotated',
+				label: 'base deposit',
+				value: 4610,
+				key: 'Base deposit',
+				read: '4610 USD',
+			},
+		])
+		expect(scanInlineDeclarations('2019 | Product launch')).toEqual([])
+		expect(scanInlineDeclarations('1 | Alpha')).toEqual([])
 	})
 })
