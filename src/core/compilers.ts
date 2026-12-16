@@ -551,12 +551,14 @@ export function scanDeclarations(
 			readonly labelSource: MarkdownSource
 			readonly valueSource: MarkdownSource
 			readonly unitSource?: MarkdownSource
+			readonly entry?: ReadNumber
 			readonly interrupted: boolean
 		}> = []
 		const inlineTargets: Array<{
 			readonly source: MarkdownSource
 			readonly sliceStart: number
 			readonly sliceText: string
+			readonly unitSource?: MarkdownSource
 		}> = []
 
 		if (node.structure === 'stacked') {
@@ -625,6 +627,7 @@ export function scanDeclarations(
 				if (row === undefined || row.length < 2) continue
 				const isHeader = rowIndex === 0
 				const numericCols: number[] = []
+				const cellEntries = new Map<number, ReadNumber>()
 				for (let colIdx = 1; colIdx < row.length; colIdx += 1) {
 					const cell = row[colIdx]
 					if (cell === undefined) continue
@@ -634,19 +637,46 @@ export function scanDeclarations(
 							item.unreadable === undefined &&
 							item.foreign === undefined,
 					)
-					const only = cellNums.length === 1 ? cellNums[0] : undefined
+					const isRedundantEcho =
+						cellNums.length === 2 &&
+						cellNums[0] !== undefined &&
+						cellNums[1] !== undefined &&
+						cellNums[0].value === cellNums[1].value &&
+						cell.text.slice(cellNums[0].end).trim().startsWith('(')
+					const only =
+						cellNums.length === 1 ? cellNums[0] : isRedundantEcho ? cellNums[0] : undefined
 					if (only === undefined) continue
 					const pre = cell.text.slice(0, only.start)
-					const post = cell.text.slice(only.end)
+					const postEnd = isRedundantEcho && cellNums[1] !== undefined ? cellNums[1].end : only.end
+					const post = cell.text.slice(postEnd)
 					if (
 						/^[([\s]*$/u.test(pre) &&
 						!/[.?!]\s+\S/u.test(post) &&
 						post.trim().split(/\s+/).filter(Boolean).length <= 3
 					) {
 						numericCols.push(colIdx)
+						cellEntries.set(colIdx, only)
 					}
 				}
-				if (numericCols.length === 0) continue
+				if (numericCols.length === 0) {
+					for (let cellIdx = 0; cellIdx < row.length; cellIdx += 1) {
+						const cell = row[cellIdx]
+						if (cell === undefined || cell.text.trim().length === 0) continue
+						const nextCell = row[cellIdx + 1]
+						const canProbeNext =
+							nextCell !== undefined &&
+							nextCell.text.trim().length > 0 &&
+							scanInlineDeclarations(nextCell.text, resolved.numbers).length === 0 &&
+							scanNumbers(nextCell.text, resolved.numbers).length === 0
+						inlineTargets.push({
+							source: cell,
+							sliceStart: 0,
+							sliceText: cell.text,
+							...(canProbeNext ? { unitSource: nextCell } : {}),
+						})
+					}
+					continue
+				}
 				if (numericCols.length === 1) {
 					const numColIdx = numericCols[0]
 					const numCell = numColIdx === undefined ? undefined : row[numColIdx]
@@ -682,11 +712,13 @@ export function scanDeclarations(
 					const maybeUnit = row[numColIdx + 1]
 					const unitSource =
 						maybeUnit !== undefined && maybeUnit.text.trim().length > 0 ? maybeUnit : undefined
+					const preEntry = cellEntries.get(numColIdx)
 					pairs.push({
 						form: 'table',
 						labelSource: labelCell,
 						valueSource: numCell,
 						...(unitSource === undefined ? {} : { unitSource }),
+						...(preEntry === undefined ? {} : { entry: preEntry }),
 						interrupted: false,
 					})
 					continue
@@ -707,7 +739,7 @@ export function scanDeclarations(
 					const isTableRowLabel =
 						matchesDeclarationLabel(trimmedLabel) ||
 						(normalizedLabel.length > 0 &&
-							/^[a-z][a-z0-9 '_/&(),%-]{0,99}$/u.test(normalizedLabel) &&
+							/^[a-z][a-z0-9 '_/&(),%$-]{0,99}$/u.test(normalizedLabel) &&
 							wordCount <= 12)
 					if (!isTableRowLabel) continue
 					const hasLower = /\p{Ll}/u.test(trimmedLabel)
@@ -740,14 +772,16 @@ export function scanDeclarations(
 						!headerTrimmed.endsWith('.') &&
 						(matchesDeclarationLabel(headerTrimmed) ||
 							(headerNormalized.length > 0 &&
-								/^[a-z][a-z0-9 '_/&(),%-]{0,99}$/u.test(headerNormalized) &&
+								/^[a-z][a-z0-9 '_/&(),%$-]{0,99}$/u.test(headerNormalized) &&
 								headerNormalized.split(' ').length <= 12))
 					const labelCell = rowLabelCell ?? (headerValid ? headerCandidate : undefined)
 					if (labelCell === undefined) continue
+					const preEntry = cellEntries.get(numColIdx)
 					pairs.push({
 						form: 'table',
 						labelSource: labelCell,
 						valueSource: numCell,
+						...(preEntry === undefined ? {} : { entry: preEntry }),
 						interrupted: false,
 					})
 				}
@@ -762,20 +796,28 @@ export function scanDeclarations(
 		for (const pair of pairs) {
 			const label = normalizeDeclarationLabel(pair.labelSource.text)
 			if (label.length === 0) continue
-			const readable = scanNumbers(pair.valueSource.text, resolved.numbers).filter(
-				(item) =>
-					item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
-			)
-			const entry = readable.length === 1 ? readable[0] : undefined
+			const readable =
+				pair.entry === undefined
+					? scanNumbers(pair.valueSource.text, resolved.numbers).filter(
+							(item) =>
+								item.value !== undefined &&
+								item.unreadable === undefined &&
+								item.foreign === undefined,
+						)
+					: undefined
+			const entry =
+				pair.entry ?? (readable !== undefined && readable.length === 1 ? readable[0] : undefined)
 			if (entry === undefined || entry.value === undefined) continue
-			const pre = pair.valueSource.text.slice(0, entry.start)
-			const post = pair.valueSource.text.slice(entry.end)
-			if (
-				!/^[([\s]*$/u.test(pre) ||
-				/[.?!]\s+\S/u.test(post) ||
-				post.trim().split(/\s+/).filter(Boolean).length > 3
-			) {
-				continue
+			if (pair.entry === undefined) {
+				const pre = pair.valueSource.text.slice(0, entry.start)
+				const post = pair.valueSource.text.slice(entry.end)
+				if (
+					!/^[([\s]*$/u.test(pre) ||
+					/[.?!]\s+\S/u.test(post) ||
+					post.trim().split(/\s+/).filter(Boolean).length > 3
+				) {
+					continue
+				}
 			}
 
 			const combinedProbe =
@@ -843,6 +885,34 @@ export function scanDeclarations(
 		for (const target of inlineTargets) {
 			const inner = scanInlineDeclarations(target.sliceText, resolved.numbers)
 			for (const decl of inner) {
+				const combinedProbe =
+					decl.unit === undefined &&
+					inner.length === 1 &&
+					target.unitSource !== undefined &&
+					target.unitSource.text.trim().length > 0
+						? scanNumbers(
+								`${target.sliceText.trim()} ${target.unitSource.text.trim()}`,
+								resolved.numbers,
+							).find(
+								(item) =>
+									item.value === decl.value &&
+									item.unreadable === undefined &&
+									item.foreign === undefined,
+							)
+						: undefined
+				const resolvedUnit = decl.unit ?? combinedProbe?.unit
+				const resolvedDimension = decl.dimension ?? combinedProbe?.dimension
+				const attachedUnit =
+					combinedProbe !== undefined &&
+					(combinedProbe.unit !== undefined ||
+						(decl.dimension === undefined && combinedProbe.dimension !== undefined))
+				const unitFullSpan =
+					attachedUnit && target.unitSource !== undefined
+						? (projectMarkdownSpan(target.unitSource, 0, target.unitSource.text.length) ?? {
+								start: 0,
+								end: target.unitSource.text.length,
+							})
+						: undefined
 				const projSpan = projectMarkdownSpan(
 					target.source,
 					target.sliceStart + decl.span.start,
@@ -858,20 +928,23 @@ export function scanDeclarations(
 					target.sliceStart + decl.reading.start,
 					target.sliceStart + decl.reading.end,
 				) ?? { start: decl.reading.start, end: decl.reading.end }
+				const spanEnd = Math.max(projSpan.end, unitFullSpan?.end ?? 0)
 				const reading: ReadNumber = Object.freeze({
 					...decl.reading,
 					start: projRead.start,
 					end: projRead.end,
+					...(resolvedUnit === undefined ? {} : { unit: resolvedUnit }),
+					...(resolvedDimension === undefined ? {} : { dimension: resolvedDimension }),
 				})
 				results.push(
 					Object.freeze({
 						form: decl.form,
 						label: decl.label,
 						value: decl.value,
-						...(decl.unit === undefined ? {} : { unit: decl.unit }),
-						...(decl.dimension === undefined ? {} : { dimension: decl.dimension }),
+						...(resolvedUnit === undefined ? {} : { unit: resolvedUnit }),
+						...(resolvedDimension === undefined ? {} : { dimension: resolvedDimension }),
 						interrupted: decl.interrupted,
-						span: Object.freeze({ start: projSpan.start, end: projSpan.end }),
+						span: Object.freeze({ start: projSpan.start, end: spanEnd }),
 						key: Object.freeze({ start: projKey.start, end: projKey.end }),
 						reading,
 					}),

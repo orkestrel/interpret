@@ -2945,4 +2945,203 @@ describe('scanDeclarations (D3)', () => {
 			['table', 'total ( a )', 7376],
 		])
 	})
+
+	it('extracts leading-pipe empty-header tables, parenthetical echoes, inline-cell tables, hybrid unit tables, and spaced cards with exact spans', () => {
+		const leadingEchoTable = [
+			' |  | 2021 | 2022',
+			'sensor_a ( $ /unit ) ( 1 ) | $ 12.50 | $ 14.00 | $ 16.25',
+			'sensor_b ( 2 ) | 40% ( 40 % ) | 55% ( 55 % ) | -1 ( 1 )',
+		].join('\n')
+		expect(
+			scanDeclarations(leadingEchoTable, { signed: true }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				key: leadingEchoTable.slice(item.key.start, item.key.end),
+				read: leadingEchoTable.slice(item.reading.start, item.reading.end),
+				span: leadingEchoTable.slice(item.span.start, item.span.end),
+			})),
+		).toEqual([
+			{
+				form: 'table',
+				label: 'sensor_a ( $ /unit ) ( 1 )',
+				value: 12.5,
+				key: 'sensor_a ( $ /unit ) ( 1 )',
+				read: '$ 12.50',
+				span: 'sensor_a ( $ /unit ) ( 1 ) | $ 12.50',
+			},
+			{
+				form: 'table',
+				label: 'sensor_a ( $ /unit ) ( 1 )',
+				value: 14,
+				key: 'sensor_a ( $ /unit ) ( 1 )',
+				read: '$ 14.00',
+				span: 'sensor_a ( $ /unit ) ( 1 ) | $ 12.50 | $ 14.00',
+			},
+			{
+				form: 'table',
+				label: 'sensor_a ( $ /unit ) ( 1 )',
+				value: 16.25,
+				key: 'sensor_a ( $ /unit ) ( 1 )',
+				read: '$ 16.25',
+				span: 'sensor_a ( $ /unit ) ( 1 ) | $ 12.50 | $ 14.00 | $ 16.25',
+			},
+			{
+				form: 'table',
+				label: 'sensor_b ( 2 )',
+				value: 40,
+				key: 'sensor_b ( 2 )',
+				read: '40%',
+				span: 'sensor_b ( 2 ) | 40% ( 40 % )',
+			},
+			{
+				form: 'table',
+				label: 'sensor_b ( 2 )',
+				value: 55,
+				key: 'sensor_b ( 2 )',
+				read: '55%',
+				span: 'sensor_b ( 2 ) | 40% ( 40 % ) | 55% ( 55 % )',
+			},
+		])
+
+		const inlineColumnsTable = [
+			'Column A                        |  Column B',
+			'PEAK NOISE: 70 decibels         |  WORKSITE SPAN: 3496 m',
+			'CONTRACTOR BOND: no             |  SHIFT HOURS: 4 hours',
+			'ZONING DISTRICT: historic',
+		].join('\n')
+		expect(
+			scanDeclarations(inlineColumnsTable, { units: ['m', 'hour'] }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				key: inlineColumnsTable.slice(item.key.start, item.key.end),
+				read: inlineColumnsTable.slice(item.reading.start, item.reading.end),
+				span: inlineColumnsTable.slice(item.span.start, item.span.end),
+			})),
+		).toEqual([
+			{
+				form: 'inline',
+				label: 'peak noise',
+				value: 70,
+				unit: undefined,
+				key: 'PEAK NOISE',
+				read: '70',
+				span: 'PEAK NOISE: 70',
+			},
+			{
+				form: 'inline',
+				label: 'worksite span',
+				value: 3496,
+				unit: 'm',
+				key: 'WORKSITE SPAN',
+				read: '3496 m',
+				span: 'WORKSITE SPAN: 3496 m',
+			},
+			{
+				form: 'inline',
+				label: 'shift hours',
+				value: 4,
+				unit: 'hour',
+				key: 'SHIFT HOURS',
+				read: '4',
+				span: 'SHIFT HOURS: 4',
+			},
+		])
+
+		const hybridColonUnitTable = [
+			'Metric                | Observed  | Unit',
+			'CONTAINER TEMPERATURE : 3.2       | celsius',
+			'DESTINATION ZONE      : restricted| -',
+			'GROSS WEIGHT          : 13420     | kilograms',
+		].join('\n')
+		expect(
+			scanDeclarations(hybridColonUnitTable).map((item) => ({
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				dimension: item.dimension,
+				key: hybridColonUnitTable.slice(item.key.start, item.key.end),
+				read: hybridColonUnitTable.slice(item.reading.start, item.reading.end),
+				span: hybridColonUnitTable.slice(item.span.start, item.span.end),
+			})),
+		).toEqual([
+			{
+				label: 'container temperature',
+				value: 3.2,
+				unit: undefined,
+				dimension: 'temperature',
+				key: 'CONTAINER TEMPERATURE',
+				read: '3.2',
+				span: 'CONTAINER TEMPERATURE : 3.2       | celsius',
+			},
+			{
+				label: 'gross weight',
+				value: 13420,
+				unit: 'kg',
+				dimension: 'mass',
+				key: 'GROSS WEIGHT',
+				read: '13420',
+				span: 'GROSS WEIGHT          : 13420     | kilograms',
+			},
+		])
+
+		const spacedCards = [
+			'PEAK SPAN',
+			'',
+			'240 m',
+			'',
+			'CYCLE SPAN',
+			'',
+			'38 hours',
+			'',
+			'TARE MASS',
+			'',
+			'10400 kg',
+		].join('\n')
+		expect(
+			scanDeclarations(spacedCards, { units: ['m', 'kg'] }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				key: spacedCards.slice(item.key.start, item.key.end),
+				read: spacedCards.slice(item.reading.start, item.reading.end),
+				span: spacedCards.slice(item.span.start, item.span.end),
+			})),
+		).toEqual([
+			{
+				form: 'card',
+				label: 'peak span',
+				value: 240,
+				unit: 'm',
+				key: 'PEAK SPAN',
+				read: '240 m',
+				span: 'PEAK SPAN\n\n240 m',
+			},
+			{
+				form: 'card',
+				label: 'cycle span',
+				value: 38,
+				unit: 'hour',
+				key: 'CYCLE SPAN',
+				read: '38',
+				span: 'CYCLE SPAN\n\n38 hours',
+			},
+			{
+				form: 'card',
+				label: 'tare mass',
+				value: 10400,
+				unit: 'kg',
+				key: 'TARE MASS',
+				read: '10400',
+				span: 'TARE MASS\n\n10400 kg',
+			},
+		])
+
+		for (const sample of ['8 cents', '2021 euro', '2022 gbp']) {
+			expect(scanNumbers(sample, { signed: true })[0]?.unreadable).toBe('foreign currency')
+		}
+	})
 })
