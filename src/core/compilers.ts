@@ -35,6 +35,7 @@ import {
 import { InterpretError } from './errors.js'
 import {
 	collapseWhitespace,
+	extractDeclarationNumber,
 	findEntityField,
 	findUnclaimedNumbers,
 	matchesDeclarationLabel,
@@ -469,7 +470,7 @@ export function scanInlineDeclarations(
 				const prefix = clause.text.slice(sliceFrom, entry.start)
 				const punctuated = DECLARATION_PUNCTUATED_PATTERN.exec(prefix)
 				const worded = punctuated === null ? DECLARATION_WORDED_PATTERN.exec(prefix) : null
-				const rawLabel = punctuated?.[1] ?? worded?.[1]
+				const rawLabel = punctuated?.[1] ?? punctuated?.[2] ?? worded?.[1]
 				if (rawLabel === undefined) continue
 				const label = normalizeDeclarationLabel(rawLabel)
 				if (label.length === 0) continue
@@ -618,8 +619,11 @@ export function scanDeclarations(
 				}
 			}
 		} else if (node.structure === 'table') {
-			for (const row of [node.header, ...node.rows]) {
-				if (row.length < 2) continue
+			const tableRows = [node.header, ...node.rows]
+			for (let rowIndex = 0; rowIndex < tableRows.length; rowIndex += 1) {
+				const row = tableRows[rowIndex]
+				if (row === undefined || row.length < 2) continue
+				const isHeader = rowIndex === 0
 				const numericCols: number[] = []
 				for (let colIdx = 1; colIdx < row.length; colIdx += 1) {
 					const cell = row[colIdx]
@@ -642,17 +646,70 @@ export function scanDeclarations(
 						numericCols.push(colIdx)
 					}
 				}
-				if (numericCols.length !== 1) continue
-				const numColIdx = numericCols[0]
-				const numCell = numColIdx === undefined ? undefined : row[numColIdx]
-				if (numColIdx === undefined || numCell === undefined) continue
-				const best = { index: -1, tier: -1 }
-				for (let candidateIdx = 0; candidateIdx < numColIdx; candidateIdx += 1) {
+				if (numericCols.length === 0) continue
+				if (numericCols.length === 1) {
+					const numColIdx = numericCols[0]
+					const numCell = numColIdx === undefined ? undefined : row[numColIdx]
+					if (numColIdx === undefined || numCell === undefined) continue
+					const best = { index: -1, tier: -1 }
+					for (let candidateIdx = 0; candidateIdx < numColIdx; candidateIdx += 1) {
+						const candidate = row[candidateIdx]
+						if (candidate === undefined || !matchesDeclarationLabel(candidate.text)) continue
+						const trimmedLabel = candidate.text.trim()
+						const normalizedLabel = normalizeDeclarationLabel(trimmedLabel)
+						const wordCount = normalizedLabel.split(' ').length
+						const hasLower = /\p{Ll}/u.test(trimmedLabel)
+						const isCodeToken =
+							!hasLower &&
+							((/[\d/_-]/u.test(trimmedLabel) && trimmedLabel.length <= 16) ||
+								/^[A-Z]{1,3}$/u.test(trimmedLabel))
+						const tier = isCodeToken
+							? 1
+							: wordCount >= 2 && hasLower
+								? 4
+								: (hasLower && /^[A-Za-z]{2,}(?:'[A-Za-z]+)?$/u.test(trimmedLabel)) ||
+									  wordCount >= 2
+									? 3
+									: 2
+						if (tier >= best.tier) {
+							best.index = candidateIdx
+							best.tier = tier
+						}
+					}
+					if (best.index < 0) continue
+					const labelCell = row[best.index]
+					if (labelCell === undefined) continue
+					const maybeUnit = row[numColIdx + 1]
+					const unitSource =
+						maybeUnit !== undefined && maybeUnit.text.trim().length > 0 ? maybeUnit : undefined
+					pairs.push({
+						form: 'table',
+						labelSource: labelCell,
+						valueSource: numCell,
+						...(unitSource === undefined ? {} : { unitSource }),
+						interrupted: false,
+					})
+					continue
+				}
+				if (isHeader) continue
+				const firstNumCol = numericCols[0]
+				if (firstNumCol === undefined) continue
+				const bestRow = { index: -1, tier: -1 }
+				for (let candidateIdx = 0; candidateIdx < firstNumCol; candidateIdx += 1) {
 					const candidate = row[candidateIdx]
-					if (candidate === undefined || !matchesDeclarationLabel(candidate.text)) continue
+					if (candidate === undefined) continue
 					const trimmedLabel = candidate.text.trim()
+					if (extractDeclarationNumber(trimmedLabel) !== undefined || trimmedLabel.endsWith('.')) {
+						continue
+					}
 					const normalizedLabel = normalizeDeclarationLabel(trimmedLabel)
-					const wordCount = normalizedLabel.split(' ').length
+					const wordCount = normalizedLabel.length === 0 ? 0 : normalizedLabel.split(' ').length
+					const isTableRowLabel =
+						matchesDeclarationLabel(trimmedLabel) ||
+						(normalizedLabel.length > 0 &&
+							/^[a-z][a-z0-9 '_/&(),%-]{0,99}$/u.test(normalizedLabel) &&
+							wordCount <= 12)
+					if (!isTableRowLabel) continue
 					const hasLower = /\p{Ll}/u.test(trimmedLabel)
 					const isCodeToken =
 						!hasLower &&
@@ -665,24 +722,35 @@ export function scanDeclarations(
 							: (hasLower && /^[A-Za-z]{2,}(?:'[A-Za-z]+)?$/u.test(trimmedLabel)) || wordCount >= 2
 								? 3
 								: 2
-					if (tier >= best.tier) {
-						best.index = candidateIdx
-						best.tier = tier
+					if (tier >= bestRow.tier) {
+						bestRow.index = candidateIdx
+						bestRow.tier = tier
 					}
 				}
-				if (best.index < 0) continue
-				const labelCell = row[best.index]
-				if (labelCell === undefined) continue
-				const maybeUnit = row[numColIdx + 1]
-				const unitSource =
-					maybeUnit !== undefined && maybeUnit.text.trim().length > 0 ? maybeUnit : undefined
-				pairs.push({
-					form: 'table',
-					labelSource: labelCell,
-					valueSource: numCell,
-					...(unitSource === undefined ? {} : { unitSource }),
-					interrupted: false,
-				})
+				const rowLabelCell = bestRow.index >= 0 ? row[bestRow.index] : undefined
+				for (const numColIdx of numericCols) {
+					const numCell = row[numColIdx]
+					if (numCell === undefined) continue
+					const headerCandidate = rowLabelCell === undefined ? node.header[numColIdx] : undefined
+					const headerTrimmed = headerCandidate?.text.trim() ?? ''
+					const headerNormalized = normalizeDeclarationLabel(headerTrimmed)
+					const headerValid =
+						headerCandidate !== undefined &&
+						extractDeclarationNumber(headerTrimmed) === undefined &&
+						!headerTrimmed.endsWith('.') &&
+						(matchesDeclarationLabel(headerTrimmed) ||
+							(headerNormalized.length > 0 &&
+								/^[a-z][a-z0-9 '_/&(),%-]{0,99}$/u.test(headerNormalized) &&
+								headerNormalized.split(' ').length <= 12))
+					const labelCell = rowLabelCell ?? (headerValid ? headerCandidate : undefined)
+					if (labelCell === undefined) continue
+					pairs.push({
+						form: 'table',
+						labelSource: labelCell,
+						valueSource: numCell,
+						interrupted: false,
+					})
+				}
 			}
 		} else if (node.structure === 'paragraph' || node.structure === 'entry') {
 			const source = node.structure === 'paragraph' ? node.source : node.content

@@ -52,7 +52,7 @@ describe('scanNumbers — declared digit tokens', () => {
 			{ raw: '123-4567', unreadable: 'undeclared', start: 4, end: 12 },
 		])
 	})
-	it.each(['.', '!', '?', ';', ','])('admits trailing sentence punctuation %s', (mark) => {
+	it.each(['.', '!', '?', ';', ',', ':'])('admits trailing sentence punctuation %s', (mark) => {
 		expect(scanNumbers(`3${mark}`)[0]).toMatchObject({ raw: '3', value: 3, start: 0, end: 1 })
 	})
 	it.each(UNDECLARED_TOKENS)('refuses the whole undeclared token %s', (text) => {
@@ -797,5 +797,44 @@ describe('scanNumbers — declared attached units and signed literals', () => {
 
 		const customUnit = scanNumbers('(500) kPa reading', { units: ['kPa'] })[0]
 		expect(customUnit?.foreign).toBeUndefined()
+	})
+
+	it('reads conjoined scaled money/scaled clauses, 3-decimal percentages/scaled decimals, trailing colons, and comma key-value pairs cleanly without loosening unreadable contracts', () => {
+		expect(
+			scanNumbers('$ 70 million and $ 526 million').map((item) => ({
+				value: item.value,
+				unreadable: item.unreadable,
+				money: item.money,
+				scaled: item.scaled,
+			})),
+		).toEqual([
+			{ value: 70000000, unreadable: undefined, money: true, scaled: true },
+			{ value: 526000000, unreadable: undefined, money: true, scaled: true },
+		])
+		expect(scanNumbers('$ 5.7 billion and $ 8.4 billion').map((i) => i.value)).toEqual([
+			5700000000, 8400000000,
+		])
+		expect(scanNumbers('25.1 million and 36.9 million').map((i) => i.value)).toEqual([
+			25100000, 36900000,
+		])
+		expect(scanNumbers('3 million and 500')[0]?.unreadable).toBe('joined')
+
+		expect(scanNumbers('4.625%')[0]).toMatchObject({ value: 4.625, percent: true })
+		expect(scanNumbers('4.625 %')[0]).toMatchObject({ value: 4.625, percent: true })
+		expect(scanNumbers('4.625 percent')[0]).toMatchObject({ value: 4.625, percent: true })
+		expect(scanNumbers('$ 4.922 billion')[0]).toMatchObject({
+			value: 4922000000,
+			money: true,
+			scaled: true,
+		})
+		expect(scanNumbers('0.125')[0]?.value).toBe(0.125)
+		expect(scanNumbers('200.000')[0]?.unreadable).toBe('grouping')
+		expect(scanNumbers('$ 200.000')[0]?.unreadable).toBe('grouping')
+
+		const periodColon = scanNumbers('Period 31: .')[0]
+		expect(periodColon).toMatchObject({ raw: '31', value: 31 })
+		expect(periodColon?.unreadable).toBeUndefined()
+		expect(scanNumbers('5:30')[0]?.unreadable).toBe('undeclared')
+		expect(scanNumbers('metric_load,691.7').map((item) => item.value)).toEqual([691.7])
 	})
 })

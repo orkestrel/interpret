@@ -2877,4 +2877,72 @@ describe('scanDeclarations (D3)', () => {
 			]),
 		).toEqual([['net mass', 78, 'kg']])
 	})
+
+	it('extracts snake_case labels, pipe-ledgers, bracket-arrows, compact tuples, comma tables, and multi-column bare pipe tables with exact spans', () => {
+		const snakeGfm =
+			'| key | value |\n| --- | --- |\n| metric_flow | 698.7 |\n| metric_rate | 765.6 |'
+		expect(scanDeclarations(snakeGfm).map((item) => [item.form, item.label, item.value])).toEqual([
+			['table', 'metric_flow', 698.7],
+			['table', 'metric_rate', 765.6],
+		])
+
+		const pipeLedger = 'metric_temp :: 307.4 | metric_load :: 637 | metric_mode :: primary'
+		expect(
+			scanDeclarations(pipeLedger).map((item) => ({
+				label: item.label,
+				value: item.value,
+				key: pipeLedger.slice(item.key.start, item.key.end),
+				read: pipeLedger.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{ label: 'metric_temp', value: 307.4, key: 'metric_temp', read: '307.4' },
+			{ label: 'metric_load', value: 637, key: 'metric_load', read: '637' },
+		])
+
+		const bracketArrows = '[metric_load] => 356.9\n[metric_flow] => 335.1\n[metric_mode] => hybrid'
+		expect(
+			scanDeclarations(bracketArrows).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				key: bracketArrows.slice(item.key.start, item.key.end),
+				read: bracketArrows.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{ form: 'inline', label: 'metric_load', value: 356.9, key: 'metric_load', read: '356.9' },
+			{ form: 'inline', label: 'metric_flow', value: 335.1, key: 'metric_flow', read: '335.1' },
+		])
+
+		const compactTuple = 'metric_flow=747.5 ; metric_rate=494.6 ; metric_tier=open'
+		expect(scanDeclarations(compactTuple).map((item) => [item.label, item.value])).toEqual([
+			['metric_flow', 747.5],
+			['metric_rate', 494.6],
+		])
+
+		const commaDoc = 'Document:\nfield,measured\nmetric_load,691.7\nmetric_flow,222.1'
+		expect(scanDeclarations(commaDoc).map((item) => [item.form, item.label, item.value])).toEqual([
+			['table', 'metric_load', 691.7],
+			['table', 'metric_flow', 222.1],
+		])
+
+		const wordedDoc = 'Metric_span was recorded at 84; metric_temp was recorded at 322.2.'
+		expect(scanDeclarations(wordedDoc).map((item) => [item.label, item.value])).toEqual([
+			['metric_span', 84],
+			['metric_temp', 322.2],
+		])
+
+		const multiColPipe = [
+			'in units | col_alpha | col_beta',
+			'2013 | $ 1338 | $ 221',
+			'total ( a ) | $ 15553 | $ 7376',
+		].join('\n')
+		expect(
+			scanDeclarations(multiColPipe).map((item) => [item.form, item.label, item.value]),
+		).toEqual([
+			['table', 'col_alpha', 1338],
+			['table', 'col_beta', 221],
+			['table', 'total ( a )', 15553],
+			['table', 'total ( a )', 7376],
+		])
+	})
 })

@@ -8489,13 +8489,15 @@ export function extendRecipe(base: Recipe, changes: RecipeExtension): Recipe {
  * ```
  */
 export function normalizeDeclarationLabel(text: string): string {
-	return text
+	const stripped = text
 		.toLowerCase()
 		.replace(/\s+/gu, ' ')
 		.trim()
 		.replace(/^(?:[-*•]\s+|\(?[a-z0-9]{1,2}[).]\s+|\[[a-z0-9]{1,2}\]\s*)/u, '')
 		.replace(/[\s:.–—-]+$/u, '')
 		.trim()
+	const bracketMatch = /^\[([a-z][a-z0-9 '_-]{0,60})\]$/u.exec(stripped)
+	return bracketMatch?.[1] === undefined ? stripped : bracketMatch[1].trim()
 }
 
 /**
@@ -8548,7 +8550,7 @@ export function matchesDeclarationLabel(line: string): boolean {
 	const normalized = normalizeDeclarationLabel(trimmed)
 	return (
 		normalized.length > 0 &&
-		/^[a-z][a-z0-9 '/&()-]{0,60}$/u.test(normalized) &&
+		/^[a-z][a-z0-9 '_/&()-]{0,60}$/u.test(normalized) &&
 		normalized.split(' ').length <= 6
 	)
 }

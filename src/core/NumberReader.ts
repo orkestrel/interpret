@@ -256,8 +256,8 @@ export class NumberReader implements NumberReaderInterface {
 				}
 				const kv = (
 					this.#signed
-						? /^([\p{L}][\p{L}_'-]*)([:=])([+-]?(?:\d|\.\d)[^:=]*)$/u
-						: /^([\p{L}][\p{L}_'-]*)([:=])(\d[^:=]*|\.\d[^:=]*)$/u
+						? /^([\p{L}][\p{L}_'-]*)([:=,])([+-]?(?:\d|\.\d)[^:=]*)$/u
+						: /^([\p{L}][\p{L}_'-]*)([:=,])(\d[^:=]*|\.\d[^:=]*)$/u
 				).exec(rawRun)
 				if (kv?.[1] !== undefined && kv[2] !== undefined) {
 					const prefixEnd = index + kv[1].length
@@ -282,9 +282,9 @@ export class NumberReader implements NumberReaderInterface {
 				this.#close > index ? source.slice(start, this.#close) : source.slice(start)
 			const run = /^\S+/.exec(boundedSource)?.[0] ?? ''
 			this.#boundary = Math.max(index + 1, start + run.length)
-			const trimmedInner = run.replace(/[)\]]+[.,!?;]*$/, '')
+			const trimmedInner = run.replace(/[)\]]+[.,!?;:]*$/, '')
 			const stripClosers = this.#close === 0 && !/[([)\]]/.test(trimmedInner)
-			const punctEndMatch = /[.,!?;]+$/.exec(run)
+			const punctEndMatch = /[.,!?;:]+$/.exec(run)
 			const afterPunctEnd =
 				punctEndMatch === null ? run.length : run.length - punctEndMatch[0].length
 			const cleanedEndOffset = this.#cleanedEndOffset(run, start, afterPunctEnd, stripClosers)
@@ -398,7 +398,6 @@ export class NumberReader implements NumberReaderInterface {
 			!READER_SHAPES.admitted.test(source.slice(index, start + digits.length))
 		)
 			token.mark({ unreadable: 'undeclared' })
-		if (/^\d{1,3}\.\d{3}$/.test(digits)) token.mark({ unreadable: 'grouping' })
 		const percent = /^\s?%/.exec(source.slice(token.marks.end))
 		if (percent !== null) {
 			const afterPercentIdx = token.marks.end + percent[0].length
@@ -406,7 +405,7 @@ export class NumberReader implements NumberReaderInterface {
 			if (
 				afterPercentIdx === source.length ||
 				/\s/.test(nextChar) ||
-				/^[.,!?;]+(?=\s|$|\)|\])/.test(source.slice(afterPercentIdx)) ||
+				/^[.,!?;:]+(?=\s|$|\)|\])/.test(source.slice(afterPercentIdx)) ||
 				(this.#close > 0 && afterPercentIdx === this.#close) ||
 				this.#matchedClose.has(afterPercentIdx)
 			) {
@@ -777,6 +776,15 @@ export class NumberReader implements NumberReaderInterface {
 		if (this.#cursor - 1 > index) {
 			token.mark({ end: raw[this.#cursor - 1]?.marks.end ?? token.marks.end })
 		}
+		if (
+			token.marks.unreadable === undefined &&
+			token.marks.word !== true &&
+			token.marks.percent !== true &&
+			token.marks.scaled !== true &&
+			/^[1-9]\d{0,2}\.\d{3}$/.test(token.raw)
+		) {
+			token.mark({ unreadable: 'grouping' })
+		}
 		return this.#cursor
 	}
 
@@ -830,7 +838,29 @@ export class NumberReader implements NumberReaderInterface {
 			token.marks.scaled === true &&
 			raw[this.#cursor + 1]?.form === 'number'
 		) {
-			token.mark({ unreadable: 'joined' })
+			const followNum = raw[this.#cursor + 1]
+			const followAfter = raw[this.#cursor + 2]
+			const followAfterWord = followAfter?.form === 'word' ? followAfter.lower : ''
+			const followHasScale =
+				followAfterWord !== '' &&
+				(this.#own(READER_SCALES.digit, followAfterWord) !== undefined ||
+					READER_WORDS.dollars.has(followAfterWord) ||
+					followAfterWord === 'percent' ||
+					followAfterWord === 'pct' ||
+					followAfterWord === 'percentage' ||
+					followAfterWord === 'm' ||
+					followAfterWord === 'mm' ||
+					followAfterWord === 'b')
+			if (
+				followNum !== undefined &&
+				followNum.marks.money !== true &&
+				followNum.marks.percent !== true &&
+				followNum.marks.scaled !== true &&
+				!followNum.raw.includes('.') &&
+				!followHasScale
+			) {
+				token.mark({ unreadable: 'joined' })
+			}
 			return false
 		} else return false
 		return true
