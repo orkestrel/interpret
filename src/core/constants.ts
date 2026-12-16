@@ -1599,8 +1599,8 @@ export const INTERPRET_ERROR_CODES: readonly InterpretErrorCode[] = Object.freez
  */
 export const READER_SHAPES = Object.freeze({
 	admitted:
-		/^(?:(?:(?:us\$|usd|\$)\s?)?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:%|k|mil|mill|million|thousand|grand|ish)?|(?:us\$|usd|\$)\s?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:m|mm|b|bn))$/i,
-	currency: /(?:us\$|c\$|a\$|usd\s?(?=\.?\d)|\$|\u20ac|\u00a3|\u00a5)\s?(?=\.?\d)/iy,
+		/^(?:(?:(?:us\$|usd|\$)[ \t]*)?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:%|k|mil|mill|million|thousand|grand|ish)?|(?:us\$|usd|\$)[ \t]*(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:m|mm|b|bn))$/i,
+	currency: /(?:us\$|c\$|a\$|usd[ \t]*(?=\.?\d)|\$|\u20ac|\u00a3|\u00a5)[ \t]*(?=\.?\d)/iy,
 	digit: /\d+(?:,\d+)*(?:\.\d+)?|\.\d+/y,
 	word: /[a-z]+(?:'[a-z]+)*/iy,
 })
@@ -2339,4 +2339,4 @@ export const DECLARATION_PUNCTUATED_PATTERN =
 
 /** Matches natural-language worded declaration clause prefixes preceding a numeric reading. */
 export const DECLARATION_WORDED_PATTERN =
-	/((?:[A-Za-z][A-Za-z0-9'_]*\s+){0,7}?[A-Za-z][A-Za-z0-9'_]*)\s+(?:stands at|stand at|registers at|registered at|came to|comes to|(?:(?:is|are|was|were)\s+)?(?:recorded|entered|listed|shown|noted|filed|logged)\s+(?:as|at)|(?:(?:is|are|was|were)\s+)?(?:measured|reported|set)\s+at|is|are|was|were|reads|read|totals|totaled|reached|equals|at|of)\s+$/iu
+	/((?:[A-Za-z][A-Za-z0-9'_]*\s+){0,7}?[A-Za-z][A-Za-z0-9'_]*)\s+(?:stands at|stand at|registers at|registered at|came to|comes to|(?:(?:is|are|was|were)\s+)?(?:recorded|entered|listed|shown|noted|filed|logged)\s+(?:as|at)|(?:(?:is|are|was|were)\s+)?(?:measured|reported|set)\s+at|is|are|was|were|reads|read|marks|marked|shows|posts|posted|totals|totaled|reached|equals|at|of)\s+$/iu

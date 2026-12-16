@@ -3143,5 +3143,89 @@ describe('scanDeclarations (D3)', () => {
 		for (const sample of ['8 cents', '2021 euro', '2022 gbp']) {
 			expect(scanNumbers(sample, { signed: true })[0]?.unreadable).toBe('foreign currency')
 		}
+
+		const quotedCsvText = [
+			'"Slot","1 unit","2 units"',
+			'"Alpha","12","24"',
+			'"Beta","15","30"',
+		].join('\n')
+		expect(
+			scanDeclarations(quotedCsvText).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				key: quotedCsvText.slice(item.key.start, item.key.end),
+				read: quotedCsvText.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{ form: 'table', label: 'alpha', value: 12, key: 'Alpha', read: '12' },
+			{ form: 'table', label: 'alpha', value: 24, key: 'Alpha', read: '24' },
+			{ form: 'table', label: 'beta', value: 15, key: 'Beta', read: '15' },
+			{ form: 'table', label: 'beta', value: 30, key: 'Beta', read: '30' },
+		])
+
+		const emptyCornerPipeText = [
+			' |  | Cycle | ',
+			' | 2019 | 2018 | 2017',
+			'Section: |  |  | ',
+			'Metric A | $  27 | $  5,228 | $ 100',
+		].join('\n')
+		expect(
+			scanDeclarations(emptyCornerPipeText).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				money: item.reading.money,
+				read: emptyCornerPipeText.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{ form: 'table', label: 'cycle', value: 2018, money: undefined, read: '2018' },
+			{ form: 'table', label: 'metric a', value: 27, money: true, read: '$  27' },
+			{ form: 'table', label: 'metric a', value: 5228, money: true, read: '$  5,228' },
+			{ form: 'table', label: 'metric a', value: 100, money: true, read: '$ 100' },
+		])
+
+		const indexedWorksheetText = [
+			'Total output',
+			'',
+			'(a) Primary load',
+			'',
+			'(b) Backup load',
+			'',
+			'Measured across the standard baseline window.',
+			'',
+			'120 kg',
+			'',
+			'45 kg',
+			'',
+			'165 kg',
+			'Metric key: 99',
+		].join('\n')
+		expect(scanDeclarations(indexedWorksheetText, { units: ['kg'] })).toMatchObject([
+			{ form: 'inline', label: 'metric key', value: 99, interrupted: false },
+		])
+		expect(
+			scanDeclarations(indexedWorksheetText, { units: ['kg'], interrupted: true }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				interrupted: item.interrupted,
+			})),
+		).toEqual([
+			{ form: 'stacked', label: 'total output', value: 120, unit: 'kg', interrupted: true },
+			{ form: 'stacked', label: 'primary load', value: 45, unit: 'kg', interrupted: true },
+			{ form: 'stacked', label: 'backup load', value: 165, unit: 'kg', interrupted: true },
+			{ form: 'inline', label: 'metric key', value: 99, unit: undefined, interrupted: false },
+		])
+
+		const wordedText = 'The metric load marks 4558 square meters'
+		expect(scanDeclarations(wordedText)).toMatchObject([
+			{
+				form: 'inline',
+				label: 'the metric load',
+				value: 4558,
+			},
+		])
 	})
 })

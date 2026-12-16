@@ -836,5 +836,31 @@ describe('scanNumbers — declared attached units and signed literals', () => {
 		expect(periodColon?.unreadable).toBeUndefined()
 		expect(scanNumbers('5:30')[0]?.unreadable).toBe('undeclared')
 		expect(scanNumbers('metric_load,691.7').map((item) => item.value)).toEqual([691.7])
+
+		expect(scanNumbers('$  27')[0]).toMatchObject({
+			raw: '$  27',
+			value: 27,
+			money: true,
+			dimension: 'currency',
+			start: 0,
+			end: 5,
+		})
+		expect(scanNumbers('$  5,228')[0]).toMatchObject({
+			raw: '$  5,228',
+			value: 5228,
+			money: true,
+			dimension: 'currency',
+			start: 0,
+			end: 8,
+		})
+		const newlineSplit = scanNumbers('$\n27')
+		expect(newlineSplit).toHaveLength(1)
+		expect(newlineSplit[0]).toMatchObject({
+			raw: '27',
+			value: 27,
+			start: 2,
+			end: 4,
+		})
+		expect(newlineSplit[0]?.money).toBeUndefined()
 	})
 })
