@@ -25,6 +25,7 @@ import {
 	documentDeclarationContract,
 	documentDeclarationsContract,
 	matchesCleanSubject,
+	matchesDeclarationLabel,
 	NARRATOR_REGISTERS,
 	NUMBER_REFUSAL_LIMIT,
 	quantityBoundShape,
@@ -3226,6 +3227,155 @@ describe('scanDeclarations (D3)', () => {
 				label: 'the metric load',
 				value: 4558,
 			},
+		])
+
+		const reversedPipeText = [
+			'42 hours | Active cycle time',
+			'180 USD | Base unit fee.',
+			'95 USD | Revised unit',
+			'fee',
+		].join('\n')
+		expect(
+			scanDeclarations(reversedPipeText, { units: ['hour'] }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				key: reversedPipeText.slice(item.key.start, item.key.end),
+				read: reversedPipeText.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{
+				form: 'table',
+				label: 'active cycle time',
+				value: 42,
+				unit: 'hour',
+				key: 'Active cycle time',
+				read: '42',
+			},
+			{
+				form: 'table',
+				label: 'base unit fee',
+				value: 180,
+				unit: undefined,
+				key: 'Base unit fee',
+				read: '180 USD',
+			},
+			{
+				form: 'table',
+				label: 'revised unit fee',
+				value: 95,
+				unit: undefined,
+				key: 'Revised unit\nfee',
+				read: '95 USD',
+			},
+		])
+
+		expect(scanDeclarations('Year | Event\n2019 | Launch\n2020 | Expansion')).toEqual([])
+		expect(scanDeclarations('No. | Name\n1 | Alpha\n2 | Beta')).toEqual([])
+		expect(scanDeclarations('| # | Name |\n| --- | --- |\n| 1 | Alpha |\n| 2 | Beta |')).toEqual([])
+
+		const rotatedSuffixText = [
+			'5891 square meters :: Listed worksite area.',
+			'57 decibels :: Listed peak noise; 7 hours (Listed shift hours).',
+			'Shipped 5 boxes (standard pack)',
+			'100 USD (in millions)',
+		].join('\n')
+		expect(
+			scanInlineDeclarations(rotatedSuffixText, { units: ['hour'] }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+				span: rotatedSuffixText.slice(item.span.start, item.span.end),
+				key: rotatedSuffixText.slice(item.key.start, item.key.end),
+				read: rotatedSuffixText.slice(item.reading.start, item.reading.end),
+			})),
+		).toEqual([
+			{
+				form: 'rotated',
+				label: 'listed worksite area',
+				value: 5891,
+				unit: undefined,
+				span: '5891 square meters :: Listed worksite area',
+				key: 'Listed worksite area',
+				read: '5891',
+			},
+			{
+				form: 'rotated',
+				label: 'listed peak noise',
+				value: 57,
+				unit: undefined,
+				span: '57 decibels :: Listed peak noise',
+				key: 'Listed peak noise',
+				read: '57',
+			},
+			{
+				form: 'rotated',
+				label: 'listed shift hours',
+				value: 7,
+				unit: 'hour',
+				span: '7 hours (Listed shift hours)',
+				key: 'Listed shift hours',
+				read: '7',
+			},
+		])
+
+		const hyphenYearPipe = [
+			'in thousands | as of june 2015',
+			'2016 | $ 400',
+			'- remainder | 900',
+			'total | $ 1300',
+		].join('\n')
+		expect(
+			scanDeclarations(hyphenYearPipe).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+			})),
+		).toEqual([
+			{ form: 'table', label: 'as of june 2015', value: 400 },
+			{ form: 'table', label: 'remainder', value: 900 },
+			{ form: 'table', label: 'total', value: 1300 },
+		])
+
+		const headerlessYearPipe = ['2009 | $ 19766', '2010 | 18182', '2014 2013 | 19184'].join('\n')
+		expect(
+			scanDeclarations(headerlessYearPipe).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+			})),
+		).toEqual([
+			{ form: 'table', label: '2009', value: 19766 },
+			{ form: 'table', label: '2010', value: 18182 },
+			{ form: 'table', label: '2014 2013', value: 19184 },
+		])
+		expect(matchesDeclarationLabel('2009')).toBe(false)
+
+		const wrappedStackText = [
+			'Code',
+			'Index',
+			'(a) Measured vessel',
+			'temperature',
+			'(b) Measured vessel mass',
+			'Routine inspection note recorded across the baseline window.',
+			'101',
+			'202',
+			'8.5 C',
+			'400 kg',
+		].join('\n')
+		expect(
+			scanDeclarations(wrappedStackText, { units: ['kg'], interrupted: true }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+			})),
+		).toEqual([
+			{ form: 'stacked', label: 'code', value: 101 },
+			{ form: 'stacked', label: 'index', value: 202 },
+			{ form: 'stacked', label: 'measured vessel temperature', value: 8.5 },
+			{ form: 'stacked', label: 'measured vessel mass', value: 400 },
 		])
 	})
 })

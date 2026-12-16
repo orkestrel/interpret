@@ -436,7 +436,9 @@ export function scanInlineDeclarations(
 		for (const clause of splitDeclarationClauses(lineText, lineStart)) {
 			const entries = scanNumbers(clause.text, options)
 			const prev = { offset: 0 }
-			for (const entry of entries) {
+			for (let entryIdx = 0; entryIdx < entries.length; entryIdx += 1) {
+				const entry = entries[entryIdx]
+				if (entry === undefined || entry.start < prev.offset) continue
 				const sliceFrom = Math.min(prev.offset, entry.start)
 				const trailing =
 					entry.foreign === undefined
@@ -471,7 +473,74 @@ export function scanInlineDeclarations(
 				const punctuated = DECLARATION_PUNCTUATED_PATTERN.exec(prefix)
 				const worded = punctuated === null ? DECLARATION_WORDED_PATTERN.exec(prefix) : null
 				const rawLabel = punctuated?.[1] ?? punctuated?.[2] ?? worded?.[1]
-				if (rawLabel === undefined) continue
+				if (rawLabel === undefined) {
+					const suffix = clause.text.slice(entry.end)
+					const colonMatch =
+						/^(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*::[ \t]*([A-Za-z][A-Za-z0-9'_ -]{0,60}?)(?=[ \t]*[,.;]|[ \t]+(?:[+-]?[$€£¥]?\d[\d,]*(?:\.\d+)?(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*(?:::|\())|[ \t]*$)/u.exec(
+							suffix,
+						)
+					const parenMatch =
+						colonMatch === null && /^[\s,;:-]*$/u.test(prefix)
+							? /^(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*\(\s*([A-Za-z][A-Za-z0-9'_ -]{0,60}?)\s*\)(?=[ \t]*[,.;]|[ \t]+(?:[+-]?[$€£¥]?\d)|[ \t]*$)/u.exec(
+									suffix,
+								)
+							: null
+					const rawColonLabel = colonMatch?.[1]?.trim()
+					const rawParenLabel = parenMatch?.[1]?.trim()
+					const isValidColon = rawColonLabel !== undefined && matchesDeclarationLabel(rawColonLabel)
+					const isValidParen =
+						!isValidColon &&
+						rawParenLabel !== undefined &&
+						matchesDeclarationLabel(rawParenLabel) &&
+						normalizeDeclarationLabel(rawParenLabel).split(' ').length >= 2 &&
+						!/^(?:in|of|per|as|for|to|at|by|on|from|with|see|or|and|not|no|approx|approximately|about|around|est|estimated|unaudited|audited|restated|adjusted)\b/iu.test(
+							rawParenLabel,
+						)
+					const matchedRawLabel = isValidColon
+						? rawColonLabel
+						: isValidParen
+							? rawParenLabel
+							: undefined
+					const activeMatch = isValidColon ? colonMatch : isValidParen ? parenMatch : null
+					if (matchedRawLabel !== undefined && activeMatch !== null) {
+						const label = normalizeDeclarationLabel(matchedRawLabel)
+						if (label.length > 0) {
+							const delimIdx = isValidColon
+								? activeMatch[0].indexOf('::') + 2
+								: activeMatch[0].indexOf('(') + 1
+							const relLabelOffset = suffix.indexOf(matchedRawLabel, Math.max(0, delimIdx))
+							const keyStart = clause.start + entry.end + relLabelOffset
+							const matchEndOffset = entry.end + activeMatch[0].length
+							prev.offset = Math.max(prev.offset, matchEndOffset)
+							const reading: ReadNumber = Object.freeze({
+								...entry,
+								start: clause.start + entry.start,
+								end: clause.start + entry.end,
+							})
+							const rotatedForm: DeclarationForm = 'rotated'
+							results.push(
+								Object.freeze({
+									form: rotatedForm,
+									label,
+									value: entry.value,
+									...(entry.unit === undefined ? {} : { unit: entry.unit }),
+									...(entry.dimension === undefined ? {} : { dimension: entry.dimension }),
+									interrupted: false,
+									span: Object.freeze({
+										start: clause.start + entry.start,
+										end: clause.start + matchEndOffset,
+									}),
+									key: Object.freeze({
+										start: keyStart,
+										end: keyStart + matchedRawLabel.length,
+									}),
+									reading,
+								}),
+							)
+						}
+					}
+					continue
+				}
 				const label = normalizeDeclarationLabel(rawLabel)
 				if (label.length === 0) continue
 				const matchStart = punctuated !== null ? punctuated.index : (worded?.index ?? 0)
@@ -621,6 +690,50 @@ export function scanDeclarations(
 				}
 			}
 		} else if (node.structure === 'table') {
+			const headerNums =
+				node.header[0] !== undefined
+					? scanNumbers(node.header[0].text, resolved.numbers).filter(
+							(item) =>
+								item.value !== undefined &&
+								item.unreadable === undefined &&
+								item.foreign === undefined,
+						)
+					: []
+			const headerFirstEcho =
+				headerNums.length === 2 &&
+				headerNums[0] !== undefined &&
+				headerNums[1] !== undefined &&
+				headerNums[0].value === headerNums[1].value &&
+				(node.header[0]?.text.slice(headerNums[0].end).trim().startsWith('(') ?? false)
+			const headerFirstEntry =
+				headerNums.length === 1 ? headerNums[0] : headerFirstEcho ? headerNums[0] : undefined
+			const headerFirstPost =
+				headerFirstEntry !== undefined && node.header[0] !== undefined
+					? node.header[0].text.slice(
+							headerFirstEcho && headerNums[1] !== undefined
+								? headerNums[1].end
+								: headerFirstEntry.end,
+						)
+					: ''
+			const headerFirstNumeric =
+				headerFirstEntry !== undefined &&
+				node.header[0] !== undefined &&
+				/^[([\s]*$/u.test(node.header[0].text.slice(0, headerFirstEntry.start)) &&
+				!/[.?!]\s+\S/u.test(headerFirstPost) &&
+				headerFirstPost.trim().split(/\s+/).filter(Boolean).length <= 3 &&
+				node.header.slice(1).every((cell) => {
+					const nums = scanNumbers(cell.text, resolved.numbers).filter(
+						(item) =>
+							item.value !== undefined &&
+							item.unreadable === undefined &&
+							item.foreign === undefined,
+					)
+					return nums.length !== 1
+				})
+			const headerFirstIsValueWord =
+				/^(?:value|amount|reading|metric|measure|quantity|total|cost|price|rate|score|count|figure|number|result|output|input|size|weight|duration|distance|capacity|balance|limit|budget|deposit|revenue|term|fee|tax|yield)$/iu.test(
+					normalizeDeclarationLabel(node.header[0]?.text ?? ''),
+				)
 			const tableRows = [node.header, ...node.rows]
 			for (let rowIndex = 0; rowIndex < tableRows.length; rowIndex += 1) {
 				const row = tableRows[rowIndex]
@@ -659,6 +772,87 @@ export function scanDeclarations(
 					}
 				}
 				if (numericCols.length === 0) {
+					const firstCell = row[0]
+					if (firstCell !== undefined) {
+						const firstNums = scanNumbers(firstCell.text, resolved.numbers).filter(
+							(item) =>
+								item.value !== undefined &&
+								item.unreadable === undefined &&
+								item.foreign === undefined,
+						)
+						const firstEcho =
+							firstNums.length === 2 &&
+							firstNums[0] !== undefined &&
+							firstNums[1] !== undefined &&
+							firstNums[0].value === firstNums[1].value &&
+							firstCell.text.slice(firstNums[0].end).trim().startsWith('(')
+						const onlyFirst =
+							firstNums.length === 1 ? firstNums[0] : firstEcho ? firstNums[0] : undefined
+						const preFirst = onlyFirst !== undefined ? firstCell.text.slice(0, onlyFirst.start) : ''
+						const postFirst =
+							onlyFirst !== undefined
+								? firstCell.text.slice(
+										firstEcho && firstNums[1] !== undefined ? firstNums[1].end : onlyFirst.end,
+									)
+								: ''
+						const cleanFirst =
+							onlyFirst !== undefined &&
+							/^[([\s]*$/u.test(preFirst) &&
+							!/[.?!]\s+\S/u.test(postFirst) &&
+							postFirst.trim().split(/\s+/).filter(Boolean).length <= 3
+						const allowReversed =
+							cleanFirst &&
+							onlyFirst !== undefined &&
+							(isHeader ||
+								headerFirstNumeric ||
+								headerFirstIsValueWord ||
+								onlyFirst.unit !== undefined ||
+								/^\s*[$€£¥]/u.test(firstCell.text) ||
+								postFirst.trim().length > 0)
+						if (allowReversed && onlyFirst !== undefined) {
+							const bestReversed = { index: -1, tier: -1 }
+							for (let candidateIdx = 1; candidateIdx < row.length; candidateIdx += 1) {
+								const candidate = row[candidateIdx]
+								if (candidate === undefined) continue
+								const trimmedCandidate = candidate.text.trim()
+								if (/[.?!]\s+\S/u.test(trimmedCandidate)) continue
+								const noDot = trimmedCandidate.replace(/\.$/u, '')
+								if (!matchesDeclarationLabel(noDot)) continue
+								const normalizedLabel = normalizeDeclarationLabel(noDot)
+								const wordCount = normalizedLabel.split(' ').length
+								const hasLower = /\p{Ll}/u.test(noDot)
+								const isCodeToken =
+									!hasLower &&
+									((/[\d/_-]/u.test(noDot) && noDot.length <= 16) || /^[A-Z]{1,3}$/u.test(noDot))
+								const tier = isCodeToken
+									? 1
+									: wordCount >= 2 && hasLower
+										? 4
+										: (hasLower && /^[A-Za-z]{2,}(?:'[A-Za-z]+)?$/u.test(noDot)) || wordCount >= 2
+											? 3
+											: 2
+								if (tier >= bestReversed.tier) {
+									bestReversed.index = candidateIdx
+									bestReversed.tier = tier
+								}
+							}
+							const revLabelCell = bestReversed.index >= 1 ? row[bestReversed.index] : undefined
+							if (revLabelCell !== undefined) {
+								const trimmedRaw = revLabelCell.text.trimEnd()
+								const cleanLabelSource = trimmedRaw.endsWith('.')
+									? sliceSource(revLabelCell, 0, trimmedRaw.length - 1)
+									: revLabelCell
+								pairs.push({
+									form: 'table',
+									labelSource: cleanLabelSource,
+									valueSource: firstCell,
+									entry: onlyFirst,
+									interrupted: false,
+								})
+								continue
+							}
+						}
+					}
 					for (let cellIdx = 0; cellIdx < row.length; cellIdx += 1) {
 						const cell = row[cellIdx]
 						if (cell === undefined || cell.text.trim().length === 0) continue
@@ -706,8 +900,32 @@ export function scanDeclarations(
 							best.tier = tier
 						}
 					}
-					if (best.index < 0) continue
-					const labelCell = row[best.index]
+					const headerFallback = !isHeader ? node.header[numColIdx] : undefined
+					const headerFallbackTrimmed = headerFallback?.text.trim() ?? ''
+					const headerFallbackNormalized = normalizeDeclarationLabel(headerFallbackTrimmed)
+					const headerFallbackValid =
+						headerFallback !== undefined &&
+						extractDeclarationNumber(headerFallbackTrimmed) === undefined &&
+						!headerFallbackTrimmed.endsWith('.') &&
+						(matchesDeclarationLabel(headerFallbackTrimmed) ||
+							(headerFallbackNormalized.length > 0 &&
+								/^[a-z][a-z0-9 '_/&(),%$-]{0,99}$/u.test(headerFallbackNormalized) &&
+								headerFallbackNormalized.split(' ').length <= 12))
+					const yearFallbackCell =
+						best.index < 0 && !headerFallbackValid && numColIdx >= 1 ? row[0] : undefined
+					const yearFallbackValid =
+						yearFallbackCell !== undefined &&
+						/^(?:19|20)\d{2}(?:(?:\s*[-–—/]\s*|\s+)(?:19|20)\d{2})?$/u.test(
+							yearFallbackCell.text.trim(),
+						)
+					const labelCell =
+						best.index >= 0
+							? row[best.index]
+							: headerFallbackValid
+								? headerFallback
+								: yearFallbackValid
+									? yearFallbackCell
+									: undefined
 					if (labelCell === undefined) continue
 					const maybeUnit = row[numColIdx + 1]
 					const unitSource =
