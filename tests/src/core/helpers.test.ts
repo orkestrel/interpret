@@ -135,6 +135,7 @@ import {
 	findDeclarationColumn,
 	matchesDeclarationLabel,
 	maskStrikethrough,
+	maskTableFootnotes,
 	normalizeDeclarationLabel,
 	resolveDeclarationScanOptions,
 	resolveInterpretLayoutOptions,
@@ -5791,6 +5792,12 @@ describe('layout option resolvers and declaration helpers (D3)', () => {
 		expect(maskStrikethrough('Spaced ~~ 100 ~~ stays')).toBe('Spaced ~~ 100 ~~ stays')
 	})
 
+	it('masks table footnote markers with equal-length spaces without touching brackets or exponents', () => {
+		expect(maskTableFootnotes('308.4 [^1]')).toBe('308.4     ')
+		expect(maskTableFootnotes('~~100~~ [^ab]')).toBe('             ')
+		expect(maskTableFootnotes('Value [1] + x^2')).toBe('Value [1] + x^2')
+	})
+
 	it('resolves table column headers only on unambiguous multi-column matches', () => {
 		const header = [
 			{ text: 'Crop', segments: [] },
@@ -5853,6 +5860,149 @@ describe('layout option resolvers and declaration helpers (D3)', () => {
 				row,
 				1,
 				[1, 2],
+			),
+		).toBeUndefined()
+
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Item', segments: [] },
+					{ text: 'Relative weight Oct. 2026', segments: [] },
+					{ text: 'Percent change Nov. 2025- Nov. 2026', segments: [] },
+					{ text: 'U.S. Avg. Index', segments: [] },
+					{ text: 'Est.', segments: [] },
+				],
+				[
+					{ text: 'Core', segments: [] },
+					{ text: '10', segments: [] },
+					{ text: '20', segments: [] },
+					{ text: '30', segments: [] },
+					{ text: '40', segments: [] },
+				],
+				1,
+				[],
+			)?.text,
+		).toBe('Relative weight Oct. 2026')
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Item', segments: [] },
+					{ text: 'Relative weight Oct. 2026', segments: [] },
+					{ text: 'Percent change Nov. 2025- Nov. 2026', segments: [] },
+					{ text: 'U.S. Avg. Index', segments: [] },
+					{ text: 'Est.', segments: [] },
+				],
+				[
+					{ text: 'Core', segments: [] },
+					{ text: '10', segments: [] },
+					{ text: '20', segments: [] },
+					{ text: '30', segments: [] },
+					{ text: '40', segments: [] },
+				],
+				2,
+				[],
+			)?.text,
+		).toBe('Percent change Nov. 2025- Nov. 2026')
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Item', segments: [] },
+					{ text: 'U.S. Avg. Index', segments: [] },
+					{ text: 'Est.', segments: [] },
+				],
+				row,
+				1,
+				[],
+			)?.text,
+		).toBe('U.S. Avg. Index')
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Item', segments: [] },
+					{ text: 'U.S. Avg. Index', segments: [] },
+					{ text: 'Est.', segments: [] },
+				],
+				row,
+				2,
+				[],
+			)?.text,
+		).toBe('Est.')
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Item', segments: [] },
+					{ text: 'Total value. See note', segments: [] },
+					{ text: 'Total value.', segments: [] },
+					{ text: 'Amount? Check', segments: [] },
+				],
+				[
+					{ text: 'Core', segments: [] },
+					{ text: '10', segments: [] },
+					{ text: '20', segments: [] },
+					{ text: '30', segments: [] },
+				],
+				1,
+				[],
+			),
+		).toBeUndefined()
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Item', segments: [] },
+					{ text: 'Total value. See note', segments: [] },
+					{ text: 'Total value.', segments: [] },
+					{ text: 'Amount? Check', segments: [] },
+				],
+				[
+					{ text: 'Core', segments: [] },
+					{ text: '10', segments: [] },
+					{ text: '20', segments: [] },
+					{ text: '30', segments: [] },
+				],
+				2,
+				[],
+			),
+		).toBeUndefined()
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Item', segments: [] },
+					{ text: 'Total value. See note', segments: [] },
+					{ text: 'Total value.', segments: [] },
+					{ text: 'Amount? Check', segments: [] },
+				],
+				[
+					{ text: 'Core', segments: [] },
+					{ text: '10', segments: [] },
+					{ text: '20', segments: [] },
+					{ text: '30', segments: [] },
+				],
+				3,
+				[],
+			),
+		).toBeUndefined()
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Item', segments: [] },
+					{ text: 'Total (net).', segments: [] },
+					{ text: 'Step 1. See note', segments: [] },
+				],
+				row,
+				1,
+				[],
+			),
+		).toBeUndefined()
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Item', segments: [] },
+					{ text: 'Total (net).', segments: [] },
+					{ text: 'Step 1. See note', segments: [] },
+				],
+				row,
+				2,
+				[],
 			),
 		).toBeUndefined()
 	})

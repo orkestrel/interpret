@@ -1806,6 +1806,13 @@ export const READER_WORDS = Object.freeze({
 			),
 		),
 	),
+	columnAbbreviations: Object.freeze(
+		new Set(
+			'avg pct inc co corp ltd vol fig tab adj seas unadj prev curr med std dev tot ann qtr dept div excl incl misc natl intl govt fed mkt rev ch pt nos'.split(
+				' ',
+			),
+		),
+	),
 	notOneBefore: Object.freeze(
 		new Set('no this that the another which each every any a an my our some only'.split(' ')),
 	),
@@ -2344,3 +2351,6 @@ export const DECLARATION_WORDED_PATTERN =
 /** Matches a normalized year or year-range header with an optional parenthesized qualifier. */
 export const DECLARATION_PERIOD_PATTERN =
 	/^(?:19|20)\d{2}(?:\s*[-–—/]\s*(?:(?:19|20)\d{2}|\d{2}))?(?:\s*\([^()]{1,40}\))?$/u
+
+/** Matches bounded inline Markdown footnote markers (`[^label]`) inside table cells. */
+export const TABLE_FOOTNOTE_PATTERN = /\[\^[^\]\r\n]{1,16}\]/gu

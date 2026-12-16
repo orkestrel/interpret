@@ -3834,6 +3834,24 @@ describe('scanDeclarations — table column headers and period bands', () => {
 			['second', undefined, 30],
 			['second', undefined, 40],
 		])
+
+		const abbrevFootnoteTable = [
+			'| Item | Index Oct. 2026 | Change Nov. 2025- Nov. 2026 |',
+			'| --- | ---: | ---: |',
+			'| Core Index | 308.4 [^1] | 2.7 [^a] |',
+		].join('\n')
+		const abbrevFootnoteDecls = scanDeclarations(abbrevFootnoteTable)
+		expect(
+			abbrevFootnoteDecls.map((entry) => [
+				entry.label,
+				entry.value,
+				abbrevFootnoteTable.slice(entry.reading.start, entry.reading.end),
+				entry.column?.label,
+			]),
+		).toEqual([
+			['core index', 308.4, '308.4', 'index oct. 2026'],
+			['core index', 2.7, '2.7', 'change nov. 2025- nov. 2026'],
+		])
 	})
 
 	it('pins non-scalar deferred cell forms consistently inside table scans', () => {

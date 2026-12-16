@@ -204,6 +204,7 @@ import {
 	NEGATION_PATTERN,
 	PLURAL_RULES,
 	PROSE_LAYOUTS,
+	READER_WORDS,
 	WORD_SLOTS,
 	NUMBER_PATTERN,
 	READBACK_CLAUSE_SCOPE_PATTERN,
@@ -214,6 +215,7 @@ import {
 	REGISTER_LEXICONS,
 	REGISTER_VARIANTS,
 	SENTENCE_END_PATTERN,
+	TABLE_FOOTNOTE_PATTERN,
 	TEXT_BREAK_PATTERN,
 } from './constants.js'
 import { parseDecimalFraction, parseQuantityUnit } from './parsers.js'
@@ -8680,6 +8682,25 @@ export function maskStrikethrough(text: string): string {
 }
 
 /**
+ * Masks GFM strikethrough runs and bounded table footnote markers (`[^label]`) with equal-length
+ * ASCII spaces so numeric scans ignore footnote indices while preserving exact UTF-16 character
+ * offsets.
+ *
+ * @param text - Raw table cell text
+ * @returns Text with strikethrough spans and footnote markers replaced by spaces of identical length
+ *
+ * @example
+ * ```ts
+ * maskTableFootnotes('308.4 [^1]') // '308.4     '
+ * ```
+ */
+export function maskTableFootnotes(text: string): string {
+	return maskStrikethrough(text).replace(TABLE_FOOTNOTE_PATTERN, (match) =>
+		' '.repeat(match.length),
+	)
+}
+
+/**
  * Finds an unambiguous table column header source for a row-labeled cell at `index`.
  *
  * @param header - Header cell sources from a parsed table node
@@ -8723,12 +8744,26 @@ export function findDeclarationColumn(
 	const masked = maskStrikethrough(cell.text).trim()
 	if (masked.length === 0) return undefined
 	const normalized = normalizeDeclarationLabel(masked)
+	const hasSentenceBreak =
+		/[?!]\s+\S/u.test(masked) ||
+		Array.from(masked.matchAll(/(?:^|[^\p{L}])\.(?=\s+\S|$)|(\p{L}+)\.(?=\s+\S|$)/gu)).some(
+			(match) => {
+				const rawToken = match[1]
+				if (rawToken === undefined) return true
+				const token = rawToken.toLowerCase()
+				return (
+					token.length > 1 &&
+					!READER_WORDS.months.has(token) &&
+					!READER_WORDS.abbreviations.has(token) &&
+					!READER_WORDS.columnAbbreviations.has(token)
+				)
+			},
+		)
 	if (
 		normalized.length === 0 ||
 		normalized.length > 100 ||
 		normalized.split(' ').length > 12 ||
-		/[.?!]\s+\S/u.test(masked) ||
-		masked.endsWith('.')
+		hasSentenceBreak
 	) {
 		return undefined
 	}

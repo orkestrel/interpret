@@ -45,6 +45,7 @@ import {
 	findEntityField,
 	findUnclaimedNumbers,
 	maskStrikethrough,
+	maskTableFootnotes,
 	matchesDeclarationLabel,
 	normalizeDeclarationLabel,
 	resolveDeclarationScanOptions,
@@ -782,7 +783,7 @@ export function scanDeclarations(
 			}
 		} else if (node.structure === 'table') {
 			const header0Masked =
-				node.header[0] !== undefined ? maskStrikethrough(node.header[0].text) : ''
+				node.header[0] !== undefined ? maskTableFootnotes(node.header[0].text) : ''
 			const headerNums =
 				node.header[0] !== undefined
 					? scanNumbers(header0Masked, resolved.numbers).filter(
@@ -815,7 +816,7 @@ export function scanDeclarations(
 				!/[.?!]\s+\S/u.test(headerFirstPost) &&
 				headerFirstPost.trim().split(/\s+/).filter(Boolean).length <= 3 &&
 				node.header.slice(1).every((cell) => {
-					const nums = scanNumbers(maskStrikethrough(cell.text), resolved.numbers).filter(
+					const nums = scanNumbers(maskTableFootnotes(cell.text), resolved.numbers).filter(
 						(item) =>
 							item.value !== undefined &&
 							item.unreadable === undefined &&
@@ -831,7 +832,7 @@ export function scanDeclarations(
 			for (let colIdx = 0; colIdx < node.header.length; colIdx += 1) {
 				const hCell = node.header[colIdx]
 				if (hCell === undefined) continue
-				const hMasked = maskStrikethrough(hCell.text)
+				const hMasked = maskTableFootnotes(hCell.text)
 				const hNums = scanNumbers(hMasked, resolved.numbers).filter(
 					(item) =>
 						item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
@@ -877,7 +878,7 @@ export function scanDeclarations(
 				for (let colIdx = 1; colIdx < row.length; colIdx += 1) {
 					const cell = row[colIdx]
 					if (cell === undefined) continue
-					const cellMasked = maskStrikethrough(cell.text)
+					const cellMasked = maskTableFootnotes(cell.text)
 					const cellNums = scanNumbers(cellMasked, resolved.numbers).filter(
 						(item) =>
 							item.value !== undefined &&
@@ -914,7 +915,7 @@ export function scanDeclarations(
 				if (numericCols.length === 0) {
 					const firstCell = row[0]
 					if (firstCell !== undefined) {
-						const firstMasked = maskStrikethrough(firstCell.text)
+						const firstMasked = maskTableFootnotes(firstCell.text)
 						const firstNums = scanNumbers(firstMasked, resolved.numbers).filter(
 							(item) =>
 								item.value !== undefined &&
@@ -1002,7 +1003,7 @@ export function scanDeclarations(
 					for (let cellIdx = 0; cellIdx < row.length; cellIdx += 1) {
 						const cell = row[cellIdx]
 						if (cell === undefined) continue
-						const cellMasked = maskStrikethrough(cell.text)
+						const cellMasked = maskTableFootnotes(cell.text)
 						if (cellMasked.trim().length === 0) continue
 						const nextCell = row[cellIdx + 1]
 						const nextMasked = nextCell !== undefined ? maskStrikethrough(nextCell.text) : ''
@@ -1590,7 +1591,7 @@ export function scanBindings(
 			for (let colIdx = 0; colIdx < node.header.length; colIdx += 1) {
 				const hCell = node.header[colIdx]
 				if (hCell === undefined) continue
-				const hMasked = maskStrikethrough(hCell.text)
+				const hMasked = maskTableFootnotes(hCell.text)
 				const hNums = scanNumbers(hMasked, undefined).filter(
 					(item) =>
 						item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
