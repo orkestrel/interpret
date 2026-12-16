@@ -789,7 +789,7 @@ export function scanDeclarations(
 			const headerFirstNumeric =
 				headerFirstEntry !== undefined &&
 				node.header[0] !== undefined &&
-				/^[([\s]*$/u.test(node.header[0].text.slice(0, headerFirstEntry.start)) &&
+				/^[([\s]*[$€£¥]?[([\s]*$/u.test(node.header[0].text.slice(0, headerFirstEntry.start)) &&
 				!/[.?!]\s+\S/u.test(headerFirstPost) &&
 				headerFirstPost.trim().split(/\s+/).filter(Boolean).length <= 3 &&
 				node.header.slice(1).every((cell) => {
@@ -808,7 +808,14 @@ export function scanDeclarations(
 			const tableRows = [node.header, ...node.rows]
 			for (let rowIndex = 0; rowIndex < tableRows.length; rowIndex += 1) {
 				const row = tableRows[rowIndex]
-				if (row === undefined || row.length < 2) continue
+				if (row === undefined || row.length === 0) continue
+				if (row.length === 1) {
+					const onlyCell = row[0]
+					if (onlyCell !== undefined && onlyCell.text.trim().length > 0) {
+						inlineTargets.push({ source: onlyCell, sliceStart: 0, sliceText: onlyCell.text })
+					}
+					continue
+				}
 				const isHeader = rowIndex === 0
 				const numericCols: number[] = []
 				const cellEntries = new Map<number, ReadNumber>()
@@ -825,7 +832,13 @@ export function scanDeclarations(
 						cellNums.length === 2 &&
 						cellNums[0] !== undefined &&
 						cellNums[1] !== undefined &&
-						cellNums[0].value === cellNums[1].value &&
+						(cellNums[0].value === cellNums[1].value ||
+							(cellNums[0].value !== undefined &&
+								cellNums[1].value !== undefined &&
+								cellNums[0].value < 0 &&
+								cellNums[1].value === -cellNums[0].value &&
+								cellNums[1].value >= 10 &&
+								cell.text.trim().endsWith(')'))) &&
 						cell.text.slice(cellNums[0].end).trim().startsWith('(')
 					const only =
 						cellNums.length === 1 ? cellNums[0] : isRedundantEcho ? cellNums[0] : undefined
@@ -834,7 +847,7 @@ export function scanDeclarations(
 					const postEnd = isRedundantEcho && cellNums[1] !== undefined ? cellNums[1].end : only.end
 					const post = cell.text.slice(postEnd)
 					if (
-						/^[([\s]*$/u.test(pre) &&
+						/^[([\s]*[$€£¥]?[([\s]*$/u.test(pre) &&
 						!/[.?!]\s+\S/u.test(post) &&
 						post.trim().split(/\s+/).filter(Boolean).length <= 3
 					) {
@@ -868,7 +881,7 @@ export function scanDeclarations(
 								: ''
 						const cleanFirst =
 							onlyFirst !== undefined &&
-							/^[([\s]*$/u.test(preFirst) &&
+							/^[([\s]*[$€£¥]?[([\s]*$/u.test(preFirst) &&
 							!/[.?!]\s+\S/u.test(postFirst) &&
 							postFirst.trim().split(/\s+/).filter(Boolean).length <= 3
 						const allowReversed =
@@ -949,10 +962,22 @@ export function scanDeclarations(
 					const best = { index: -1, tier: -1 }
 					for (let candidateIdx = 0; candidateIdx < numColIdx; candidateIdx += 1) {
 						const candidate = row[candidateIdx]
-						if (candidate === undefined || !matchesDeclarationLabel(candidate.text)) continue
+						if (candidate === undefined) continue
 						const trimmedLabel = candidate.text.trim()
+						if (
+							extractDeclarationNumber(trimmedLabel) !== undefined ||
+							trimmedLabel.endsWith('.')
+						) {
+							continue
+						}
 						const normalizedLabel = normalizeDeclarationLabel(trimmedLabel)
-						const wordCount = normalizedLabel.split(' ').length
+						const wordCount = normalizedLabel.length === 0 ? 0 : normalizedLabel.split(' ').length
+						const isTableRowLabel =
+							matchesDeclarationLabel(trimmedLabel) ||
+							(normalizedLabel.length > 0 &&
+								/^\p{L}[\p{L}\p{N} '’_/&(),%$*–—.-]{0,99}$/u.test(normalizedLabel) &&
+								wordCount <= 12)
+						if (!isTableRowLabel) continue
 						const hasLower = /\p{Ll}/u.test(trimmedLabel)
 						const isCodeToken =
 							!hasLower &&
@@ -980,7 +1005,7 @@ export function scanDeclarations(
 						!headerFallbackTrimmed.endsWith('.') &&
 						(matchesDeclarationLabel(headerFallbackTrimmed) ||
 							(headerFallbackNormalized.length > 0 &&
-								/^[a-z][a-z0-9 '_/&(),%$-]{0,99}$/u.test(headerFallbackNormalized) &&
+								/^\p{L}[\p{L}\p{N} '’_/&(),%$*–—.-]{0,99}$/u.test(headerFallbackNormalized) &&
 								headerFallbackNormalized.split(' ').length <= 12))
 					const yearFallbackCell =
 						best.index < 0 && !headerFallbackValid && numColIdx >= 1 ? row[0] : undefined
@@ -1028,7 +1053,7 @@ export function scanDeclarations(
 					const isTableRowLabel =
 						matchesDeclarationLabel(trimmedLabel) ||
 						(normalizedLabel.length > 0 &&
-							/^[a-z][a-z0-9 '_/&(),%$-]{0,99}$/u.test(normalizedLabel) &&
+							/^\p{L}[\p{L}\p{N} '’_/&(),%$*–—.-]{0,99}$/u.test(normalizedLabel) &&
 							wordCount <= 12)
 					if (!isTableRowLabel) continue
 					const hasLower = /\p{Ll}/u.test(trimmedLabel)
@@ -1061,7 +1086,7 @@ export function scanDeclarations(
 						!headerTrimmed.endsWith('.') &&
 						(matchesDeclarationLabel(headerTrimmed) ||
 							(headerNormalized.length > 0 &&
-								/^[a-z][a-z0-9 '_/&(),%$-]{0,99}$/u.test(headerNormalized) &&
+								/^\p{L}[\p{L}\p{N} '’_/&(),%$*–—.-]{0,99}$/u.test(headerNormalized) &&
 								headerNormalized.split(' ').length <= 12))
 					const labelCell = rowLabelCell ?? (headerValid ? headerCandidate : undefined)
 					if (labelCell === undefined) continue

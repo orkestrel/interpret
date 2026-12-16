@@ -3456,5 +3456,95 @@ describe('scanDeclarations (D3)', () => {
 		])
 		expect(scanInlineDeclarations('2019 | Product launch')).toEqual([])
 		expect(scanInlineDeclarations('1 | Alpha')).toEqual([])
+
+		const singleColGfm = [
+			'| Summary Records |',
+			'| --- |',
+			'| Primary score: 696 points |',
+			'| Ratio = 35.2 percent |',
+		].join('\n')
+		expect(
+			scanDeclarations(singleColGfm).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+			})),
+		).toEqual([
+			{ form: 'inline', label: 'primary score', value: 696 },
+			{ form: 'inline', label: 'ratio', value: 35.2 },
+		])
+
+		const unicodeEchoTable = [
+			' | 2021 | 2022',
+			'Staff\u2019s allowance \u2013 base (in units) | -453 ( 453 ) | $ -720 ( 720 )',
+			'Extended multi word baseline category metric label across cells | 105 | -1 ( 1 )',
+		].join('\n')
+		expect(
+			scanDeclarations(unicodeEchoTable, { signed: true }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+			})),
+		).toEqual([
+			{ form: 'table', label: 'staff\u2019s allowance \u2013 base (in units)', value: -453 },
+			{ form: 'table', label: 'staff\u2019s allowance \u2013 base (in units)', value: -720 },
+			{
+				form: 'table',
+				label: 'extended multi word baseline category metric label across cells',
+				value: 105,
+			},
+		])
+
+		const r5MarkdownE2e = [
+			'"Code","Cycle',
+			'span","Notes"',
+			'"Item',
+			'alpha","12","Says ""ok"" here"',
+			'"Item beta","24","Standard"',
+			'',
+			'Field label                    Value      Unit',
+			'Primary',
+			'span                   120        meters',
+			'Secondary span                 85         meters',
+		].join('\n')
+		expect(
+			scanDeclarations(r5MarkdownE2e, { units: ['meter'] }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+				unit: item.unit,
+			})),
+		).toEqual([
+			{ form: 'table', label: 'item alpha', value: 12, unit: undefined },
+			{ form: 'table', label: 'item beta', value: 24, unit: undefined },
+			{ form: 'table', label: 'primary span', value: 120, unit: 'meter' },
+			{ form: 'table', label: 'secondary span', value: 85, unit: 'meter' },
+		])
+
+		const trailingScalarE2e = [
+			'Code',
+			'Index',
+			'Routine note spanning the baseline window.',
+			'Metric A',
+			'Metric B',
+			'Status flag',
+			'101',
+			'202',
+			'50 kg',
+			'75 kg',
+			'yes',
+		].join('\n')
+		expect(
+			scanDeclarations(trailingScalarE2e, { units: ['kg'], interrupted: true }).map((item) => ({
+				form: item.form,
+				label: item.label,
+				value: item.value,
+			})),
+		).toEqual([
+			{ form: 'stacked', label: 'code', value: 101 },
+			{ form: 'stacked', label: 'index', value: 202 },
+			{ form: 'stacked', label: 'metric a', value: 50 },
+			{ form: 'stacked', label: 'metric b', value: 75 },
+		])
 	})
 })

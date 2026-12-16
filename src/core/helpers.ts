@@ -8550,7 +8550,7 @@ export function matchesDeclarationLabel(line: string): boolean {
 	const normalized = normalizeDeclarationLabel(trimmed)
 	return (
 		normalized.length > 0 &&
-		/^[a-z][a-z0-9 '_/&()-]{0,60}$/u.test(normalized) &&
+		/^\p{L}[\p{L}\p{N} '’_/&(),–—-]{0,60}$/u.test(normalized) &&
 		normalized.split(' ').length <= 6
 	)
 }
