@@ -2394,6 +2394,50 @@ describe('scanInlineDeclarations (D3)', () => {
 		])
 	})
 
+	it('rejects bare stopword and cross-reference worded labels while keeping multi-word worded labels intact', () => {
+		expect(
+			scanInlineDeclarations('Summary of budget; see notes 15; defer adjustment until review.'),
+		).toEqual([])
+		expect(
+			scanInlineDeclarations(
+				'It is 42; there are 5; which was 10; see appendix of 12; refer to table at 8.',
+			),
+		).toEqual([])
+		const kept =
+			'The remaining net decrease of $131 million was noted. Peak load stands at 95; metric_span was recorded at 84.'
+		expect(
+			scanInlineDeclarations(kept).map((entry) => ({
+				label: entry.label,
+				value: entry.value,
+				slice: kept.slice(entry.span.start, entry.span.end),
+				keySlice: kept.slice(entry.key.start, entry.key.end),
+				readSlice: kept.slice(entry.reading.start, entry.reading.end),
+			})),
+		).toEqual([
+			{
+				label: 'the remaining net decrease',
+				value: 131_000_000,
+				slice: 'The remaining net decrease of $131 million',
+				keySlice: 'The remaining net decrease',
+				readSlice: '$131 million',
+			},
+			{
+				label: 'peak load',
+				value: 95,
+				slice: 'Peak load stands at 95',
+				keySlice: 'Peak load',
+				readSlice: '95',
+			},
+			{
+				label: 'metric_span',
+				value: 84,
+				slice: 'metric_span was recorded at 84',
+				keySlice: 'metric_span',
+				readSlice: '84',
+			},
+		])
+	})
+
 	it('enforces INTERPRET_TEXT_LIMIT on oversized input', () => {
 		const thrown = captureError(() => {
 			scanInlineDeclarations(' '.repeat(INTERPRET_TEXT_LIMIT + 1))

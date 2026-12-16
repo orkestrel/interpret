@@ -616,6 +616,15 @@ export function scanInlineDeclarations(
 				}
 				const label = normalizeDeclarationLabel(rawLabel)
 				if (label.length === 0) continue
+				if (
+					punctuated === null &&
+					(/^(?:a|an|the|in|of|on|at|to|by|for|from|with|per|as|or|and|nor|but|not|no|if|when|while|where|then|than|that|this|these|those|it|its|there|here|which|who|whom|whose|what|how|see|check|refer|consult|compare)$/u.test(
+						label,
+					) ||
+						/^(?:see|refer\s+to|consult)\s+/u.test(label))
+				) {
+					continue
+				}
 				const matchStart = punctuated !== null ? punctuated.index : (worded?.index ?? 0)
 				const relKeyStart = prefix.indexOf(rawLabel, matchStart)
 				const keyStart = clause.start + sliceFrom + (relKeyStart >= 0 ? relKeyStart : matchStart)
