@@ -943,6 +943,7 @@ export const isDocumentDeclaration: Guard<DocumentDeclaration> = objectOf(
 	{
 		form: isDeclarationForm,
 		label: isString,
+		column: objectOf({ label: isString, key: isTextSpan }),
 		value: isFiniteNumber,
 		unit: isString,
 		dimension: isQuantityDimension,
@@ -951,7 +952,7 @@ export const isDocumentDeclaration: Guard<DocumentDeclaration> = objectOf(
 		key: isTextSpan,
 		reading: isReadNumber,
 	},
-	['unit', 'dimension'],
+	['column', 'unit', 'dimension'],
 )
 
 /**

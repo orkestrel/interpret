@@ -3,20 +3,24 @@ import type { LayoutDocument, LayoutTreeNode, MarkdownSource } from '@orkestrel/
 import type { ReasonResult } from '@orkestrel/reason'
 import type {
 	AccountDefinition,
+	DeclarationColumn,
 	DeclarationForm,
 	DeclarationScanOptions,
+	DocumentBinding,
 	DocumentDeclaration,
 	Entity,
 	EntityCompilation,
 	EntityRule,
+	EntityValue,
 	FamilyResult,
+	InterpretLayoutOptions,
 	NumberScanOptions,
 	ReadNumber,
 	ReadbackOptions,
 	ReadbackResult,
 	Recipe,
 } from './types.js'
-import { holds, isString, pickDefined } from '@orkestrel/contract'
+import { holds, isArray, isString, pickDefined } from '@orkestrel/contract'
 import {
 	isLayoutDocument,
 	parseLayoutProvenance,
@@ -26,6 +30,7 @@ import {
 } from '@orkestrel/markdown'
 import { formatField } from '@orkestrel/reason'
 import {
+	DECLARATION_PERIOD_PATTERN,
 	DECLARATION_PUNCTUATED_PATTERN,
 	DECLARATION_ROTATED_PATTERN,
 	DECLARATION_WORDED_PATTERN,
@@ -36,19 +41,21 @@ import { InterpretError } from './errors.js'
 import {
 	collapseWhitespace,
 	extractDeclarationNumber,
+	findDeclarationColumn,
 	findEntityField,
 	findUnclaimedNumbers,
 	maskStrikethrough,
 	matchesDeclarationLabel,
 	normalizeDeclarationLabel,
 	resolveDeclarationScanOptions,
+	resolveInterpretLayoutOptions,
 	resolveNumberScanOptions,
 	resolveReadbackOptions,
 	scopeNumbers,
 	splitDeclarationClauses,
 } from './helpers.js'
 import { parseQuantityUnit } from './parsers.js'
-import { isRecipe } from './validators.js'
+import { isEntityRule, isRecipe } from './validators.js'
 import { EntityCompiler } from './EntityCompiler.js'
 import { Narrator } from './Narrator.js'
 import { NumberReader } from './NumberReader.js'
@@ -696,11 +703,13 @@ export function scanDeclarations(
 	})
 
 	const results: DocumentDeclaration[] = []
+
 	for (const node of nodes) {
 		const pairs: Array<{
 			readonly form: DeclarationForm
 			readonly labelSource: MarkdownSource
 			readonly valueSource: MarkdownSource
+			readonly columnSource?: MarkdownSource
 			readonly unitSource?: MarkdownSource
 			readonly entry?: ReadNumber
 			readonly interrupted: boolean
@@ -818,10 +827,42 @@ export function scanDeclarations(
 				/^(?:value|amount|reading|metric|measure|quantity|total|cost|price|rate|score|count|figure|number|result|output|input|size|weight|duration|distance|capacity|balance|limit|budget|deposit|revenue|term|fee|tax|yield)$/iu.test(
 					normalizeDeclarationLabel(header0Masked),
 				)
+			const headerNumeric: number[] = []
+			for (let colIdx = 0; colIdx < node.header.length; colIdx += 1) {
+				const hCell = node.header[colIdx]
+				if (hCell === undefined) continue
+				const hMasked = maskStrikethrough(hCell.text)
+				const hNums = scanNumbers(hMasked, resolved.numbers).filter(
+					(item) =>
+						item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
+				)
+				const hOnly = hNums.length === 1 ? hNums[0] : undefined
+				if (hOnly === undefined) continue
+				const hPre = hMasked.slice(0, hOnly.start)
+				const hPost = hMasked.slice(hOnly.end)
+				if (
+					/^[([\s]*[$€£¥]?[([\s]*$/u.test(hPre) &&
+					!/[.?!]\s+\S/u.test(hPost) &&
+					hPost.trim().split(/\s+/).filter(Boolean).length <= 3
+				) {
+					headerNumeric.push(colIdx)
+				}
+			}
+			const periodBandRowIndex = node.rows.findIndex((bodyRow) => {
+				const nonEmpty = bodyRow
+					.slice(1)
+					.map((c) => maskStrikethrough(c.text).trim())
+					.filter((t) => t.length > 0)
+				return (
+					nonEmpty.length >= 2 &&
+					nonEmpty.every((t) => DECLARATION_PERIOD_PATTERN.test(normalizeDeclarationLabel(t)))
+				)
+			})
 			const tableRows = [node.header, ...node.rows]
 			for (let rowIndex = 0; rowIndex < tableRows.length; rowIndex += 1) {
 				const row = tableRows[rowIndex]
 				if (row === undefined || row.length === 0) continue
+				const afterPeriodBand = periodBandRowIndex >= 0 && rowIndex - 1 >= periodBandRowIndex
 				if (row.length === 1) {
 					const onlyCell = row[0]
 					const onlyMasked = onlyCell !== undefined ? maskStrikethrough(onlyCell.text) : ''
@@ -900,7 +941,12 @@ export function scanDeclarations(
 							/^[([\s]*[$€£¥]?[([\s]*$/u.test(preFirst) &&
 							!/[.?!]\s+\S/u.test(postFirst) &&
 							postFirst.trim().split(/\s+/).filter(Boolean).length <= 3
+						const isPeriodHeaderFirst =
+							isHeader &&
+							row.length >= 3 &&
+							DECLARATION_PERIOD_PATTERN.test(normalizeDeclarationLabel(firstMasked.trim()))
 						const allowReversed =
+							!isPeriodHeaderFirst &&
 							cleanFirst &&
 							onlyFirst !== undefined &&
 							(isHeader ||
@@ -978,6 +1024,15 @@ export function scanDeclarations(
 					const numColIdx = numericCols[0]
 					const numCell = numColIdx === undefined ? undefined : row[numColIdx]
 					if (numColIdx === undefined || numCell === undefined) continue
+					if (
+						isHeader &&
+						row.length >= 3 &&
+						DECLARATION_PERIOD_PATTERN.test(
+							normalizeDeclarationLabel(maskStrikethrough(numCell.text).trim()),
+						)
+					) {
+						continue
+					}
 					const best = { index: -1, tier: -1, struckLabel: false }
 					for (let candidateIdx = 0; candidateIdx < numColIdx; candidateIdx += 1) {
 						const candidate = row[candidateIdx]
@@ -1054,10 +1109,15 @@ export function scanDeclarations(
 							? maybeUnit
 							: undefined
 					const preEntry = cellEntries.get(numColIdx)
+					const columnSource =
+						!isHeader && best.index >= 0 && !best.struckLabel && !afterPeriodBand
+							? findDeclarationColumn(node.header, row, numColIdx, headerNumeric)
+							: undefined
 					pairs.push({
 						form: 'table',
 						labelSource: labelCell,
 						valueSource: numCell,
+						...(columnSource === undefined ? {} : { columnSource }),
 						...(unitSource === undefined ? {} : { unitSource }),
 						...(preEntry === undefined ? {} : { entry: preEntry }),
 						interrupted: false,
@@ -1123,10 +1183,15 @@ export function scanDeclarations(
 					const labelCell = rowLabelCell ?? (headerValid ? headerCandidate : undefined)
 					if (labelCell === undefined) continue
 					const preEntry = cellEntries.get(numColIdx)
+					const columnSource =
+						rowLabelCell !== undefined && !bestRow.struckLabel && !afterPeriodBand
+							? findDeclarationColumn(node.header, row, numColIdx, headerNumeric)
+							: undefined
 					pairs.push({
 						form: 'table',
 						labelSource: labelCell,
 						valueSource: numCell,
+						...(columnSource === undefined ? {} : { columnSource }),
 						...(preEntry === undefined ? {} : { entry: preEntry }),
 						interrupted: false,
 					})
@@ -1206,6 +1271,21 @@ export function scanDeclarations(
 
 			const spanStart = Math.min(keySpan.start, valueFullSpan.start)
 			const spanEnd = Math.max(keySpan.end, valueFullSpan.end, unitFullSpan?.end ?? 0)
+			const colLabel =
+				pair.columnSource === undefined
+					? ''
+					: normalizeDeclarationLabel(maskStrikethrough(pair.columnSource.text))
+			const colSpan =
+				pair.columnSource !== undefined && colLabel.length > 0
+					? projectMarkdownSpan(pair.columnSource, 0, pair.columnSource.text.length)
+					: undefined
+			const column: DeclarationColumn | undefined =
+				colSpan === undefined
+					? undefined
+					: Object.freeze({
+							label: colLabel,
+							key: Object.freeze({ start: colSpan.start, end: colSpan.end }),
+						})
 			const reading: ReadNumber = Object.freeze({
 				...entry,
 				start: readSpan.start,
@@ -1217,6 +1297,7 @@ export function scanDeclarations(
 				Object.freeze({
 					form: pair.form,
 					label,
+					...(column === undefined ? {} : { column }),
 					value: entry.value,
 					...(resolvedUnit === undefined ? {} : { unit: resolvedUnit }),
 					...(resolvedDimension === undefined ? {} : { dimension: resolvedDimension }),
@@ -1296,6 +1377,418 @@ export function scanDeclarations(
 				)
 			}
 		}
+	}
+
+	return Object.freeze(results)
+}
+
+/**
+ * Scans plain text, PDF-extracted text, or a pre-parsed `@orkestrel/markdown` `LayoutDocument` for
+ * schema-declared discrete bindings across stacked blocks, cards, rotated pairs, inline key-value
+ * pairs, and tables while preserving exact raw UTF-16 `span`, `key`, and `match` bounds.
+ *
+ * @param input - Raw document string or pre-parsed `LayoutDocument`
+ * @param rules - Compiled or plain {@link EntityRule} definitions carrying discrete `values`
+ * @param options - Optional layout tab-stop and `interrupted` stacked-block settings
+ * @returns Immutable array of scanned {@link DocumentBinding} entries in structural traversal order
+ * @throws {@link InterpretError} with `OPTIONS` when `input`, `options`, or `rules` collide or are malformed
+ *
+ * @example
+ * ```ts
+ * import { scanBindings } from '@orkestrel/interpret'
+ *
+ * const found = scanBindings('Status: Active', [
+ * 	{
+ * 		entity: 'status',
+ * 		aliases: [],
+ * 		field: 'status',
+ * 		values: [{ value: 'active', aliases: ['on'] }],
+ * 	},
+ * ])
+ * found.map((entry) => [entry.entity, entry.value])
+ * // [['status', 'active']]
+ * ```
+ */
+export function scanBindings(
+	input: string | LayoutDocument,
+	rules: readonly EntityRule[],
+	options?: InterpretLayoutOptions,
+): readonly DocumentBinding[] {
+	if (options !== undefined && typeof options === 'boolean') {
+		throw new InterpretError('OPTIONS', 'Binding scan options must be an object when supplied')
+	}
+	const resolvedOptions = options === undefined ? undefined : resolveInterpretLayoutOptions(options)
+	const tabOpt = resolvedOptions?.tab
+	const allowInterrupted = resolvedOptions?.interrupted ?? false
+	if (!isString(input) && !isLayoutDocument(input)) {
+		throw new InterpretError('OPTIONS', 'Binding scan input must be a string or LayoutDocument')
+	}
+	if (!isArray(rules)) {
+		throw new InterpretError('OPTIONS', 'Binding scan rules must be an array')
+	}
+	const byLabel = new Map<
+		string,
+		{ readonly entity: string; readonly tokens: ReadonlyMap<string, EntityValue['value']> }
+	>()
+	const seenEntities = new Set<string>()
+	for (const rule of rules) {
+		if (!isEntityRule(rule)) {
+			throw new InterpretError(
+				'OPTIONS',
+				'Binding scan rules must contain valid EntityRule entries',
+			)
+		}
+		if (seenEntities.has(rule.entity)) {
+			throw new InterpretError('OPTIONS', `Duplicate binding rule entity "${rule.entity}"`)
+		}
+		seenEntities.add(rule.entity)
+		if (rule.values === undefined || rule.values.length === 0) continue
+		const tokens = new Map<string, EntityValue['value']>()
+		for (const ev of rule.values) {
+			for (const candidate of [String(ev.value), ...ev.aliases]) {
+				const token = candidate.trim().toLowerCase().replace(/\s+/gu, ' ')
+				if (token.length === 0) continue
+				const prior = tokens.get(token)
+				if (prior !== undefined && prior !== ev.value) {
+					throw new InterpretError(
+						'OPTIONS',
+						`Duplicate binding value token "${token}" in rule "${rule.entity}"`,
+					)
+				}
+				tokens.set(token, ev.value)
+			}
+		}
+		if (tokens.size === 0) continue
+		const compiled = { entity: rule.entity, tokens }
+		for (const rawLabel of [rule.entity, ...rule.aliases]) {
+			const normLabel = normalizeDeclarationLabel(rawLabel)
+			if (normLabel.length === 0) continue
+			const existing = byLabel.get(normLabel)
+			if (existing !== undefined && existing.entity !== rule.entity) {
+				throw new InterpretError(
+					'OPTIONS',
+					`Duplicate binding rule label "${normLabel}" across "${existing.entity}" and "${rule.entity}"`,
+				)
+			}
+			byLabel.set(normLabel, compiled)
+		}
+	}
+	if (byLabel.size === 0) return Object.freeze([])
+
+	const document: LayoutDocument = isString(input)
+		? parseLayoutProvenance(input, pickDefined({ tab: tabOpt }))[0]
+		: input
+	const nodes: LayoutTreeNode[] = []
+	walkLayoutNodes(document, (node) => {
+		nodes.push(node)
+	})
+
+	const rawPairs: Array<{
+		readonly form: DeclarationForm
+		readonly rule: {
+			readonly entity: string
+			readonly tokens: ReadonlyMap<string, EntityValue['value']>
+		}
+		readonly labelSource: MarkdownSource
+		readonly valueSource: MarkdownSource
+		readonly interrupted: boolean
+		readonly columnSource?: MarkdownSource
+	}> = []
+
+	for (const node of nodes) {
+		const inlineBlockSources: Array<{
+			readonly source: MarkdownSource
+			readonly sliceStart: number
+			readonly sliceText: string
+		}> = []
+		if (node.structure === 'stacked') {
+			if (node.interrupted && !allowInterrupted) continue
+			for (const entry of node.entries) {
+				const rule = byLabel.get(normalizeDeclarationLabel(maskStrikethrough(entry.label.text)))
+				if (rule !== undefined) {
+					rawPairs.push({
+						form: 'stacked',
+						rule,
+						labelSource: entry.label,
+						valueSource: entry.value,
+						interrupted: node.interrupted,
+					})
+				}
+			}
+		} else if (node.structure === 'card') {
+			const rule = byLabel.get(normalizeDeclarationLabel(maskStrikethrough(node.label.text)))
+			if (rule !== undefined) {
+				rawPairs.push({
+					form: 'card',
+					rule,
+					labelSource: node.label,
+					valueSource: node.value,
+					interrupted: false,
+				})
+			}
+		} else if (node.structure === 'pair') {
+			if (node.direction === 'rotated') {
+				const rule = byLabel.get(normalizeDeclarationLabel(maskStrikethrough(node.label.text)))
+				if (rule !== undefined) {
+					rawPairs.push({
+						form: 'rotated',
+						rule,
+						labelSource: node.label,
+						valueSource: node.value,
+						interrupted: false,
+					})
+				}
+			} else {
+				const maskedVal = maskStrikethrough(node.value.text)
+				const clauses = splitDeclarationClauses(maskedVal, 0)
+				const firstClause = clauses[0]
+				if (firstClause !== undefined) {
+					const hasLeadingSeparator = /[;|]/u.test(maskedVal.slice(0, firstClause.start))
+					const firstPairMatch = /^\s*([^:=\n]{1,120}?)\s*(?:::|=>|:|=)\s*(.+?)\s*$/u.exec(
+						firstClause.text,
+					)
+					const firstIsOwnPair =
+						firstPairMatch?.[1] !== undefined &&
+						firstPairMatch[2] !== undefined &&
+						(hasLeadingSeparator || byLabel.has(normalizeDeclarationLabel(firstPairMatch[1])))
+					if (!firstIsOwnPair && !hasLeadingSeparator) {
+						const rule = byLabel.get(normalizeDeclarationLabel(maskStrikethrough(node.label.text)))
+						if (rule !== undefined) {
+							rawPairs.push({
+								form: 'inline',
+								rule,
+								labelSource: node.label,
+								valueSource: sliceSource(node.value, firstClause.start, firstClause.end),
+								interrupted: false,
+							})
+						}
+					}
+					const tailStart = firstIsOwnPair || hasLeadingSeparator ? 0 : 1
+					for (let idx = tailStart; idx < clauses.length; idx += 1) {
+						const tailClause = clauses[idx]
+						if (tailClause !== undefined) {
+							inlineBlockSources.push({
+								source: node.value,
+								sliceStart: tailClause.start,
+								sliceText: tailClause.text,
+							})
+						}
+					}
+				}
+			}
+		} else if (node.structure === 'paragraph' || node.structure === 'entry') {
+			const inlineSrc = node.structure === 'paragraph' ? node.source : node.content
+			for (const lineMatch of maskStrikethrough(inlineSrc.text).matchAll(/[^\n]+/gu)) {
+				inlineBlockSources.push({
+					source: inlineSrc,
+					sliceStart: lineMatch.index,
+					sliceText: lineMatch[0],
+				})
+			}
+		} else if (node.structure === 'table') {
+			const headerNumeric: number[] = []
+			for (let colIdx = 0; colIdx < node.header.length; colIdx += 1) {
+				const hCell = node.header[colIdx]
+				if (hCell === undefined) continue
+				const hMasked = maskStrikethrough(hCell.text)
+				const hNums = scanNumbers(hMasked, undefined).filter(
+					(item) =>
+						item.value !== undefined && item.unreadable === undefined && item.foreign === undefined,
+				)
+				const hOnly = hNums.length === 1 ? hNums[0] : undefined
+				if (hOnly === undefined) continue
+				const hPre = hMasked.slice(0, hOnly.start)
+				const hPost = hMasked.slice(hOnly.end)
+				if (
+					/^[([\s]*[$€£¥]?[([\s]*$/u.test(hPre) &&
+					!/[.?!]\s+\S/u.test(hPost) &&
+					hPost.trim().split(/\s+/).filter(Boolean).length <= 3
+				) {
+					headerNumeric.push(colIdx)
+				}
+			}
+			const periodBandRowIndex = node.rows.findIndex((bodyRow) => {
+				const nonEmpty = bodyRow
+					.slice(1)
+					.map((c) => maskStrikethrough(c.text).trim())
+					.filter((t) => t.length > 0)
+				return (
+					nonEmpty.length >= 2 &&
+					nonEmpty.every((t) => DECLARATION_PERIOD_PATTERN.test(normalizeDeclarationLabel(t)))
+				)
+			})
+			if (node.header.length === 1) {
+				const hdrOnly = node.header[0]
+				if (hdrOnly !== undefined) {
+					for (const lineMatch of maskStrikethrough(hdrOnly.text).matchAll(/[^\n]+/gu)) {
+						inlineBlockSources.push({
+							source: hdrOnly,
+							sliceStart: lineMatch.index,
+							sliceText: lineMatch[0],
+						})
+					}
+				}
+			}
+			for (let rowIndex = 0; rowIndex < node.rows.length; rowIndex += 1) {
+				const row = node.rows[rowIndex]
+				if (row === undefined || row.length === 0) continue
+				if (row.length === 1) {
+					const onlyCell = row[0]
+					if (onlyCell !== undefined) {
+						for (const lineMatch of maskStrikethrough(onlyCell.text).matchAll(/[^\n]+/gu)) {
+							inlineBlockSources.push({
+								source: onlyCell,
+								sliceStart: lineMatch.index,
+								sliceText: lineMatch[0],
+							})
+						}
+					}
+					continue
+				}
+				const afterPeriodBand = periodBandRowIndex >= 0 && rowIndex >= periodBandRowIndex
+				const matchedRowIdx = row
+					.slice(0, -1)
+					.findIndex((cell) => byLabel.has(normalizeDeclarationLabel(maskStrikethrough(cell.text))))
+				const matchedRowCell = matchedRowIdx >= 0 ? row[matchedRowIdx] : undefined
+				const matchedRowRule =
+					matchedRowCell === undefined
+						? undefined
+						: byLabel.get(normalizeDeclarationLabel(maskStrikethrough(matchedRowCell.text)))
+				const boundCols = new Set<number>()
+				if (matchedRowRule !== undefined && matchedRowCell !== undefined) {
+					for (let colIdx = matchedRowIdx + 1; colIdx < row.length; colIdx += 1) {
+						const valCell = row[colIdx]
+						if (valCell === undefined) continue
+						const normToken = maskStrikethrough(valCell.text)
+							.trim()
+							.toLowerCase()
+							.replace(/\s+/gu, ' ')
+						if (!matchedRowRule.tokens.has(normToken)) continue
+						const colSource = !afterPeriodBand
+							? findDeclarationColumn(node.header, row, colIdx, headerNumeric)
+							: undefined
+						rawPairs.push({
+							form: 'table',
+							rule: matchedRowRule,
+							labelSource: matchedRowCell,
+							valueSource: valCell,
+							interrupted: false,
+							...(colSource === undefined ? {} : { columnSource: colSource }),
+						})
+						boundCols.add(colIdx)
+					}
+				}
+				if (row.length === node.header.length) {
+					for (let colIdx = 0; colIdx < row.length; colIdx += 1) {
+						if (boundCols.has(colIdx)) continue
+						const hdrCell = node.header[colIdx]
+						const valCell = row[colIdx]
+						if (hdrCell === undefined || valCell === undefined) continue
+						const hdrRule = byLabel.get(normalizeDeclarationLabel(maskStrikethrough(hdrCell.text)))
+						if (hdrRule !== undefined) {
+							rawPairs.push({
+								form: 'table',
+								rule: hdrRule,
+								labelSource: hdrCell,
+								valueSource: valCell,
+								interrupted: false,
+							})
+						}
+					}
+				}
+			}
+		}
+
+		for (const target of inlineBlockSources) {
+			const clauses = splitDeclarationClauses(target.sliceText, target.sliceStart)
+			for (const clause of clauses) {
+				const pairMatch = /^\s*([^:=\n]{1,120}?)\s*(?:::|=>|:|=)\s*(.+?)\s*$/u.exec(clause.text)
+				if (pairMatch?.[1] === undefined || pairMatch[2] === undefined) continue
+				const inlineRule = byLabel.get(normalizeDeclarationLabel(pairMatch[1]))
+				if (inlineRule === undefined) continue
+				const keyRelStart = clause.text.indexOf(pairMatch[1])
+				const valRelStart = clause.text.lastIndexOf(pairMatch[2])
+				if (keyRelStart < 0 || valRelStart < 0) continue
+				rawPairs.push({
+					form: 'inline',
+					rule: inlineRule,
+					labelSource: sliceSource(
+						target.source,
+						clause.start + keyRelStart,
+						clause.start + keyRelStart + pairMatch[1].length,
+					),
+					valueSource: sliceSource(
+						target.source,
+						clause.start + valRelStart,
+						clause.start + valRelStart + pairMatch[2].length,
+					),
+					interrupted: false,
+				})
+			}
+		}
+	}
+
+	const results: DocumentBinding[] = []
+	for (const pair of rawPairs) {
+		const maskedLabel = maskStrikethrough(pair.labelSource.text)
+		const label = normalizeDeclarationLabel(maskedLabel)
+		if (label.length === 0) continue
+		const maskedValue = maskStrikethrough(pair.valueSource.text)
+		const normVal = maskedValue.trim().toLowerCase().replace(/\s+/gu, ' ')
+		if (normVal.length === 0) continue
+		const matched = pair.rule.tokens.get(normVal)
+		if (matched === undefined) continue
+		const labelTrimStart = maskedLabel.search(/\S/u)
+		const labelTrimEnd = maskedLabel.trimEnd().length
+		const labelStart = labelTrimStart >= 0 ? labelTrimStart : 0
+		const labelEnd = labelTrimEnd > labelStart ? labelTrimEnd : pair.labelSource.text.length
+		const keySpan = projectMarkdownSpan(pair.labelSource, labelStart, labelEnd) ?? {
+			start: labelStart,
+			end: labelEnd,
+		}
+		const valTrimStart = maskedValue.search(/\S/u)
+		const valTrimEnd = maskedValue.trimEnd().length
+		const valStart = valTrimStart >= 0 ? valTrimStart : 0
+		const valEnd = valTrimEnd > valStart ? valTrimEnd : pair.valueSource.text.length
+		const matchSpan = projectMarkdownSpan(pair.valueSource, valStart, valEnd) ?? {
+			start: valStart,
+			end: valEnd,
+		}
+		const maskedCol =
+			pair.columnSource === undefined ? '' : maskStrikethrough(pair.columnSource.text)
+		const colLabel = pair.columnSource === undefined ? '' : normalizeDeclarationLabel(maskedCol)
+		const colTrimStart = maskedCol.search(/\S/u)
+		const colTrimEnd = maskedCol.trimEnd().length
+		const colKey =
+			pair.columnSource !== undefined &&
+			colLabel.length > 0 &&
+			colTrimStart >= 0 &&
+			colTrimEnd > colTrimStart
+				? projectMarkdownSpan(pair.columnSource, colTrimStart, colTrimEnd)
+				: undefined
+		const column: DeclarationColumn | undefined =
+			colKey === undefined
+				? undefined
+				: Object.freeze({
+						label: colLabel,
+						key: Object.freeze({ start: colKey.start, end: colKey.end }),
+					})
+		results.push(
+			Object.freeze({
+				form: pair.form,
+				entity: pair.rule.entity,
+				label,
+				...(column === undefined ? {} : { column }),
+				value: matched,
+				interrupted: pair.interrupted,
+				span: Object.freeze({
+					start: Math.min(keySpan.start, matchSpan.start),
+					end: Math.max(keySpan.end, matchSpan.end),
+				}),
+				key: Object.freeze({ start: keySpan.start, end: keySpan.end }),
+				match: Object.freeze({ start: matchSpan.start, end: matchSpan.end }),
+			}),
+		)
 	}
 
 	return Object.freeze(results)

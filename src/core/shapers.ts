@@ -425,6 +425,12 @@ export const declarationScanOptionsShape: ContractShape = objectShape({
 export const documentDeclarationShape: ContractShape = objectShape({
 	form: literalShape(DECLARATION_FORMS),
 	label: stringShape(),
+	column: optionalShape(
+		objectShape({
+			label: stringShape(),
+			key: textSpanShape,
+		}),
+	),
 	value: numberShape(),
 	unit: optionalShape(stringShape()),
 	dimension: optionalShape(literalShape(QUANTITY_DIMENSIONS)),

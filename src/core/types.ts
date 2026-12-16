@@ -3318,6 +3318,24 @@ export interface DeclarationScanOptions {
 }
 
 /**
+ * Represents the table column header a {@link DocumentDeclaration} or {@link DocumentBinding}
+ * was read under, preserving normalized header text and raw source span.
+ *
+ * @example
+ * ```ts
+ * import type { DeclarationColumn } from '@orkestrel/interpret'
+ *
+ * const col: DeclarationColumn = { label: '2024', key: { start: 10, end: 14 } }
+ * ```
+ */
+export interface DeclarationColumn {
+	/** Holds the normalized lowercased header text. */
+	readonly label: string
+	/** Holds the half-open raw UTF-16 span enclosing the raw header text. */
+	readonly key: TextSpan
+}
+
+/**
  * Represents one label-bound numeric declaration scanned from a `stacked`, `card`, `table`,
  * `rotated` (`value -- label`), or `inline` structure with exact raw UTF-16 provenance.
  */
@@ -3326,6 +3344,11 @@ export interface DocumentDeclaration {
 	readonly form: DeclarationForm
 	/** Holds the normalized lowercased label text. */
 	readonly label: string
+	/**
+	 * Holds the table column header when a body row supplies its own label and the header is
+	 * unambiguous; absent otherwise. `span` never encloses it.
+	 */
+	readonly column?: DeclarationColumn
 	/** Holds the exact finite numeric value from `reading`. */
 	readonly value: number
 	/** Holds the canonical resolved unit when present. */
@@ -3340,4 +3363,45 @@ export interface DocumentDeclaration {
 	readonly key: TextSpan
 	/** Holds the underlying `ReadNumber` carrying value offsets and flags. */
 	readonly reading: ReadNumber
+}
+
+/**
+ * Represents one schema-declared discrete outcome bound to a label in a `stacked`, `card`,
+ * `table`, `rotated`, or `inline` structure with exact raw UTF-16 provenance.
+ *
+ * @example
+ * ```ts
+ * import type { DocumentBinding } from '@orkestrel/interpret'
+ *
+ * const binding: DocumentBinding = {
+ * 	form: 'stacked',
+ * 	entity: 'status',
+ * 	label: 'status',
+ * 	value: 'active',
+ * 	interrupted: false,
+ * 	span: { start: 0, end: 14 },
+ * 	key: { start: 0, end: 6 },
+ * 	match: { start: 8, end: 14 },
+ * }
+ * ```
+ */
+export interface DocumentBinding {
+	/** Holds the structural block form that bound the label to its value. */
+	readonly form: DeclarationForm
+	/** Holds the `entity` of the rule that matched. */
+	readonly entity: string
+	/** Holds the normalized lowercased label text. */
+	readonly label: string
+	/** Holds the column header when a table row supplies its own label; absent otherwise. */
+	readonly column?: DeclarationColumn
+	/** Holds the typed discrete outcome matched from {@link EntityValue}. */
+	readonly value: EntityValue['value']
+	/** Holds `true` when sourced from an interrupted `LayoutStacked` block; `false` otherwise. */
+	readonly interrupted: boolean
+	/** Holds the half-open raw UTF-16 span enclosing the whole binding. */
+	readonly span: TextSpan
+	/** Holds the half-open raw UTF-16 span enclosing the raw label text. */
+	readonly key: TextSpan
+	/** Holds the half-open raw UTF-16 span enclosing the matched value text. */
+	readonly match: TextSpan
 }

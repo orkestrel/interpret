@@ -1,5 +1,6 @@
 import type { ContractShape, FieldPath, Guard, JSONValue, OptionFault } from '@orkestrel/contract'
 import type { EmitterErrorHandler, EmitterHooks } from '@orkestrel/emitter'
+import type { MarkdownSource } from '@orkestrel/markdown'
 import type {
 	Check,
 	CheckResult,
@@ -194,6 +195,7 @@ import {
 	CONFIDENCE_PROPOSED,
 	CONTESTED_REFUSAL_REASONS,
 	COUNT_KEYS,
+	DECLARATION_PERIOD_PATTERN,
 	DEFAULT_INTERPRET_FLOOR,
 	DEFAULT_LEXICON,
 	FRAME_SLOTS,
@@ -8675,4 +8677,73 @@ export function maskStrikethrough(text: string): string {
 		chunks.push(text.slice(state.lastCopied))
 	}
 	return chunks.join('')
+}
+
+/**
+ * Finds an unambiguous table column header source for a row-labeled cell at `index`.
+ *
+ * @param header - Header cell sources from a parsed table node
+ * @param row - Body row cell sources being paired
+ * @param index - Zero-based column index of the paired value cell
+ * @param numeric - Zero-based header indices that themselves scan as standalone numeric values
+ * @returns The matching header {@link MarkdownSource}, or `undefined` when ineligible or ambiguous
+ *
+ * @example
+ * ```ts
+ * import { findDeclarationColumn } from '@orkestrel/interpret'
+ *
+ * const col = findDeclarationColumn(
+ * 	[
+ * 		{ text: 'Crop', segments: [] },
+ * 		{ text: '2023', segments: [] },
+ * 		{ text: '2024', segments: [] },
+ * 	],
+ * 	[
+ * 		{ text: 'Wheat', segments: [] },
+ * 		{ text: '100', segments: [] },
+ * 		{ text: '120', segments: [] },
+ * 	],
+ * 	1,
+ * 	[1, 2],
+ * )
+ * col?.text // '2023'
+ * ```
+ */
+export function findDeclarationColumn(
+	header: readonly MarkdownSource[],
+	row: readonly MarkdownSource[],
+	index: number,
+	numeric: readonly number[],
+): MarkdownSource | undefined {
+	if (header.length < 3 || row.length !== header.length || index < 0 || index >= header.length) {
+		return undefined
+	}
+	const cell = header[index]
+	if (cell === undefined) return undefined
+	const masked = maskStrikethrough(cell.text).trim()
+	if (masked.length === 0) return undefined
+	const normalized = normalizeDeclarationLabel(masked)
+	if (
+		normalized.length === 0 ||
+		normalized.length > 100 ||
+		normalized.split(' ').length > 12 ||
+		/[.?!]\s+\S/u.test(masked) ||
+		masked.endsWith('.')
+	) {
+		return undefined
+	}
+	const isPeriod = DECLARATION_PERIOD_PATTERN.test(normalized)
+	const hasLetter = /\p{L}/u.test(normalized)
+	if (!hasLetter && !isPeriod) return undefined
+	if (numeric.includes(index)) {
+		if (!isPeriod) return undefined
+		const hasNonPeriodNumeric = numeric.some(
+			(idx) =>
+				!DECLARATION_PERIOD_PATTERN.test(
+					normalizeDeclarationLabel(maskStrikethrough(header[idx]?.text ?? '').trim()),
+				),
+		)
+		if (hasNonPeriodNumeric) return undefined
+	}
+	return cell
 }

@@ -2190,6 +2190,27 @@ describe('document structure guards (D3)', () => {
 			},
 		}
 		expect(isDocumentDeclaration(valid)).toBe(true)
+		expect(
+			isDocumentDeclaration({
+				...valid,
+				form: 'table',
+				column: { label: '2024', key: { start: 10, end: 14 } },
+			}),
+		).toBe(true)
+		expect(
+			isDocumentDeclaration({
+				...valid,
+				form: 'table',
+				column: { label: 42, key: { start: 10, end: 14 } },
+			}),
+		).toBe(false)
+		expect(
+			isDocumentDeclaration({
+				...valid,
+				form: 'table',
+				column: { label: '2024', key: { start: -1, end: 4 } },
+			}),
+		).toBe(false)
 		expect(isDocumentDeclaration({ ...valid, form: 'bogus' })).toBe(false)
 		expect(isDocumentDeclaration({ ...valid, interrupted: 'no' })).toBe(false)
 		for (const hostile of createHostileValues()) {

@@ -132,6 +132,7 @@ import {
 	collectReferences,
 	scopeNumbers,
 	extractDeclarationNumber,
+	findDeclarationColumn,
 	matchesDeclarationLabel,
 	maskStrikethrough,
 	normalizeDeclarationLabel,
@@ -5788,5 +5789,71 @@ describe('layout option resolvers and declaration helpers (D3)', () => {
 		expect(maskStrikethrough('\\~~100\\~~')).toBe('\\~~100\\~~')
 		expect(maskStrikethrough('\\\\~~100~~')).toBe('\\\\       ')
 		expect(maskStrikethrough('Spaced ~~ 100 ~~ stays')).toBe('Spaced ~~ 100 ~~ stays')
+	})
+
+	it('resolves table column headers only on unambiguous multi-column matches', () => {
+		const header = [
+			{ text: 'Crop', segments: [] },
+			{ text: '2023', segments: [] },
+			{ text: 'North', segments: [] },
+		]
+		const row = [
+			{ text: 'Wheat', segments: [] },
+			{ text: '100', segments: [] },
+			{ text: '120', segments: [] },
+		]
+		expect(findDeclarationColumn(header, row, 1, [1])?.text).toBe('2023')
+		expect(findDeclarationColumn(header, row, 2, [1])?.text).toBe('North')
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Batch', segments: [] },
+					{ text: '2023', segments: [] },
+					{ text: '120 kg', segments: [] },
+				],
+				row,
+				1,
+				[1, 2],
+			),
+		).toBeUndefined()
+
+		const multiPeriodHeader = [
+			{ text: 'Crop', segments: [] },
+			{ text: '2023', segments: [] },
+			{ text: '2024', segments: [] },
+		]
+		expect(findDeclarationColumn(multiPeriodHeader, row, 1, [1, 2])?.text).toBe('2023')
+		expect(findDeclarationColumn(multiPeriodHeader, row, 2, [1, 2])?.text).toBe('2024')
+
+		const twoCol = [
+			{ text: 'Metric', segments: [] },
+			{ text: 'Value', segments: [] },
+		]
+		expect(findDeclarationColumn(twoCol, row.slice(0, 2), 1, [])).toBeUndefined()
+		expect(findDeclarationColumn(multiPeriodHeader, row.slice(0, 2), 1, [1, 2])).toBeUndefined()
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Crop', segments: [] },
+					{ text: '~~2023~~', segments: [] },
+					{ text: '   ', segments: [] },
+				],
+				row,
+				1,
+				[],
+			),
+		).toBeUndefined()
+		expect(
+			findDeclarationColumn(
+				[
+					{ text: 'Weight', segments: [] },
+					{ text: '120 kg', segments: [] },
+					{ text: '130 kg', segments: [] },
+				],
+				row,
+				1,
+				[1, 2],
+			),
+		).toBeUndefined()
 	})
 })

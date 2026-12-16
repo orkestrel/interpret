@@ -2340,3 +2340,7 @@ export const DECLARATION_PUNCTUATED_PATTERN =
 /** Matches natural-language worded declaration clause prefixes preceding a numeric reading. */
 export const DECLARATION_WORDED_PATTERN =
 	/((?:[A-Za-z][A-Za-z0-9'_]*\s+){0,7}?[A-Za-z][A-Za-z0-9'_]*)\s+(?:stands at|stand at|registers at|registered at|came to|comes to|(?:(?:is|are|was|were)\s+)?(?:recorded|entered|listed|shown|noted|filed|logged)\s+(?:as|at)|(?:(?:is|are|was|were)\s+)?(?:measured|reported|set)\s+at|is|are|was|were|reads|read|marks|marked|shows|posts|posted|totals|totaled|reached|reaches|measures|measured|notes|noted|lists|listed|sets|equals|at|of)\s+$/iu
+
+/** Matches a normalized year or year-range header with an optional parenthesized qualifier. */
+export const DECLARATION_PERIOD_PATTERN =
+	/^(?:19|20)\d{2}(?:\s*[-–—/]\s*(?:(?:19|20)\d{2}|\d{2}))?(?:\s*\([^()]{1,40}\))?$/u

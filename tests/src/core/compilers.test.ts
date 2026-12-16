@@ -22,6 +22,7 @@ import {
 	isDocumentDeclaration,
 	isInterpretError,
 	isReadbackResult,
+	DECLARATION_PERIOD_PATTERN,
 	documentDeclarationContract,
 	documentDeclarationsContract,
 	matchesCleanSubject,
@@ -32,6 +33,7 @@ import {
 	readbackResultContract,
 	renderAccount,
 	scanAccountNarration,
+	scanBindings,
 	scanDeclarations,
 	scanInlineDeclarations,
 	scanNumbers,
@@ -3643,5 +3645,651 @@ describe('scanDeclarations (D3)', () => {
 		if (firstCsvDecl === undefined) throw new Error('expected TSV declaration')
 		expect(tsvInput.slice(firstCsvDecl.key.start, firstCsvDecl.key.end)).toBe('alpha')
 		expect(tsvInput.slice(firstCsvDecl.reading.start, firstCsvDecl.reading.end)).toBe('45')
+	})
+})
+
+describe('scanDeclarations — table column headers and period bands', () => {
+	it('attaches column headers and exact UTF-16 column.key spans across multi-column tables', () => {
+		const multiPeriod = [
+			'| Crop | 2023 | 2024 |',
+			'| --- | ---: | ---: |',
+			'| Wheat | 100 | 120 |',
+		].join('\n')
+		const periodDecls = scanDeclarations(multiPeriod)
+		expect(
+			periodDecls.map((entry) => ({
+				label: entry.label,
+				col: entry.column?.label,
+				colRaw:
+					entry.column === undefined
+						? undefined
+						: multiPeriod.slice(entry.column.key.start, entry.column.key.end),
+				value: entry.value,
+			})),
+		).toEqual([
+			{ label: 'wheat', col: '2023', colRaw: '2023', value: 100 },
+			{ label: 'wheat', col: '2024', colRaw: '2024', value: 120 },
+		])
+
+		const singleNumericInMultiCol = [
+			'| Crop | North | South |',
+			'| --- | --- | ---: |',
+			'| Wheat | n/a | 120 |',
+		].join('\n')
+		const southDecls = scanDeclarations(singleNumericInMultiCol)
+		expect(southDecls).toHaveLength(1)
+		expect(southDecls[0]?.column?.label).toBe('south')
+		expect(
+			southDecls[0]?.column === undefined
+				? undefined
+				: singleNumericInMultiCol.slice(
+						southDecls[0].column.key.start,
+						southDecls[0].column.key.end,
+					),
+		).toBe('South')
+
+		const qualifiedHeaders = [
+			'| Crop | Q1 2024 | 12.5 mm sieve |',
+			'| --- | ---: | ---: |',
+			'| Wheat | 45 | 82 |',
+		].join('\n')
+		expect(
+			scanDeclarations(qualifiedHeaders).map((entry) => [
+				entry.label,
+				entry.column?.label,
+				entry.value,
+			]),
+		).toEqual([
+			['wheat', 'q1 2024', 45],
+			['wheat', '12.5 mm sieve', 82],
+		])
+
+		const restated = [
+			'| Crop | 2022 | 2023 (restated) |',
+			'| --- | ---: | ---: |',
+			'| Wheat | 90 | 95 |',
+		].join('\n')
+		expect(
+			scanDeclarations(restated).map((entry) => [entry.label, entry.column?.label, entry.value]),
+		).toEqual([
+			['wheat', '2022', 90],
+			['wheat', '2023 (restated)', 95],
+		])
+		expect(DECLARATION_PERIOD_PATTERN.test('2023 (restated)')).toBe(true)
+
+		const dupHeaders = [
+			'| Crop | Run | Run |',
+			'| --- | ---: | ---: |',
+			'| Barley | 11 | 22 |',
+		].join('\n')
+		const dupDecls = scanDeclarations(dupHeaders)
+		expect(dupDecls).toHaveLength(2)
+		expect(dupDecls[0]?.column?.label).toBe('run')
+		expect(dupDecls[1]?.column?.label).toBe('run')
+		expect(dupDecls[0]?.column?.key).not.toEqual(dupDecls[1]?.column?.key)
+	})
+
+	it('omits column when ineligible or ambiguous and cuts off at in-body period bands', () => {
+		const twoCol = ['| Metric | Value |', '| --- | ---: |', '| Wheat | 100 |'].join('\n')
+		expect(scanDeclarations(twoCol).map((entry) => entry.column)).toEqual([undefined])
+
+		const struckOrBlank = [
+			'| Metric | ~~2023~~ |   | 2024 |',
+			'| --- | ---: | ---: | ---: |',
+			'| Wheat | 10 | 20 | 30 |',
+		].join('\n')
+		expect(
+			scanDeclarations(struckOrBlank).map((entry) => [entry.column?.label, entry.value]),
+		).toEqual([
+			[undefined, 10],
+			[undefined, 20],
+			['2024', 30],
+		])
+
+		const promotedDataHeader = ['Weight   120 kg   130 kg', 'Batch    110 kg   115 kg'].join('\n')
+		const promotedDecls = scanDeclarations(promotedDataHeader, { units: ['kg'] })
+		expect(promotedDecls.some((entry) => entry.column !== undefined)).toBe(false)
+
+		const headerOnly = ['| Crop | 2023 | 2024 |', '| --- | ---: | ---: |'].join('\n')
+		expect(scanDeclarations(headerOnly)).toEqual([])
+
+		const headerMetricGuard = [
+			'| Metric | 2023 | Change |',
+			'| --- | ---: | ---: |',
+			'| Output | 42 | 5 |',
+		].join('\n')
+		const guardDecls = scanDeclarations(headerMetricGuard)
+		expect(guardDecls.some((entry) => entry.label === 'metric')).toBe(false)
+		expect(guardDecls.map((entry) => [entry.label, entry.column?.label, entry.value])).toEqual([
+			['output', '2023', 42],
+			['output', 'change', 5],
+		])
+
+		const leadingPeriodHeader = [
+			'| 2010 | High | Low |',
+			'| --- | ---: | ---: |',
+			'| Alpha | 10 | 5 |',
+		].join('\n')
+		expect(
+			scanDeclarations(leadingPeriodHeader).map((entry) => [
+				entry.label,
+				entry.column?.label,
+				entry.value,
+			]),
+		).toEqual([
+			['alpha', 'high', 10],
+			['alpha', 'low', 5],
+		])
+
+		const reversedRow = [
+			'| Alpha | Beta | Label |',
+			'| ---: | --- | --- |',
+			'| 100 kg | gross | Wheat |',
+		].join('\n')
+		const reversedDecls = scanDeclarations(reversedRow, { units: ['kg'] })
+		expect(reversedDecls.map((entry) => [entry.label, entry.column, entry.value])).toEqual([
+			['wheat', undefined, 100],
+		])
+
+		const mismatchLayout: LayoutDocument = {
+			structure: 'document',
+			children: [
+				{
+					structure: 'table',
+					format: 'pipe',
+					header: [
+						{ text: 'Crop', segments: [] },
+						{ text: '2023', segments: [] },
+						{ text: '2024', segments: [] },
+					],
+					rows: [
+						[
+							{ text: 'Wheat', segments: [] },
+							{ text: '100', segments: [] },
+							{ text: '120', segments: [] },
+							{ text: '140', segments: [] },
+						],
+					],
+					align: [null, null, null],
+				},
+			],
+		}
+		const mismatchDecls = scanDeclarations(mismatchLayout)
+		expect(mismatchDecls).toHaveLength(3)
+		expect(mismatchDecls.every((entry) => entry.column === undefined)).toBe(true)
+
+		const redeclaredBand = [
+			'| Item | 2019 | 2020 |',
+			'| --- | ---: | ---: |',
+			'| First | 10 | 20 |',
+			'| Section | 2021 | 2022 |',
+			'| Second | 30 | 40 |',
+		].join('\n')
+		const bandDecls = scanDeclarations(redeclaredBand)
+		expect(bandDecls.map((entry) => [entry.label, entry.column?.label, entry.value])).toEqual([
+			['first', '2019', 10],
+			['first', '2020', 20],
+			['section', undefined, 2021],
+			['section', undefined, 2022],
+			['second', undefined, 30],
+			['second', undefined, 40],
+		])
+	})
+
+	it('pins non-scalar deferred cell forms consistently inside table scans', () => {
+		const deferredCells = [
+			'| Metric | Sample |',
+			'| --- | --- |',
+			'| Spread | 12.3 ± 4.5 |',
+			'| Share | 45 (12.3%) |',
+			'| Bound | < 0.001 |',
+			'| Sci | 1.5e-4 |',
+			'| Range | 2.1–4.5 |',
+			'| Mixed | 10 (10%) |',
+		].join('\n')
+		expect(
+			scanDeclarations(deferredCells).map((entry) => [entry.label, entry.value, entry.unit]),
+		).toEqual([['mixed', 10, undefined]])
+	})
+})
+
+describe('scanBindings — discrete schema-declared bindings', () => {
+	const STATUS_RULES = [
+		{
+			entity: 'status',
+			aliases: ['state'],
+			field: 'status',
+			values: [
+				{ value: 'active', aliases: ['on', 'enabled'] },
+				{ value: 'inactive', aliases: ['off', 'disabled'] },
+			],
+		},
+		{
+			entity: 'mode',
+			aliases: [],
+			field: 'mode',
+			values: [
+				{ value: 'auto', aliases: ['automatic'] },
+				{ value: 'manual', aliases: ['hand'] },
+			],
+		},
+		{
+			entity: 'flagged',
+			aliases: [],
+			field: 'flagged',
+			values: [
+				{ value: true, aliases: ['yes'] },
+				{ value: false, aliases: ['no'] },
+			],
+		},
+		{
+			entity: 'measureOnly',
+			aliases: [],
+			field: 'weight',
+		},
+	]
+
+	it('scans stacked, card, rotated, inline, and table bindings with frozen provenance', () => {
+		const doc = [
+			'Status',
+			'Mode',
+			'',
+			'Active',
+			'Auto',
+			'',
+			'State',
+			'Disabled',
+			'',
+			'Yes -- Flagged',
+			'',
+			'Status: On; Mode = Automatic',
+			'',
+			'| Metric | 2023 | 2024 |',
+			'| --- | --- | --- |',
+			'| State | Disabled | Active |',
+			'',
+			'| Item | Flagged | Mode |',
+			'| --- | --- | --- |',
+			'| Batch | No | Manual |',
+		].join('\n')
+
+		const bindings = scanBindings(doc, STATUS_RULES)
+		expect(Object.isFrozen(bindings)).toBe(true)
+		expect(
+			bindings.map((entry) => ({
+				form: entry.form,
+				entity: entry.entity,
+				label: entry.label,
+				column: entry.column?.label,
+				value: entry.value,
+				interrupted: entry.interrupted,
+				keyRaw: doc.slice(entry.key.start, entry.key.end),
+				matchRaw: doc.slice(entry.match.start, entry.match.end),
+				spanRaw: doc.slice(entry.span.start, entry.span.end),
+			})),
+		).toEqual([
+			{
+				form: 'stacked',
+				entity: 'status',
+				label: 'status',
+				column: undefined,
+				value: 'active',
+				interrupted: false,
+				keyRaw: 'Status',
+				matchRaw: 'Active',
+				spanRaw: 'Status\nMode\n\nActive',
+			},
+			{
+				form: 'stacked',
+				entity: 'mode',
+				label: 'mode',
+				column: undefined,
+				value: 'auto',
+				interrupted: false,
+				keyRaw: 'Mode',
+				matchRaw: 'Auto',
+				spanRaw: 'Mode\n\nActive\nAuto',
+			},
+			{
+				form: 'card',
+				entity: 'status',
+				label: 'state',
+				column: undefined,
+				value: 'inactive',
+				interrupted: false,
+				keyRaw: 'State',
+				matchRaw: 'Disabled',
+				spanRaw: 'State\nDisabled',
+			},
+			{
+				form: 'rotated',
+				entity: 'flagged',
+				label: 'flagged',
+				column: undefined,
+				value: true,
+				interrupted: false,
+				keyRaw: 'Flagged',
+				matchRaw: 'Yes',
+				spanRaw: 'Yes -- Flagged',
+			},
+			{
+				form: 'inline',
+				entity: 'status',
+				label: 'status',
+				column: undefined,
+				value: 'active',
+				interrupted: false,
+				keyRaw: 'Status',
+				matchRaw: 'On',
+				spanRaw: 'Status: On',
+			},
+			{
+				form: 'inline',
+				entity: 'mode',
+				label: 'mode',
+				column: undefined,
+				value: 'auto',
+				interrupted: false,
+				keyRaw: 'Mode',
+				matchRaw: 'Automatic',
+				spanRaw: 'Mode = Automatic',
+			},
+			{
+				form: 'table',
+				entity: 'status',
+				label: 'state',
+				column: '2023',
+				value: 'inactive',
+				interrupted: false,
+				keyRaw: 'State',
+				matchRaw: 'Disabled',
+				spanRaw: 'State | Disabled',
+			},
+			{
+				form: 'table',
+				entity: 'status',
+				label: 'state',
+				column: '2024',
+				value: 'active',
+				interrupted: false,
+				keyRaw: 'State',
+				matchRaw: 'Active',
+				spanRaw: 'State | Disabled | Active',
+			},
+			{
+				form: 'table',
+				entity: 'flagged',
+				label: 'flagged',
+				column: undefined,
+				value: false,
+				interrupted: false,
+				keyRaw: 'Flagged',
+				matchRaw: 'No',
+				spanRaw: 'Flagged | Mode |\n| --- | --- | --- |\n| Batch | No',
+			},
+			{
+				form: 'table',
+				entity: 'mode',
+				label: 'mode',
+				column: undefined,
+				value: 'manual',
+				interrupted: false,
+				keyRaw: 'Mode',
+				matchRaw: 'Manual',
+				spanRaw: 'Mode |\n| --- | --- | --- |\n| Batch | No | Manual',
+			},
+		])
+		const first = bindings[0]
+		if (first === undefined) throw new Error('expected at least one binding')
+		expect(Object.isFrozen(first)).toBe(true)
+
+		const preParsed = parseLayoutProvenance('Status: Active')[0]
+		expect(scanBindings(preParsed, STATUS_RULES).map((entry) => entry.value)).toEqual(['active'])
+	})
+
+	it('respects interrupted stacked admission, masks strikethrough, and refuses non-exact prose', () => {
+		const interruptedDoc = [
+			'Status',
+			'Values were verified after recalibration.',
+			'Mode',
+			'1',
+			'0',
+		].join('\n')
+		const numericCodeRules = [
+			{
+				entity: 'status',
+				aliases: [],
+				field: 'status',
+				values: [{ value: 'active', aliases: ['1'] }],
+			},
+			{
+				entity: 'mode',
+				aliases: [],
+				field: 'mode',
+				values: [{ value: 'auto', aliases: ['0'] }],
+			},
+		]
+		expect(scanBindings(interruptedDoc, numericCodeRules)).toEqual([])
+		expect(
+			scanBindings(interruptedDoc, numericCodeRules, { interrupted: true }).map((entry) => [
+				entry.entity,
+				entry.value,
+				entry.interrupted,
+			]),
+		).toEqual([
+			['status', 'active', true],
+			['mode', 'auto', true],
+		])
+		const interruptedLayout: LayoutDocument = {
+			structure: 'document',
+			children: [
+				{
+					structure: 'stacked',
+					interrupted: true,
+					entries: [
+						{ label: { text: 'Status', segments: [] }, value: { text: 'Active', segments: [] } },
+						{ label: { text: 'Mode', segments: [] }, value: { text: 'Auto', segments: [] } },
+					],
+				},
+			],
+		}
+		expect(scanBindings(interruptedLayout, STATUS_RULES)).toEqual([])
+		expect(
+			scanBindings(interruptedLayout, STATUS_RULES, { interrupted: true }).map((entry) => [
+				entry.entity,
+				entry.value,
+				entry.interrupted,
+			]),
+		).toEqual([
+			['status', 'active', true],
+			['mode', 'auto', true],
+		])
+
+		const struckDoc = ['~~Status~~: Active', 'Mode: ~~Auto~~ Manual'].join('\n')
+		expect(
+			scanBindings(struckDoc, STATUS_RULES).map((entry) => [entry.entity, entry.value]),
+		).toEqual([['mode', 'manual']])
+
+		const proseDoc = [
+			'Status: not active',
+			'Flagged: yes, partly',
+			'The answer is yes.',
+			'Status: active and confirmed',
+		].join('\n')
+		expect(scanBindings(proseDoc, STATUS_RULES)).toEqual([])
+
+		expect(
+			scanBindings('Status: Active', [{ entity: 'measureOnly', aliases: [], field: 'weight' }]),
+		).toEqual([])
+	})
+
+	it('returns both conflicting bindings in document order and refuses invalid inputs or colliding rules', () => {
+		const conflictDoc = [
+			'Status: Active',
+			'',
+			'| State | 2023 | 2024 |',
+			'| --- | --- | --- |',
+			'| Status | On | Off |',
+		].join('\n')
+		expect(
+			scanBindings(conflictDoc, STATUS_RULES).map((entry) => [
+				entry.form,
+				entry.column?.label,
+				entry.value,
+			]),
+		).toEqual([
+			['inline', undefined, 'active'],
+			['table', '2023', 'active'],
+			['table', '2024', 'inactive'],
+		])
+
+		const invalidOptionErr = captureError(() =>
+			invokeUnchecked(undefined, scanBindings, ['Status: Active', STATUS_RULES, true]),
+		)
+		expect(isInterpretError(invalidOptionErr) && invalidOptionErr.code === 'OPTIONS').toBe(true)
+
+		const badTabErr = captureError(() => scanBindings('Status: Active', STATUS_RULES, { tab: -1 }))
+		expect(isInterpretError(badTabErr) && badTabErr.code === 'OPTIONS').toBe(true)
+
+		const badInputErr = captureError(() =>
+			invokeUnchecked(undefined, scanBindings, [42, STATUS_RULES]),
+		)
+		expect(isInterpretError(badInputErr) && badInputErr.code === 'OPTIONS').toBe(true)
+
+		const badRulesErr = captureError(() =>
+			invokeUnchecked(undefined, scanBindings, ['Status: Active', {}]),
+		)
+		expect(isInterpretError(badRulesErr) && badRulesErr.code === 'OPTIONS').toBe(true)
+
+		const dupLabelErr = captureError(() =>
+			scanBindings('Status: Active', [
+				{
+					entity: 'first',
+					aliases: ['shared'],
+					field: 'first',
+					values: [{ value: 'yes', aliases: [] }],
+				},
+				{
+					entity: 'second',
+					aliases: ['shared'],
+					field: 'second',
+					values: [{ value: 'no', aliases: [] }],
+				},
+			]),
+		)
+		expect(isInterpretError(dupLabelErr) && dupLabelErr.code === 'OPTIONS').toBe(true)
+
+		const dupTokenErr = captureError(() =>
+			scanBindings('Status: Active', [
+				{
+					entity: 'status',
+					aliases: [],
+					field: 'status',
+					values: [
+						{ value: 'active', aliases: ['same'] },
+						{ value: 'inactive', aliases: ['same'] },
+					],
+				},
+			]),
+		)
+		expect(isInterpretError(dupTokenErr) && dupTokenErr.code === 'OPTIONS').toBe(true)
+
+		const malformedRuleErr = captureError(() =>
+			invokeUnchecked(undefined, scanBindings, ['Status: Active', [null]]),
+		)
+		expect(isInterpretError(malformedRuleErr) && malformedRuleErr.code === 'OPTIONS').toBe(true)
+
+		const incompleteRuleErr = captureError(() =>
+			invokeUnchecked(undefined, scanBindings, ['Status: Active', [{ entity: 'status' }]]),
+		)
+		expect(isInterpretError(incompleteRuleErr) && incompleteRuleErr.code === 'OPTIONS').toBe(true)
+
+		const dupEntityErr = captureError(() =>
+			scanBindings('Status: Active', [
+				{
+					entity: 'status',
+					aliases: ['primary'],
+					field: 'status',
+					values: [{ value: 'active', aliases: [] }],
+				},
+				{
+					entity: 'status',
+					aliases: ['secondary'],
+					field: 'status',
+					values: [{ value: 'inactive', aliases: [] }],
+				},
+			]),
+		)
+		expect(isInterpretError(dupEntityErr) && dupEntityErr.code === 'OPTIONS').toBe(true)
+	})
+
+	it('scans paragraph, list entry, single-cell table, struck clauses, mixed tables, and tight non-inline struck bounds', () => {
+		const inlineSourcesDoc = [
+			'Status = Active',
+			'',
+			'- Mode: Auto',
+			'',
+			'| Flagged: Yes |',
+			'| --- |',
+		].join('\n')
+		expect(
+			scanBindings(inlineSourcesDoc, STATUS_RULES).map((entry) => [
+				entry.form,
+				entry.entity,
+				entry.value,
+			]),
+		).toEqual([
+			['inline', 'status', 'active'],
+			['inline', 'mode', 'auto'],
+			['inline', 'flagged', true],
+		])
+
+		const struckFirstClause = 'Mode: ~~Auto~~; Status: Active'
+		const struckClauseBindings = scanBindings(struckFirstClause, STATUS_RULES)
+		expect(
+			struckClauseBindings.map((entry) => ({
+				entity: entry.entity,
+				value: entry.value,
+				keyRaw: struckFirstClause.slice(entry.key.start, entry.key.end),
+				matchRaw: struckFirstClause.slice(entry.match.start, entry.match.end),
+			})),
+		).toEqual([{ entity: 'status', value: 'active', keyRaw: 'Status', matchRaw: 'Active' }])
+
+		const mixedTable = [
+			'| Category | 2023 | Mode |',
+			'| --- | --- | --- |',
+			'| Status | Active | Auto |',
+		].join('\n')
+		expect(
+			scanBindings(mixedTable, STATUS_RULES).map((entry) => [
+				entry.entity,
+				entry.column?.label,
+				entry.value,
+			]),
+		).toEqual([
+			['status', '2023', 'active'],
+			['mode', undefined, 'auto'],
+		])
+
+		const struckCardDoc = 'Mode\n~~Auto~~ Manual'
+		const struckCardBindings = scanBindings(struckCardDoc, STATUS_RULES)
+		expect(struckCardBindings).toHaveLength(1)
+		expect(
+			struckCardBindings[0] === undefined
+				? undefined
+				: struckCardDoc.slice(struckCardBindings[0].match.start, struckCardBindings[0].match.end),
+		).toBe('Manual')
+
+		const struckRotatedDoc = '~~Auto~~ Manual -- Mode'
+		const struckRotatedBindings = scanBindings(struckRotatedDoc, STATUS_RULES)
+		expect(struckRotatedBindings).toHaveLength(1)
+		expect(
+			struckRotatedBindings[0] === undefined
+				? undefined
+				: struckRotatedDoc.slice(
+						struckRotatedBindings[0].match.start,
+						struckRotatedBindings[0].match.end,
+					),
+		).toBe('Manual')
 	})
 })
