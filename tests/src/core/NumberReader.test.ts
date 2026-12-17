@@ -1,4 +1,5 @@
 import {
+	NumberReader,
 	scanNumbers,
 	readNumbersContract,
 	INTERPRET_TEXT_LIMIT,
@@ -862,5 +863,42 @@ describe('scanNumbers — declared attached units and signed literals', () => {
 			end: 4,
 		})
 		expect(newlineSplit[0]?.money).toBeUndefined()
+	})
+
+	it('isolates NumberReader reuse across fast-path prose, unicode normalization, and TEXT_LIMIT errors', () => {
+		const reader = new NumberReader()
+
+		expect(reader.read('plain ascii prose without digits or brackets')).toEqual([])
+
+		const bracketed = reader.read('(1) pay $1,250 [note] and 12kg 10\u201320 at 45%', {
+			units: ['kg'],
+		})
+		expect(bracketed.map((item) => item.value)).toEqual([1, 1250, 12, undefined, 45])
+		expect(bracketed[0]?.foreign).toBe('list')
+		expect(bracketed[1]?.money).toBe(true)
+		expect(bracketed[1]?.dimension).toBe('currency')
+		expect(bracketed[2]?.unit).toBe('kg')
+		expect(bracketed[3]?.raw).toBe('10\u201320')
+
+		expect(() => reader.read(' '.repeat(INTERPRET_TEXT_LIMIT) + '9')).toThrow(
+			new InterpretError('TEXT_LIMIT', `Text exceeds ${INTERPRET_TEXT_LIMIT} UTF-16 units`),
+		)
+
+		const afterLimit = reader.read('fifty 12kg $1.5M 12box', {
+			units: ['box'],
+		})
+		expect(afterLimit.find((item) => item.raw === 'fifty')).toMatchObject({
+			value: 50,
+			word: true,
+		})
+		expect(afterLimit[0]?.foreign).toBeUndefined()
+		expect(afterLimit.find((item) => item.raw.startsWith('12kg'))?.unit).toBeUndefined()
+		expect(afterLimit.find((item) => item.raw === '$1.5M')?.value).toBe(1_500_000)
+		expect(afterLimit.find((item) => item.raw === '12box')).toMatchObject({
+			value: 12,
+			unit: 'box',
+		})
+
+		expect(reader.read('see five boxes and three classes')).toHaveLength(2)
 	})
 })
