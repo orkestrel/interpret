@@ -299,9 +299,14 @@ export class Narrator implements NarratorInterface {
 	readonly #every: Intl.ListFormat
 	readonly #either: Intl.ListFormat
 	readonly #units: ReadonlySet<string>
+	static readonly #SHARED_NUMBER_READER = new NumberReader()
+	static readonly #SHARED_NORMALIZER = new Normalizer()
+	static readonly #NUMBER_FORMAT_CACHE = new Map<string, Intl.NumberFormat>()
+	static readonly #PLURAL_RULES_CACHE = new Map<string, Intl.PluralRules>()
+	static readonly #LIST_FORMAT_CACHE = new Map<string, Intl.ListFormat>()
 	readonly #aggregator: AggregatorInterface = createAggregator()
-	readonly #numberReader = new NumberReader()
-	readonly #normalizer = new Normalizer()
+	readonly #numberReader: NumberReader = Narrator.#SHARED_NUMBER_READER
+	readonly #normalizer: Normalizer = Narrator.#SHARED_NORMALIZER
 	readonly #cues: Readonly<Record<CheckState, readonly string[]>>
 	readonly #links: readonly string[]
 	readonly #forwardLinkPhrases: readonly string[]
@@ -322,6 +327,20 @@ export class Narrator implements NarratorInterface {
 		`\\s*[+−-]?\\s*(?:${READBACK_CURRENCY_PREFIX}\\s*)?[+−-]?\\s*$`,
 		'i',
 	)
+	static readonly #GROUPED_COMMA_RE = new RegExp(
+		READBACK_GROUPED_COMMA_PATTERN.source,
+		READBACK_GROUPED_COMMA_PATTERN.flags,
+	)
+	static readonly #NEG_CURRENCY_PREFIX_RE = new RegExp(
+		`(?:^|[\\s([,;:])([-−]\\s*(?:${READBACK_CURRENCY_PREFIX})\\s*)$`,
+		'i',
+	)
+	static readonly #RANGE_SEPARATOR_RE = new RegExp(
+		`^(?:\\s*°[cf]|\\s*%|\\s+[a-z\\u0080-\\uffff./°]+){0,3}\\s*(?:to|and)\\b\\s*[-−]?(?:${READBACK_CURRENCY_PREFIX})?\\s*$`,
+		'i',
+	)
+	static readonly #UNIT_STRIP_CACHE = new Map<string, RegExp>()
+	readonly #commaDecimal: boolean
 	readonly #family: FamilyNarratorInterface
 
 	constructor(options?: NarratorOptions) {
@@ -433,14 +452,15 @@ export class Narrator implements NarratorInterface {
 		this.#formats = new Map(
 			Object.entries({ ...DEFAULT_FORMATS, ...this.#glossary.formats }).map(([unit, format]) => [
 				unit,
-				new Intl.NumberFormat(this.#locale, format),
+				this.#resolveNumberFormat(this.#locale, format),
 			]),
 		)
-		this.#plain = new Intl.NumberFormat(this.#locale, DEFAULT_FORMATS.plain)
-		this.#percent = new Intl.NumberFormat(this.#locale, DEFAULT_FORMATS.percent)
-		this.#plural = new Intl.PluralRules(this.#locale)
-		this.#every = new Intl.ListFormat(this.#locale, { type: 'conjunction' })
-		this.#either = new Intl.ListFormat(this.#locale, { type: 'disjunction' })
+		this.#plain = this.#resolveNumberFormat(this.#locale, DEFAULT_FORMATS.plain)
+		this.#commaDecimal = this.#plain.format(1.5).includes(',')
+		this.#percent = this.#resolveNumberFormat(this.#locale, DEFAULT_FORMATS.percent)
+		this.#plural = this.#resolvePluralRules(this.#locale)
+		this.#every = this.#resolveListFormat(this.#locale, 'conjunction')
+		this.#either = this.#resolveListFormat(this.#locale, 'disjunction')
 		this.#units = new Set([...this.#formats.keys(), ...this.#formatters.keys()])
 		this.#cues = collectActiveCues(this.#lexicon, this.#glossary)
 		this.#links = collectActiveLinks(this.#lexicon)
@@ -2934,7 +2954,7 @@ export class Narrator implements NarratorInterface {
 	}
 
 	#usesCommaDecimal(): boolean {
-		return this.#plain.format(1.5).includes(',')
+		return this.#commaDecimal
 	}
 
 	#scanReadbackNumbers(text: string): readonly ReadNumber[] {
@@ -2942,13 +2962,9 @@ export class Narrator implements NarratorInterface {
 		const scanned = this.#numberReader
 			.read(text)
 			.map((entry) => this.#recoverReadNumber(entry, commaDecimal))
-		const groupedEntries = !commaDecimal
+		const groupedEntries: ReadNumber[] = !commaDecimal
 			? []
-			: [
-					...text.matchAll(
-						new RegExp(READBACK_GROUPED_COMMA_PATTERN.source, READBACK_GROUPED_COMMA_PATTERN.flags),
-					),
-				].flatMap<ReadNumber>((found) => {
+			: [...text.matchAll(Narrator.#GROUPED_COMMA_RE)].flatMap<ReadNumber>((found) => {
 					const raw = found[0].trim()
 					const parsed = parseLiteralNumber(raw, true)
 					if (parsed === undefined) return []
@@ -2979,10 +2995,7 @@ export class Narrator implements NarratorInterface {
 			groupedEntries.length === 0
 				? scanned
 				: [...unmerged, ...groupedEntries].toSorted((left, right) => left.start - right.start)
-		const negCurrencyPrefix = new RegExp(
-			`(?:^|[\\s([,;:])([-−]\\s*(?:${READBACK_CURRENCY_PREFIX})\\s*)$`,
-			'i',
-		)
+		const negCurrencyPrefix = Narrator.#NEG_CURRENCY_PREFIX_RE
 		return merged.map((entry) => {
 			if (entry.value === undefined || !isFiniteNumber(entry.value) || entry.value <= 0) {
 				return entry
@@ -4847,8 +4860,8 @@ export class Narrator implements NarratorInterface {
 				}
 				const between = text.slice(number.end, anchor.start)
 				const unit = number.unit === undefined ? '' : escapeRegExp(number.unit)
-				const stripped =
-					unit.length > 0 ? between.replace(new RegExp(`^\\s*${unit}s?\\b`, 'i'), '') : between
+				const unitPattern = unit.length === 0 ? undefined : this.#resolveUnitStripPattern(unit)
+				const stripped = unitPattern !== undefined ? between.replace(unitPattern, '') : between
 				return READBACK_BACKWARD_LINK_PATTERN.test(stripped)
 			})
 			.map(({ index, number }) => ({
@@ -5314,11 +5327,7 @@ export class Narrator implements NarratorInterface {
 	}
 
 	#matchesRangeSeparator(between: string): boolean {
-		const pattern = new RegExp(
-			`^(?:\\s*°[cf]|\\s*%|\\s+[a-z\\u0080-\\uffff./°]+){0,3}\\s*(?:to|and)\\b\\s*[-−]?(?:${READBACK_CURRENCY_PREFIX})?\\s*$`,
-			'i',
-		)
-		return pattern.test(between)
+		return Narrator.#RANGE_SEPARATOR_RE.test(between)
 	}
 
 	#hasCausalReversal(
@@ -7059,5 +7068,51 @@ export class Narrator implements NarratorInterface {
 			),
 		)
 		return buckets.some((bucket) => bucket !== expectedDisposition)
+	}
+
+	#resolveUnitStripPattern(unit: string): RegExp {
+		const cached = Narrator.#UNIT_STRIP_CACHE.get(unit)
+		if (cached !== undefined) return cached
+		if (Narrator.#UNIT_STRIP_CACHE.size >= 256) Narrator.#UNIT_STRIP_CACHE.clear()
+		const compiled = new RegExp(`^\\s*${unit}s?\\b`, 'i')
+		Narrator.#UNIT_STRIP_CACHE.set(unit, compiled)
+		return compiled
+	}
+
+	#resolveNumberFormat(
+		locale: string,
+		format: Readonly<Intl.NumberFormatOptions>,
+	): Intl.NumberFormat {
+		const parts = Object.entries(format)
+			.filter((entry) => entry[1] !== undefined)
+			.sort((left, right) => left[0].localeCompare(right[0]))
+			.map(([key, value]) => `${key}=${String(value)}`)
+			.join('&')
+		const cacheKey = `${locale}\0${parts}`
+		const cached = Narrator.#NUMBER_FORMAT_CACHE.get(cacheKey)
+		if (cached !== undefined) return cached
+		if (Narrator.#NUMBER_FORMAT_CACHE.size >= 256) Narrator.#NUMBER_FORMAT_CACHE.clear()
+		const created = new Intl.NumberFormat(locale, format)
+		Narrator.#NUMBER_FORMAT_CACHE.set(cacheKey, created)
+		return created
+	}
+
+	#resolvePluralRules(locale: string): Intl.PluralRules {
+		const cached = Narrator.#PLURAL_RULES_CACHE.get(locale)
+		if (cached !== undefined) return cached
+		if (Narrator.#PLURAL_RULES_CACHE.size >= 64) Narrator.#PLURAL_RULES_CACHE.clear()
+		const created = new Intl.PluralRules(locale)
+		Narrator.#PLURAL_RULES_CACHE.set(locale, created)
+		return created
+	}
+
+	#resolveListFormat(locale: string, type: 'conjunction' | 'disjunction'): Intl.ListFormat {
+		const cacheKey = `${locale}\0${type}`
+		const cached = Narrator.#LIST_FORMAT_CACHE.get(cacheKey)
+		if (cached !== undefined) return cached
+		if (Narrator.#LIST_FORMAT_CACHE.size >= 128) Narrator.#LIST_FORMAT_CACHE.clear()
+		const created = new Intl.ListFormat(locale, { type })
+		Narrator.#LIST_FORMAT_CACHE.set(cacheKey, created)
+		return created
 	}
 }

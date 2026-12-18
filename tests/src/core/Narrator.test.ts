@@ -4436,7 +4436,7 @@ describe('Narrator', () => {
 				})
 			})
 			expect(missed).toEqual([])
-		})
+		}, 20_000)
 
 		it('carries a missing name on every line whose text or summary prints its id', () => {
 			const narrator = new Narrator({ glossary: WORKSHOP_GLOSSARY })

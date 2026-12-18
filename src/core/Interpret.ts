@@ -1,4 +1,4 @@
-import type { ContractShape, FieldPath } from '@orkestrel/contract'
+import type { ContractInterface, ContractShape, FieldPath } from '@orkestrel/contract'
 import type { EmitterInterface } from '@orkestrel/emitter'
 import type { LayoutDocument } from '@orkestrel/markdown'
 import type { Definition, ReasonResult } from '@orkestrel/reason'
@@ -162,6 +162,20 @@ import { Normalizer } from './stages/Normalizer.js'
  * ```
  */
 export class Interpret implements InterpretInterface {
+	static readonly #REVISION_CUE_PATTERNS: ReadonlyArray<{
+		readonly test: RegExp
+		readonly strip: RegExp
+	}> = [...REVISION_CUES]
+		.sort((left, right) => right.length - left.length)
+		.map((cue) => {
+			const cueBody = cue.replace(/\s+/g, '\\s+')
+			return Object.freeze({
+				test: new RegExp(`^${cueBody}(?=$|[\\s,:])`, 'i'),
+				strip: new RegExp(`^${cueBody}[\\s,:]*`, 'i'),
+			})
+		})
+	static readonly #FIELD_CONTRACTS = new WeakMap<ContractShape, ContractInterface<unknown>>()
+
 	readonly #recipes: RecipeManager
 	readonly #context: InterpretContextInterface
 	readonly #ownsContext: boolean
@@ -1314,24 +1328,21 @@ export class Interpret implements InterpretInterface {
 		}
 	}
 
-	#matchRevisionLead(slice: string, cueOrder: readonly string[]): number {
+	#matchRevisionLead(slice: string): number {
 		const leadingWs = /^\s*/.exec(slice)?.[0].length ?? 0
 		const trimmedSlice = slice.slice(leadingWs)
-		const matchedCue = cueOrder.find((cue) =>
-			new RegExp(`^${cue.replace(/\s+/g, '\\s+')}(?=$|[\\s,:])`, 'i').test(trimmedSlice),
+		const matchedCue = Interpret.#REVISION_CUE_PATTERNS.find((entry) =>
+			entry.test.test(trimmedSlice),
 		)
 		if (matchedCue === undefined) return 0
-		const cueMatch = new RegExp(`^${matchedCue.replace(/\s+/g, '\\s+')}[\\s,:]*`, 'i').exec(
-			trimmedSlice,
-		)
+		const cueMatch = matchedCue.strip.exec(trimmedSlice)
 		return cueMatch === null ? 0 : leadingWs + cueMatch[0].length
 	}
 
 	#stripRevisionPrefix(normalized: string): number {
-		const cueOrder = [...REVISION_CUES].sort((left, right) => right.length - left.length)
-		const firstOffset = this.#matchRevisionLead(normalized, cueOrder)
+		const firstOffset = this.#matchRevisionLead(normalized)
 		if (firstOffset === 0) return 0
-		return firstOffset + this.#matchRevisionLead(normalized.slice(firstOffset), cueOrder)
+		return firstOffset + this.#matchRevisionLead(normalized.slice(firstOffset))
 	}
 
 	#resolveReplySourceUnit(
@@ -1525,7 +1536,14 @@ export class Interpret implements InterpretInterface {
 					if (measure === undefined && consumedUnit) continue
 					const resolvedScalar = convertedScalar?.value ?? soleNumber.value
 					const targetFieldShape = fieldShape.shape
-					const contract = attempt(() => createContract(targetFieldShape))
+					const cachedContract = Interpret.#FIELD_CONTRACTS.get(targetFieldShape)
+					const contract =
+						cachedContract !== undefined
+							? { success: true as const, value: cachedContract }
+							: attempt(() => createContract(targetFieldShape))
+					if (cachedContract === undefined && contract.success) {
+						Interpret.#FIELD_CONTRACTS.set(targetFieldShape, contract.value)
+					}
 					const wrappedValue = matchesArrayField(shape, targetField)
 						? [resolvedScalar]
 						: resolvedScalar

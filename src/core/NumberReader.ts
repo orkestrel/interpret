@@ -101,9 +101,15 @@ export class NumberReader implements NumberReaderInterface {
 			}
 			return results
 		} finally {
+			this.#at = 0
+			this.#boundary = 0
+			this.#close = 0
+			this.#closeLen = 0
+			this.#cursor = 0
 			this.#matchedOpen = NumberReader.#EMPTY_SET
 			this.#matchedClose = NumberReader.#EMPTY_SET
 			this.#units = NumberReader.#EMPTY_SET
+			this.#signed = false
 		}
 	}
 

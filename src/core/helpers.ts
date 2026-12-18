@@ -316,12 +316,21 @@ export function setField(subject: Subject, field: FieldPath, value: unknown): Su
  * ```
  */
 export function applyReplacements(text: string, map: Readonly<Record<string, string>>): string {
+	const slot = Symbol.for('@orkestrel/interpret:replacementPatterns')
+	const cache: unknown = Reflect.get(applyReplacements, slot)
+	const patternCache = cache instanceof Map ? cache : new Map<string, RegExp>()
+	if (!(cache instanceof Map)) Reflect.set(applyReplacements, slot, patternCache)
 	return Object.entries(map).reduce((result, [from, to]) => {
-		const pattern = new RegExp(
-			`\\b${escapeRegExp(from).replace(/['\u2019]/g, "['\\u2019]")}\\b`,
-			'gi',
-		)
-		return result.replace(pattern, to)
+		const existing: unknown = patternCache.get(from)
+		const compiled =
+			existing instanceof RegExp
+				? existing
+				: new RegExp(`\\b${escapeRegExp(from).replace(/['\u2019]/g, "['\\u2019]")}\\b`, 'gi')
+		if (!(existing instanceof RegExp)) {
+			if (patternCache.size >= 1024) patternCache.clear()
+			patternCache.set(from, compiled)
+		}
+		return result.replace(compiled, to)
 	}, text)
 }
 
@@ -393,7 +402,11 @@ export function tokenize(text: string): readonly string[] {
  * ```
  */
 export function extractNumbers(text: string): readonly number[] {
-	const pattern = new RegExp(NUMBER_PATTERN.source, NUMBER_PATTERN.flags)
+	const slot = Symbol.for('@orkestrel/interpret:numberPattern')
+	const cached: unknown = Reflect.get(extractNumbers, slot)
+	const pattern =
+		cached instanceof RegExp ? cached : new RegExp(NUMBER_PATTERN.source, NUMBER_PATTERN.flags)
+	if (!(cached instanceof RegExp)) Reflect.set(extractNumbers, slot, pattern)
 	return Iterator.from(text.matchAll(pattern))
 		.flatMap((match) => {
 			const raw = match[1]
@@ -437,9 +450,14 @@ export function findAnchoredNumber(
 	numbers: readonly TextSpan[],
 	refused?: AnchorRefusalHandler,
 ): { readonly index: number; readonly gap: number } | undefined {
-	const breaks = [
-		...text.matchAll(new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)),
-	]
+	const slot = Symbol.for('@orkestrel/interpret:clauseBreakPattern')
+	const cached: unknown = Reflect.get(findAnchoredNumber, slot)
+	const pattern =
+		cached instanceof RegExp
+			? cached
+			: new RegExp(CLAUSE_BREAK_PATTERN.source, CLAUSE_BREAK_PATTERN.flags)
+	if (!(cached instanceof RegExp)) Reflect.set(findAnchoredNumber, slot, pattern)
+	const breaks = [...text.matchAll(pattern)]
 	const start = breaks.reduce(
 		(at, found) => (found.index < anchor.start ? found.index + found[0].length : at),
 		0,
@@ -800,15 +818,25 @@ export function matchRecipe(
 export function collectKeywordDomains(text: string, recipes: readonly Recipe[]): readonly string[] {
 	const collapsedText = collapseWhitespace(text).toLowerCase()
 	if (collapsedText === '') return []
+	const slot = Symbol.for('@orkestrel/interpret:keywordDomainPatterns')
+	const cache: unknown = Reflect.get(collectKeywordDomains, slot)
+	const patternCache = cache instanceof Map ? cache : new Map<string, RegExp>()
+	if (!(cache instanceof Map)) Reflect.set(collectKeywordDomains, slot, patternCache)
 	const seen = new Map<string, string>()
 	for (const recipe of recipes) {
 		const matched = (recipe.keywords ?? []).some((cue) => {
 			const cleaned = collapseWhitespace(cue).toLowerCase()
-			return (
-				cleaned !== '' &&
-				collapsedText.includes(cleaned) &&
-				new RegExp(`(?<![a-z0-9])${escapeRegExp(cleaned)}(?![a-z0-9])`).test(collapsedText)
-			)
+			if (cleaned === '' || !collapsedText.includes(cleaned)) return false
+			const existing: unknown = patternCache.get(cleaned)
+			const compiled =
+				existing instanceof RegExp
+					? existing
+					: new RegExp(`(?<![a-z0-9])${escapeRegExp(cleaned)}(?![a-z0-9])`)
+			if (!(existing instanceof RegExp)) {
+				if (patternCache.size >= 1024) patternCache.clear()
+				patternCache.set(cleaned, compiled)
+			}
+			return compiled.test(collapsedText)
 		})
 		if (!matched) continue
 		const folded = recipe.domain.toLowerCase()
@@ -1203,8 +1231,13 @@ export function scanSlots(
  * ```
  */
 export function collectSlots(template: string): readonly string[] {
-	return [...template.matchAll(new RegExp(FILL_PATTERN.source, FILL_PATTERN.flags))].flatMap(
-		([, token]) => (token === undefined ? [] : [token.trim()]),
+	const slot = Symbol.for('@orkestrel/interpret:fillPattern')
+	const cached: unknown = Reflect.get(collectSlots, slot)
+	const pattern =
+		cached instanceof RegExp ? cached : new RegExp(FILL_PATTERN.source, FILL_PATTERN.flags)
+	if (!(cached instanceof RegExp)) Reflect.set(collectSlots, slot, pattern)
+	return [...template.matchAll(pattern)].flatMap(([, token]) =>
+		token === undefined ? [] : [token.trim()],
 	)
 }
 
@@ -2451,6 +2484,47 @@ export function resolveNumberScanOptions(options?: NumberScanOptions): {
 	readonly units: ReadonlySet<string>
 	readonly signed: boolean
 } {
+	const defaultsSlot = Symbol.for('@orkestrel/interpret:numberScanDefaults')
+	const rawDefaults: unknown = Reflect.get(resolveNumberScanOptions, defaultsSlot)
+	const cachedDefaults =
+		rawDefaults instanceof Map
+			? rawDefaults
+			: new Map<boolean, { readonly units: ReadonlySet<string>; readonly signed: boolean }>()
+	if (!(rawDefaults instanceof Map)) {
+		const emptyUnits: ReadonlySet<string> = Object.freeze(new Set<string>())
+		cachedDefaults.set(false, Object.freeze({ units: emptyUnits, signed: false }))
+		cachedDefaults.set(true, Object.freeze({ units: emptyUnits, signed: true }))
+		Reflect.set(resolveNumberScanOptions, defaultsSlot, cachedDefaults)
+	}
+	if (options === undefined) {
+		const off: { readonly units: ReadonlySet<string>; readonly signed: boolean } | undefined =
+			cachedDefaults.get(false)
+		if (off !== undefined) return off
+	}
+	if (typeof options === 'object' && options !== null && !isArray(options)) {
+		const proto: unknown = Reflect.getPrototypeOf(options)
+		if (proto === Object.prototype || proto === null) {
+			const keys = Object.keys(options)
+			if (keys.length === 0) {
+				const off: { readonly units: ReadonlySet<string>; readonly signed: boolean } | undefined =
+					cachedDefaults.get(false)
+				if (off !== undefined) return off
+			}
+			if (keys.length === 1 && keys[0] === 'signed') {
+				const desc = Object.getOwnPropertyDescriptor(options, 'signed')
+				if (
+					desc !== undefined &&
+					'value' in desc &&
+					(typeof desc.value === 'boolean' || desc.value === undefined)
+				) {
+					const cached:
+						| { readonly units: ReadonlySet<string>; readonly signed: boolean }
+						| undefined = cachedDefaults.get(desc.value === true)
+					if (cached !== undefined) return cached
+				}
+			}
+		}
+	}
 	const raw = resolveOptionFields(
 		options,
 		{
@@ -5958,13 +6032,25 @@ export function findPhraseSpans(text: string, phrase: string): readonly TextSpan
 		const lowerText = text.toLowerCase()
 		if (words.some((word) => !lowerText.includes(word.toLowerCase()))) return []
 	}
+	const cacheSlot = Symbol.for('@orkestrel/interpret:phrasePatterns')
+	const cacheRaw: unknown = Reflect.get(findPhraseSpans, cacheSlot)
+	const patternCache = cacheRaw instanceof Map ? cacheRaw : new Map<string, RegExp>()
+	if (!(cacheRaw instanceof Map)) Reflect.set(findPhraseSpans, cacheSlot, patternCache)
+	const cacheKey = words.length > 0 ? `W:${words.join('\0')}` : `T:${trimmed}`
+	const existing: unknown = patternCache.get(cacheKey)
 	const pattern =
-		words.length > 0
-			? new RegExp(
-					`(?<![\\p{L}\\p{N}])${words.map((word) => escapeRegExp(word)).join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
-					'giu',
-				)
-			: new RegExp(escapeRegExp(trimmed), 'gi')
+		existing instanceof RegExp
+			? existing
+			: words.length > 0
+				? new RegExp(
+						`(?<![\\p{L}\\p{N}])${words.map((word) => escapeRegExp(word)).join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`,
+						'giu',
+					)
+				: new RegExp(escapeRegExp(trimmed), 'gi')
+	if (!(existing instanceof RegExp)) {
+		if (patternCache.size >= 1024) patternCache.clear()
+		patternCache.set(cacheKey, pattern)
+	}
 	return [...text.matchAll(pattern)].map((match) => ({
 		start: match.index,
 		end: match.index + match[0].length,
@@ -6067,7 +6153,11 @@ export function hasNegationBefore(clauseText: string, position: number): boolean
 	if (windowWords.length === 0) return false
 	const windowText = windowWords.join(' ')
 	if (/\bfails?\s+to\b/i.test(windowText)) return true
-	const cuePattern = new RegExp(NEGATION_PATTERN.source, NEGATION_PATTERN.flags)
+	const slot = Symbol.for('@orkestrel/interpret:negationPattern')
+	const cached: unknown = Reflect.get(hasNegationBefore, slot)
+	const cuePattern =
+		cached instanceof RegExp ? cached : new RegExp(NEGATION_PATTERN.source, NEGATION_PATTERN.flags)
+	if (!(cached instanceof RegExp)) Reflect.set(hasNegationBefore, slot, cuePattern)
 	const cues = [...windowText.matchAll(cuePattern)].map((match) => match[0].toLowerCase())
 	if (cues.length === 0) return false
 	if (cues.some((cue) => cue !== 'no')) return true
@@ -6344,6 +6434,15 @@ export function extractReadbackScopes(text: string): readonly ReadbackScope[] {
 	}
 	const starts = [0, ...sentenceBreaks.map((pos) => pos + 1)]
 	const ends = [...sentenceBreaks, textLength]
+	const clauseSlot = Symbol.for('@orkestrel/interpret:readbackClauseScopePattern')
+	const cachedClause: unknown = Reflect.get(extractReadbackScopes, clauseSlot)
+	const clauseScopePattern =
+		cachedClause instanceof RegExp
+			? cachedClause
+			: new RegExp(READBACK_CLAUSE_SCOPE_PATTERN.source, READBACK_CLAUSE_SCOPE_PATTERN.flags)
+	if (!(cachedClause instanceof RegExp)) {
+		Reflect.set(extractReadbackScopes, clauseSlot, clauseScopePattern)
+	}
 	const leadPattern = /^(?:because|since|given\s+that|given|as|due\s+to|when|if|provided\s+that)\b/i
 	const sentences: ReadbackScope[] = []
 	for (let sentIdx = 0; sentIdx < starts.length; sentIdx += 1) {
@@ -6356,11 +6455,9 @@ export function extractReadbackScopes(text: string): readonly ReadbackScope[] {
 		const sentEnd = rawEnd - trailTrim
 		if (sentStart >= sentEnd) continue
 		const sentSlice = text.slice(sentStart, sentEnd)
-		const firstMarkerMatch = [
-			...sentSlice.matchAll(
-				new RegExp(READBACK_CLAUSE_SCOPE_PATTERN.source, READBACK_CLAUSE_SCOPE_PATTERN.flags),
-			),
-		].find((entry) => inAside[sentStart + entry.index] === 0)
+		const firstMarkerMatch = [...sentSlice.matchAll(clauseScopePattern)].find(
+			(entry) => inAside[sentStart + entry.index] === 0,
+		)
 		const firstMarkerPos =
 			firstMarkerMatch === undefined ? sentEnd : sentStart + firstMarkerMatch.index
 		const colonMatch = [...text.slice(sentStart, firstMarkerPos).matchAll(/:/g)].find((entry) => {
@@ -6399,9 +6496,7 @@ export function extractReadbackScopes(text: string): readonly ReadbackScope[] {
 		if (bodyStart < bodyEnd) {
 			const bodyText = text.slice(bodyStart, bodyEnd)
 			const rawSplits: Array<{ readonly offset: number; readonly role: ReadbackRole }> = []
-			for (const match of bodyText.matchAll(
-				new RegExp(READBACK_CLAUSE_SCOPE_PATTERN.source, READBACK_CLAUSE_SCOPE_PATTERN.flags),
-			)) {
+			for (const match of bodyText.matchAll(clauseScopePattern)) {
 				const abs = bodyStart + match.index
 				if (inAside[abs] !== 0) continue
 				const word = match[0].toLowerCase()
@@ -7289,7 +7384,18 @@ export function resolveCountFrame(
 ): string {
 	const table = lexicon.counts[key]
 	const fallback = lexicon.frames[key]
-	const selected = attempt(() => new Intl.PluralRules(locale).select(count))
+	const rulesSlot = Symbol.for('@orkestrel/interpret:pluralRules')
+	const rulesRaw: unknown = Reflect.get(resolveCountFrame, rulesSlot)
+	const rulesCache = rulesRaw instanceof Map ? rulesRaw : new Map<string, Intl.PluralRules>()
+	if (!(rulesRaw instanceof Map)) Reflect.set(resolveCountFrame, rulesSlot, rulesCache)
+	const selected = attempt(() => {
+		const cached: unknown = rulesCache.get(locale)
+		if (cached instanceof Intl.PluralRules) return cached.select(count)
+		const created = new Intl.PluralRules(locale)
+		if (rulesCache.size >= 64) rulesCache.clear()
+		rulesCache.set(locale, created)
+		return created.select(count)
+	})
 	const category = isSuccess(selected) ? selected.value : 'other'
 	return table[category] ?? table.other ?? fallback
 }

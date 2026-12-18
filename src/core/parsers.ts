@@ -61,32 +61,51 @@ export function parseRecipe(value: string): Recipe | undefined {
  * ```
  */
 export function parseLiteralNumber(raw: string, commaDecimal = false): ReadbackLiteral | undefined {
-	const standardFormat = { digits: READBACK_STANDARD_DIGITS, group: /,/g }
-	const localizedFormat = { digits: READBACK_LOCALIZED_DIGITS, group: /\./g, decimal: ',' }
-	const formats: ReadonlyArray<{
-		readonly digits: string
-		readonly group: RegExp
-		readonly decimal?: string
-	}> = commaDecimal ? [localizedFormat, standardFormat] : [standardFormat]
-	for (const format of formats) {
-		const pattern = new RegExp(
-			`^(?<leadingSign>[+-])?\\s*(?:${READBACK_CURRENCY_PREFIX}\\s*)?(?<innerSign>[+-])?\\s*(?<digits>${format.digits})\\s*(?<percentMark>%|\\bpercent\\b|\\bpct\\b)?(?:\\s+[a-z\\u0080-\\uffff./°]+|\\s*°[cf])?$`,
-			'i',
-		)
-		const match = pattern.exec(raw)
-		if (match?.groups === undefined) continue
-		const { leadingSign, innerSign, digits, percentMark } = match.groups
-		if (leadingSign !== undefined && innerSign !== undefined) return undefined
-		if (digits === undefined) continue
-		const stripped = digits.replace(format.group, '')
-		const normalizedDigits =
-			format.decimal === undefined ? stripped : stripped.replace(format.decimal, '.')
-		const magnitude = Number(normalizedDigits)
-		if (!isFiniteNumber(magnitude)) continue
-		const sign = leadingSign === '-' || innerSign === '-' ? -1 : 1
-		return { value: sign * magnitude, percent: percentMark !== undefined }
+	const stdSlot = Symbol.for('@orkestrel/interpret:literalNumberStandard')
+	const stdExisting: unknown = Reflect.get(parseLiteralNumber, stdSlot)
+	const stdPattern =
+		stdExisting instanceof RegExp
+			? stdExisting
+			: new RegExp(
+					`^(?<leadingSign>[+-])?\\s*(?:${READBACK_CURRENCY_PREFIX}\\s*)?(?<innerSign>[+-])?\\s*(?<digits>${READBACK_STANDARD_DIGITS})\\s*(?<percentMark>%|\\bpercent\\b|\\bpct\\b)?(?:\\s+[a-z\\u0080-\\uffff./°]+|\\s*°[cf])?$`,
+					'i',
+				)
+	if (!(stdExisting instanceof RegExp)) Reflect.set(parseLiteralNumber, stdSlot, stdPattern)
+
+	if (commaDecimal) {
+		const locSlot = Symbol.for('@orkestrel/interpret:literalNumberLocalized')
+		const locExisting: unknown = Reflect.get(parseLiteralNumber, locSlot)
+		const locPattern =
+			locExisting instanceof RegExp
+				? locExisting
+				: new RegExp(
+						`^(?<leadingSign>[+-])?\\s*(?:${READBACK_CURRENCY_PREFIX}\\s*)?(?<innerSign>[+-])?\\s*(?<digits>${READBACK_LOCALIZED_DIGITS})\\s*(?<percentMark>%|\\bpercent\\b|\\bpct\\b)?(?:\\s+[a-z\\u0080-\\uffff./°]+|\\s*°[cf])?$`,
+						'i',
+					)
+		if (!(locExisting instanceof RegExp)) Reflect.set(parseLiteralNumber, locSlot, locPattern)
+		const locMatch = locPattern.exec(raw)
+		if (locMatch?.groups !== undefined) {
+			const { leadingSign, innerSign, digits, percentMark } = locMatch.groups
+			if (leadingSign !== undefined && innerSign !== undefined) return undefined
+			if (digits !== undefined) {
+				const magnitude = Number(digits.replace(/\./g, '').replace(',', '.'))
+				if (isFiniteNumber(magnitude)) {
+					const sign = leadingSign === '-' || innerSign === '-' ? -1 : 1
+					return { value: sign * magnitude, percent: percentMark !== undefined }
+				}
+			}
+		}
 	}
-	return undefined
+
+	const stdMatch = stdPattern.exec(raw)
+	if (stdMatch?.groups === undefined) return undefined
+	const { leadingSign, innerSign, digits, percentMark } = stdMatch.groups
+	if (leadingSign !== undefined && innerSign !== undefined) return undefined
+	if (digits === undefined) return undefined
+	const magnitude = Number(digits.replace(/,/g, ''))
+	if (!isFiniteNumber(magnitude)) return undefined
+	const sign = leadingSign === '-' || innerSign === '-' ? -1 : 1
+	return { value: sign * magnitude, percent: percentMark !== undefined }
 }
 
 /**

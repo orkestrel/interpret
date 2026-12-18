@@ -197,7 +197,11 @@ export function compileEntities(
  * ```
  */
 export function scanNumbers(text: string, options?: NumberScanOptions): readonly ReadNumber[] {
-	return new NumberReader().read(text, options)
+	const slot = Symbol.for('@orkestrel/interpret:numberReader')
+	const existing: unknown = Reflect.get(scanNumbers, slot)
+	const reader = existing instanceof NumberReader ? existing : new NumberReader()
+	if (!(existing instanceof NumberReader)) Reflect.set(scanNumbers, slot, reader)
+	return reader.read(text, options)
 }
 
 /**
@@ -253,7 +257,16 @@ export function scanAccountNarration(
 		strict: resolved.strict,
 		detail: resolved.detail,
 	})
-	const narrator = new Narrator(narratorOptions)
+	const isDefaultNarrator = Object.keys(narratorOptions).length === 0
+	const slot = Symbol.for('@orkestrel/interpret:defaultNarrator')
+	const cachedNarrator: unknown = isDefaultNarrator
+		? Reflect.get(scanAccountNarration, slot)
+		: undefined
+	const narrator =
+		cachedNarrator instanceof Narrator ? cachedNarrator : new Narrator(narratorOptions)
+	if (isDefaultNarrator && !(cachedNarrator instanceof Narrator)) {
+		Reflect.set(scanAccountNarration, slot, narrator)
+	}
 	return narrator.verify(text, definition, result, verifyOptions)
 }
 
@@ -723,6 +736,7 @@ export function scanDeclarations(
 			readonly sliceStart: number
 			readonly sliceText: string
 			readonly unitSource?: MarkdownSource
+			readonly preScanned?: readonly DocumentDeclaration[]
 		}> = []
 
 		if (node.structure === 'stacked') {
@@ -763,6 +777,7 @@ export function scanDeclarations(
 							source: node.value,
 							sliceStart: firstClause.start,
 							sliceText: firstClause.text,
+							preScanned: innerFirst,
 						})
 					} else if (matchesDeclarationLabel(maskStrikethrough(node.label.text))) {
 						pairs.push({
@@ -785,17 +800,25 @@ export function scanDeclarations(
 				}
 			}
 		} else if (node.structure === 'table') {
-			const header0Masked =
-				node.header[0] !== undefined ? maskTableFootnotes(node.header[0].text) : ''
-			const headerNums =
-				node.header[0] !== undefined
-					? scanNumbers(header0Masked, resolved.numbers).filter(
+			const readableCellCache = new Map<string, readonly ReadNumber[]>()
+			for (const hCell of node.header) {
+				const masked = maskTableFootnotes(hCell.text)
+				if (!readableCellCache.has(masked)) {
+					readableCellCache.set(
+						masked,
+						scanNumbers(masked, resolved.numbers).filter(
 							(item) =>
 								item.value !== undefined &&
 								item.unreadable === undefined &&
 								item.foreign === undefined,
-						)
-					: []
+						),
+					)
+				}
+			}
+			const header0Masked =
+				node.header[0] !== undefined ? maskTableFootnotes(node.header[0].text) : ''
+			const headerNums =
+				node.header[0] !== undefined ? (readableCellCache.get(header0Masked) ?? []) : []
 			const headerFirstEcho =
 				headerNums.length === 2 &&
 				headerNums[0] !== undefined &&
@@ -819,12 +842,7 @@ export function scanDeclarations(
 				!/[.?!]\s+\S/u.test(headerFirstPost) &&
 				headerFirstPost.trim().split(/\s+/).filter(Boolean).length <= 3 &&
 				node.header.slice(1).every((cell) => {
-					const nums = scanNumbers(maskTableFootnotes(cell.text), resolved.numbers).filter(
-						(item) =>
-							item.value !== undefined &&
-							item.unreadable === undefined &&
-							item.foreign === undefined,
-					)
+					const nums = readableCellCache.get(maskTableFootnotes(cell.text)) ?? []
 					return nums.length !== 1
 				})
 			const headerFirstIsValueWord =
@@ -835,7 +853,7 @@ export function scanDeclarations(
 			let activeHeader: readonly MarkdownSource[] | undefined = node.header
 			let activeHeaderNumeric: readonly number[] = computeNumericHeaderColumns(
 				node.header,
-				(text) => scanNumbers(text, resolved.numbers),
+				(text) => readableCellCache.get(text) ?? scanNumbers(text, resolved.numbers),
 			)
 			for (let rowIndex = 0; rowIndex < tableRows.length; rowIndex += 1) {
 				const row = tableRows[rowIndex]
@@ -847,8 +865,23 @@ export function scanDeclarations(
 						.filter((t) => t.length > 0)
 					if (new Set(normPeriods).size === normPeriods.length) {
 						activeHeader = row
-						activeHeaderNumeric = computeNumericHeaderColumns(row, (text) =>
-							scanNumbers(text, resolved.numbers),
+						for (const rCell of row) {
+							const masked = maskTableFootnotes(rCell.text)
+							if (!readableCellCache.has(masked)) {
+								readableCellCache.set(
+									masked,
+									scanNumbers(masked, resolved.numbers).filter(
+										(item) =>
+											item.value !== undefined &&
+											item.unreadable === undefined &&
+											item.foreign === undefined,
+									),
+								)
+							}
+						}
+						activeHeaderNumeric = computeNumericHeaderColumns(
+							row,
+							(text) => readableCellCache.get(text) ?? scanNumbers(text, resolved.numbers),
 						)
 					} else {
 						activeHeader = undefined
@@ -871,12 +904,16 @@ export function scanDeclarations(
 					const cell = row[colIdx]
 					if (cell === undefined) continue
 					const cellMasked = maskTableFootnotes(cell.text)
-					const cellNums = scanNumbers(cellMasked, resolved.numbers).filter(
-						(item) =>
-							item.value !== undefined &&
-							item.unreadable === undefined &&
-							item.foreign === undefined,
-					)
+					const cachedCellNums = readableCellCache.get(cellMasked)
+					const cellNums =
+						cachedCellNums ??
+						scanNumbers(cellMasked, resolved.numbers).filter(
+							(item) =>
+								item.value !== undefined &&
+								item.unreadable === undefined &&
+								item.foreign === undefined,
+						)
+					if (cachedCellNums === undefined) readableCellCache.set(cellMasked, cellNums)
 					const isRedundantEcho =
 						cellNums.length === 2 &&
 						cellNums[0] !== undefined &&
@@ -908,12 +945,16 @@ export function scanDeclarations(
 					const firstCell = row[0]
 					if (firstCell !== undefined) {
 						const firstMasked = maskTableFootnotes(firstCell.text)
-						const firstNums = scanNumbers(firstMasked, resolved.numbers).filter(
-							(item) =>
-								item.value !== undefined &&
-								item.unreadable === undefined &&
-								item.foreign === undefined,
-						)
+						const cachedFirstNums = readableCellCache.get(firstMasked)
+						const firstNums =
+							cachedFirstNums ??
+							scanNumbers(firstMasked, resolved.numbers).filter(
+								(item) =>
+									item.value !== undefined &&
+									item.unreadable === undefined &&
+									item.foreign === undefined,
+							)
+						if (cachedFirstNums === undefined) readableCellCache.set(firstMasked, firstNums)
 						const firstEcho =
 							firstNums.length === 2 &&
 							firstNums[0] !== undefined &&
@@ -1002,8 +1043,8 @@ export function scanDeclarations(
 						const canProbeNext =
 							nextCell !== undefined &&
 							nextMasked.trim().length > 0 &&
-							scanInlineDeclarations(nextMasked, resolved.numbers).length === 0 &&
-							scanNumbers(nextMasked, resolved.numbers).length === 0
+							scanNumbers(nextMasked, resolved.numbers).length === 0 &&
+							scanInlineDeclarations(nextMasked, resolved.numbers).length === 0
 						inlineTargets.push({
 							source: cell,
 							sliceStart: 0,
@@ -1343,7 +1384,7 @@ export function scanDeclarations(
 		}
 
 		for (const target of inlineTargets) {
-			const inner = scanInlineDeclarations(target.sliceText, resolved.numbers)
+			const inner = target.preScanned ?? scanInlineDeclarations(target.sliceText, resolved.numbers)
 			for (const decl of inner) {
 				const maskedTargetUnit =
 					target.unitSource !== undefined ? maskStrikethrough(target.unitSource.text).trim() : ''

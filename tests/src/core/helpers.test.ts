@@ -61,7 +61,7 @@ import {
 	REASON_REFUSAL_CAUSES,
 	resolveOperand,
 } from '@orkestrel/reason'
-import { fillTemplate } from '@orkestrel/template'
+import { FILL_PATTERN, fillTemplate } from '@orkestrel/template'
 import {
 	AGREEMENT_FRAMES,
 	AGREEMENT_KEYS,
@@ -175,11 +175,16 @@ import {
 	combineReadbackPolarity,
 	createNarrator,
 	createInterpretContext,
+	CLAUSE_BREAK_PATTERN,
 	DEFAULT_LEXICON,
 	NARRATOR_REGISTERS,
+	NEGATION_PATTERN,
+	NUMBER_PATTERN,
 	PROSE_KEYS,
+	READBACK_CLAUSE_SCOPE_PATTERN,
 	REGISTER_LEXICONS,
 	REGISTER_VARIANTS,
+	resolveNumberScanOptions,
 	scanRecipeShape,
 	digestValue,
 	extractNumbers,
@@ -6035,5 +6040,68 @@ describe('layout option resolvers and declaration helpers (D3)', () => {
 				{ text: '200', segments: [] },
 			]),
 		).toBe(false)
+	})
+
+	it('isolates cached regex scans, PluralRules cache, and resolveNumberScanOptions fast-path', () => {
+		NUMBER_PATTERN.lastIndex = 99
+		CLAUSE_BREAK_PATTERN.lastIndex = 99
+		FILL_PATTERN.lastIndex = 99
+		NEGATION_PATTERN.lastIndex = 99
+		READBACK_CLAUSE_SCOPE_PATTERN.lastIndex = 99
+		try {
+			expect(extractNumbers('Income $50,000 and rate 6%')).toEqual([50000, 6])
+			expect(
+				findAnchoredNumber('rate 5, term 7', { start: 0, end: 4 }, [
+					{ start: 5, end: 6 },
+					{ start: 13, end: 14 },
+				]),
+			).toEqual({ index: 0, gap: 1 })
+			expect(collectSlots('{{1}} is a parent of {{2}}')).toEqual(['1', '2'])
+			expect(hasNegationBefore('Loan review does not hold', 21)).toBe(true)
+			expect(
+				extractReadbackScopes('Loan passes, because Age is 25 (minimum 21).')[0]?.scopes.map(
+					(s) => s.role,
+				),
+			).toEqual(['nucleus', 'premise'])
+		} finally {
+			NUMBER_PATTERN.lastIndex = 0
+			CLAUSE_BREAK_PATTERN.lastIndex = 0
+			FILL_PATTERN.lastIndex = 0
+			NEGATION_PATTERN.lastIndex = 0
+			READBACK_CLAUSE_SCOPE_PATTERN.lastIndex = 0
+		}
+
+		expect(resolveCountFrame('result.derived', 1, DEFAULT_LEXICON, 'en-US')).toBe(
+			resolveCountFrame('result.derived', 1, DEFAULT_LEXICON, 'en-US'),
+		)
+		expect(resolveCountFrame('result.derived', 2, DEFAULT_LEXICON, 'invalid_locale_tag!')).toBe(
+			DEFAULT_LEXICON.counts['result.derived'].other ?? DEFAULT_LEXICON.frames['result.derived'],
+		)
+
+		const defaultOff = resolveNumberScanOptions(undefined)
+		expect(Object.isFrozen(defaultOff)).toBe(true)
+		expect(defaultOff.signed).toBe(false)
+		expect(defaultOff.units.size).toBe(0)
+		expect(resolveNumberScanOptions({})).toBe(defaultOff)
+		expect(resolveNumberScanOptions({ signed: false })).toBe(defaultOff)
+		expect(invokeUnchecked(undefined, resolveNumberScanOptions, [{ signed: undefined }])).toBe(
+			defaultOff,
+		)
+		const defaultOn = resolveNumberScanOptions({ signed: true })
+		expect(defaultOn.signed).toBe(true)
+		expect(defaultOn.units.size).toBe(0)
+		expect(resolveNumberScanOptions({ signed: true })).toBe(defaultOn)
+
+		expect(
+			captureError(() => invokeUnchecked(undefined, resolveNumberScanOptions, [{ extra: true }])),
+		).toMatchObject({ code: 'OPTIONS' })
+		expect(
+			captureError(() => invokeUnchecked(undefined, resolveNumberScanOptions, [{ signed: 'yes' }])),
+		).toMatchObject({ code: 'OPTIONS' })
+		const getterOpts = Object.defineProperty({}, 'signed', {
+			enumerable: true,
+			get: () => true,
+		})
+		expect(resolveNumberScanOptions(getterOpts).signed).toBe(true)
 	})
 })

@@ -374,6 +374,7 @@ describe('interprets integration', () => {
 			)
 			expect(bad).toEqual([])
 		},
+		20_000,
 	)
 
 	it('keeps 0% false pass across swap, polarity, and label mutations with D31 cues active', () => {

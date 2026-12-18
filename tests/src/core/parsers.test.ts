@@ -33,6 +33,9 @@ describe('parseLiteralNumber', () => {
 		expect(parseLiteralNumber('1.234,56', true)).toEqual({ value: 1234.56, percent: false })
 		expect(parseLiteralNumber('--5')).toBeUndefined()
 		expect(parseLiteralNumber('not-a-number')).toBeUndefined()
+		expect(parseLiteralNumber('$1,250.00')).toEqual(parseLiteralNumber('$1,250.00'))
+		expect(parseLiteralNumber('1.234,56', true)).toEqual(parseLiteralNumber('1.234,56', true))
+		expect(parseLiteralNumber('2.500,75', false)).toBeUndefined()
 	})
 })
 

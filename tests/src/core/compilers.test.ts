@@ -4501,4 +4501,51 @@ describe('scanBindings — discrete schema-declared bindings', () => {
 			['status', 'st', undefined, 'active'],
 		])
 	})
+
+	it('keeps warm singletons isolated and preserves parity across repeated compiler scans', () => {
+		const overLimit = '1 '.repeat(INTERPRET_TEXT_LIMIT)
+		expect(captureError(() => scanNumbers(overLimit))).toMatchObject({ code: 'TEXT_LIMIT' })
+		expect(
+			captureError(() => invokeUnchecked(undefined, scanNumbers, ['10', { bad: true }])),
+		).toMatchObject({
+			code: 'OPTIONS',
+		})
+		const numSample = 'Income $12,500 and -4.5% over 30 days'
+		const firstNumbers = scanNumbers(numSample, { signed: true, units: ['days'] })
+		const secondNumbers = scanNumbers(numSample, { signed: true, units: ['days'] })
+		expect(firstNumbers).toEqual(secondNumbers)
+		expect(scanNumbers('50', { signed: false }).map((n) => n.value)).toEqual([50])
+		expect(scanNumbers('-50', { signed: false }).map((n) => n.unreadable)).toEqual(['undeclared'])
+
+		const tableDoc = [
+			'| Metric | 2025 | 2026 |',
+			'| --- | --- | --- |',
+			'| Revenue | $1,200 | $1,500 |',
+			'| Margin | 12.5% | 14.0% |',
+		].join('\n')
+		expect(scanDeclarations(tableDoc, { signed: true, interrupted: true })).toEqual(
+			scanDeclarations(tableDoc, { signed: true, interrupted: true }),
+		)
+
+		const pairDoc = 'Summary: Age: 34; Limit: $25,000; Rate: 5.5%'
+		const pairFirst = scanDeclarations(pairDoc, { signed: true, interrupted: true })
+		const pairSecond = scanDeclarations(pairDoc, { signed: true, interrupted: true })
+		expect(pairFirst).toEqual(pairSecond)
+		expect(pairFirst.map((d) => [d.label, d.value])).toEqual([
+			['age', 34],
+			['limit', 25000],
+			['rate', 5.5],
+		])
+
+		const def = createLogicalDefinition('loan', 'Loan', [
+			createRule('adult', [createAtom('age', 'from', 18)], createAtom('approved', 'equals', true), {
+				name: 'Adult',
+			}),
+		])
+		const reasonResult = createLogicalReasoner().reason({ age: 25 }, def)
+		const narrated = renderAccount(createNarrator().narrate(def, reasonResult))
+		expect(scanAccountNarration(narrated, def, reasonResult)).toEqual(
+			scanAccountNarration(narrated, def, reasonResult),
+		)
+	})
 })

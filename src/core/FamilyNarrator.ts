@@ -95,6 +95,8 @@ import {
  * ```
  */
 export class FamilyNarrator implements FamilyNarratorInterface {
+	static readonly #PLAIN_FORMAT_CACHE = new Map<string, Intl.NumberFormat>()
+
 	readonly #narrator: NarratorInterface
 	readonly #lexicon: Lexicon
 	readonly #glossary: Glossary
@@ -107,7 +109,7 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 		this.#lexicon = resolved.lexicon ?? DEFAULT_LEXICON
 		this.#glossary = resolved.glossary ?? { labels: {} }
 		this.#units = resolved.units ?? new Set(Object.keys(DEFAULT_FORMATS))
-		this.#plain = new Intl.NumberFormat(resolved.locale, DEFAULT_FORMATS.plain)
+		this.#plain = this.#resolvePlainFormat(resolved.locale)
 	}
 
 	describe(definition: FamilyDefinition): Account {
@@ -1577,5 +1579,14 @@ export class FamilyNarrator implements FamilyNarratorInterface {
 						...guide.filter((line) => line.source.rule === rule.id).flatMap((line) => line.gaps),
 					],
 		)
+	}
+
+	#resolvePlainFormat(locale: string): Intl.NumberFormat {
+		const cached = FamilyNarrator.#PLAIN_FORMAT_CACHE.get(locale)
+		if (cached !== undefined) return cached
+		if (FamilyNarrator.#PLAIN_FORMAT_CACHE.size >= 64) FamilyNarrator.#PLAIN_FORMAT_CACHE.clear()
+		const created = new Intl.NumberFormat(locale, DEFAULT_FORMATS.plain)
+		FamilyNarrator.#PLAIN_FORMAT_CACHE.set(locale, created)
+		return created
 	}
 }
