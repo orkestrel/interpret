@@ -900,5 +900,19 @@ describe('scanNumbers — declared attached units and signed literals', () => {
 		})
 
 		expect(reader.read('see five boxes and three classes')).toHaveLength(2)
+
+		expect(reader.read('none here at all without digits or number words')).toEqual([])
+		expect(reader.read('milestone done alone onyx bone tone stone phonemic')).toEqual([])
+		expect(reader.read('twenty-five')).toMatchObject([{ value: 25, word: true }])
+		expect(reader.read('foo_one')).toMatchObject([{ value: 1, word: true, weak: true }])
+		expect(reader.read('a dozen')).toMatchObject([{ value: 12, word: true }])
+		expect(reader.read('a thousand')).toMatchObject([{ value: 1000, word: true, scaled: true }])
+		expect(reader.read('twice a week')).toMatchObject([{ unreadable: 'frequency', word: true }])
+		expect(reader.read('half a million')).toMatchObject([{ value: 500000, word: true }])
+		expect(reader.read('couple of items')).toMatchObject([
+			{ unreadable: 'loose', loose: true, word: true },
+		])
+		expect(reader.read('usd 5', { units: ['kg'] })).toMatchObject([{ value: 5, money: true }])
+		expect(reader.read("one's")).toEqual([])
 	})
 })

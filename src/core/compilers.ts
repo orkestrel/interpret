@@ -400,6 +400,9 @@ export function scanInlineDeclarations(
 		scanNumbers(text, options)
 	}
 	const maskedText = maskStrikethrough(text)
+	const numberCandidate =
+		/\d|(?<![a-z])(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|grand|mil|dozen|half|quarter|once|twice|thrice|couple|few|several|handful|dozens|hundreds|thousands|pair|trio)(?![a-z])/i
+	if (maskedText.length === 0 || !numberCandidate.test(maskedText)) return Object.freeze([])
 	const resolvedScan = resolveNumberScanOptions(options)
 	const results: DocumentDeclaration[] = []
 	const pos = { offset: 0 }
@@ -410,6 +413,7 @@ export function scanInlineDeclarations(
 		const lineText = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
 		const lineStart = pos.offset
 		pos.offset = lineEnd + 1
+		if (!numberCandidate.test(lineText)) continue
 
 		const rotated = DECLARATION_ROTATED_PATTERN.exec(lineText)
 		if (rotated?.[1] !== undefined && rotated[2] !== undefined) {

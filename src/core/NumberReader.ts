@@ -48,6 +48,8 @@ import { ReaderToken } from './ReaderToken.js'
  */
 export class NumberReader implements NumberReaderInterface {
 	static readonly #EMPTY_SET: ReadonlySet<never> = new Set()
+	static readonly #HAS_NUMBER_CANDIDATE_RE =
+		/\d|(?<![a-z])(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|grand|mil|dozen|half|quarter|once|twice|thrice|couple|few|several|handful|dozens|hundreds|thousands|pair|trio)(?![a-z])/i
 	static readonly #CURRENCY_RE = new RegExp(
 		READER_SHAPES.currency.source,
 		READER_SHAPES.currency.flags,
@@ -89,6 +91,7 @@ export class NumberReader implements NumberReaderInterface {
 		if (text.length > INTERPRET_TEXT_LIMIT)
 			throw new InterpretError('TEXT_LIMIT', `Text exceeds ${INTERPRET_TEXT_LIMIT} UTF-16 units`)
 		try {
+			if (!NumberReader.#HAS_NUMBER_CANDIDATE_RE.test(text)) return []
 			const merged = this.#mergeNumbers(this.#scan(text))
 			if (!merged.some((token) => token.form === 'number')) return []
 			const tokens = this.#annotate(this.#markPairs(merged))
@@ -251,122 +254,131 @@ export class NumberReader implements NumberReaderInterface {
 				return index + 1
 			}
 			const rawRunEnd = this.#scanRunEnd(source, index, source.length)
-			const rawRun = source.slice(index, rawRunEnd)
 			const rawHasDigit = this.#hasAsciiDigit(source, index, rawRunEnd)
-			if (this.#close === 0) {
-				const listMatch =
-					rawHasDigit && rawRun.length <= 4 && code >= 48 && code <= 57
-						? /^(\d{1,3})([.)])$/.exec(rawRun)
-						: null
-				if (
-					listMatch?.[1] !== undefined &&
-					listMatch[2] !== undefined &&
-					rawRunEnd < source.length &&
-					this.#isSpaceCode(source.charCodeAt(rawRunEnd)) &&
-					this.#opensLine(source, index)
-				) {
-					const digits = listMatch[1]
-					const marker = listMatch[2]
-					const digitsEnd = index + digits.length
-					const markerEnd = rawRunEnd
-					const token = this.#numberToken(digits, index, digitsEnd)
-					token.mark({ value: Number(digits), foreign: 'list' })
-					tokens.push(token)
-					tokens.push(
-						new ReaderToken({
-							form: 'mark',
-							raw: marker,
-							lower: marker,
-							canon: marker,
-							start: digitsEnd,
-							end: markerEnd,
-						}),
-					)
-					return markerEnd
-				}
-				const md =
-					(code === 42 || code === 96) && rawRun.length >= 3
-						? /^(\*\*|\*|`)(.+?)\1([.,!?;)\]]*)$/.exec(rawRun)
-						: null
-				if (md?.[1] !== undefined && md[2] !== undefined && !/[*`()[\]\s]/.test(md[2])) {
-					const tail = md[3] ?? ''
-					const tailStart = index + md[1].length + md[2].length + md[1].length
-					const allClosersBalanced = [...tail].every(
-						(c, offset) => (c !== ')' && c !== ']') || this.#matchedClose.has(tailStart + offset),
-					)
-					if (allClosersBalanced) {
-						const openLen = md[1].length
+			if (
+				!rawHasDigit &&
+				(this.#close === 0 ? code !== 42 && code !== 96 : true) &&
+				!this.#canStartCurrency(code)
+			) {
+				const fastRunEnd = this.#close > index ? Math.min(rawRunEnd, this.#close) : rawRunEnd
+				this.#boundary = Math.max(index + 1, fastRunEnd)
+			} else {
+				const rawRun = source.slice(index, rawRunEnd)
+				if (this.#close === 0) {
+					const listMatch =
+						rawHasDigit && rawRun.length <= 4 && code >= 48 && code <= 57
+							? /^(\d{1,3})([.)])$/.exec(rawRun)
+							: null
+					if (
+						listMatch?.[1] !== undefined &&
+						listMatch[2] !== undefined &&
+						rawRunEnd < source.length &&
+						this.#isSpaceCode(source.charCodeAt(rawRunEnd)) &&
+						this.#opensLine(source, index)
+					) {
+						const digits = listMatch[1]
+						const marker = listMatch[2]
+						const digitsEnd = index + digits.length
+						const markerEnd = rawRunEnd
+						const token = this.#numberToken(digits, index, digitsEnd)
+						token.mark({ value: Number(digits), foreign: 'list' })
+						tokens.push(token)
 						tokens.push(
 							new ReaderToken({
 								form: 'mark',
-								raw: md[1],
-								lower: md[1],
-								canon: md[1],
-								start: index,
-								end: index + openLen,
+								raw: marker,
+								lower: marker,
+								canon: marker,
+								start: digitsEnd,
+								end: markerEnd,
 							}),
 						)
-						this.#close = index + openLen + md[2].length
-						this.#closeLen = openLen
-						return index + openLen
+						return markerEnd
+					}
+					const md =
+						(code === 42 || code === 96) && rawRun.length >= 3
+							? /^(\*\*|\*|`)(.+?)\1([.,!?;)\]]*)$/.exec(rawRun)
+							: null
+					if (md?.[1] !== undefined && md[2] !== undefined && !/[*`()[\]\s]/.test(md[2])) {
+						const tail = md[3] ?? ''
+						const tailStart = index + md[1].length + md[2].length + md[1].length
+						const allClosersBalanced = [...tail].every(
+							(c, offset) => (c !== ')' && c !== ']') || this.#matchedClose.has(tailStart + offset),
+						)
+						if (allClosersBalanced) {
+							const openLen = md[1].length
+							tokens.push(
+								new ReaderToken({
+									form: 'mark',
+									raw: md[1],
+									lower: md[1],
+									canon: md[1],
+									start: index,
+									end: index + openLen,
+								}),
+							)
+							this.#close = index + openLen + md[2].length
+							this.#closeLen = openLen
+							return index + openLen
+						}
+					}
+					const kv =
+						rawHasDigit &&
+						code >= 65 &&
+						(rawRun.includes(':') || rawRun.includes('=') || rawRun.includes(','))
+							? (this.#signed
+									? /^([\p{L}][\p{L}_'-]*)([:=,])([+-]?(?:\d|\.\d)[^:=]*)$/u
+									: /^([\p{L}][\p{L}_'-]*)([:=,])(\d[^:=]*|\.\d[^:=]*)$/u
+								).exec(rawRun)
+							: null
+					if (kv?.[1] !== undefined && kv[2] !== undefined) {
+						const prefixEnd = index + kv[1].length
+						tokens.push(this.#wordToken(kv[1], index, prefixEnd))
+						tokens.push(
+							new ReaderToken({
+								form: 'mark',
+								raw: kv[2],
+								lower: kv[2],
+								canon: kv[2],
+								start: prefixEnd,
+								end: prefixEnd + 1,
+							}),
+						)
+						this.#boundary = prefixEnd + 1
+						return prefixEnd + 1
 					}
 				}
-				const kv =
-					rawHasDigit &&
-					code >= 65 &&
-					(rawRun.includes(':') || rawRun.includes('=') || rawRun.includes(','))
-						? (this.#signed
-								? /^([\p{L}][\p{L}_'-]*)([:=,])([+-]?(?:\d|\.\d)[^:=]*)$/u
-								: /^([\p{L}][\p{L}_'-]*)([:=,])(\d[^:=]*|\.\d[^:=]*)$/u
-							).exec(rawRun)
-						: null
-				if (kv?.[1] !== undefined && kv[2] !== undefined) {
-					const prefixEnd = index + kv[1].length
-					tokens.push(this.#wordToken(kv[1], index, prefixEnd))
-					tokens.push(
-						new ReaderToken({
-							form: 'mark',
-							raw: kv[2],
-							lower: kv[2],
-							canon: kv[2],
-							start: prefixEnd,
-							end: prefixEnd + 1,
-						}),
-					)
-					this.#boundary = prefixEnd + 1
-					return prefixEnd + 1
-				}
-			}
-			const currency = this.#canStartCurrency(code)
-				? this.#execSticky(NumberReader.#CURRENCY_RE, source, index)
-				: undefined
-			const start = index + (currency?.length ?? 0)
-			const runLimit = this.#close > index ? this.#close : source.length
-			const runEnd =
-				currency === undefined && this.#close <= index
-					? rawRunEnd
-					: this.#scanRunEnd(source, start, runLimit)
-			const run =
-				currency === undefined && this.#close <= index ? rawRun : source.slice(start, runEnd)
-			const hasDigit =
-				currency === undefined && this.#close <= index
-					? rawHasDigit
-					: this.#hasAsciiDigit(source, index, runEnd)
-			this.#boundary = Math.max(index + 1, runEnd)
-			if (hasDigit) {
-				const trimmedInner = run.replace(/[)\]]+[.,!?;:]*$/, '')
-				const stripClosers = this.#close === 0 && !/[([)\]]/.test(trimmedInner)
-				const punctEndMatch = /[.,!?;:]+$/.exec(run)
-				const afterPunctEnd =
-					punctEndMatch === null ? run.length : run.length - punctEndMatch[0].length
-				const cleanedEndOffset = this.#cleanedEndOffset(run, start, afterPunctEnd, stripClosers)
-				const cleanedRun = run.slice(0, cleanedEndOffset)
-				const whole = source.slice(index, start + cleanedRun.length)
-				if (this.#hasAsciiDigit(whole, 0, whole.length) && !this.#matchesAdmittedToken(whole)) {
-					const token = this.#numberToken(whole, index, index + whole.length)
-					token.mark({ unreadable: 'undeclared' })
-					tokens.push(token)
-					return token.marks.end
+				const currency = this.#canStartCurrency(code)
+					? this.#execSticky(NumberReader.#CURRENCY_RE, source, index)
+					: undefined
+				const start = index + (currency?.length ?? 0)
+				const runLimit = this.#close > index ? this.#close : source.length
+				const runEnd =
+					currency === undefined && this.#close <= index
+						? rawRunEnd
+						: this.#scanRunEnd(source, start, runLimit)
+				const run =
+					currency === undefined && this.#close <= index ? rawRun : source.slice(start, runEnd)
+				const hasDigit =
+					currency === undefined && this.#close <= index
+						? rawHasDigit
+						: this.#hasAsciiDigit(source, index, runEnd)
+				this.#boundary = Math.max(index + 1, runEnd)
+				if (hasDigit) {
+					const trimmedInner = run.replace(/[)\]]+[.,!?;:]*$/, '')
+					const stripClosers = this.#close === 0 && !/[([)\]]/.test(trimmedInner)
+					const punctEndMatch = /[.,!?;:]+$/.exec(run)
+					const afterPunctEnd =
+						punctEndMatch === null ? run.length : run.length - punctEndMatch[0].length
+					const cleanedEndOffset = this.#cleanedEndOffset(run, start, afterPunctEnd, stripClosers)
+					const cleanedRun = run.slice(0, cleanedEndOffset)
+					const whole = source.slice(index, start + cleanedRun.length)
+					if (this.#hasAsciiDigit(whole, 0, whole.length) && !this.#matchesAdmittedToken(whole)) {
+						const token = this.#numberToken(whole, index, index + whole.length)
+						token.mark({ unreadable: 'undeclared' })
+						tokens.push(token)
+						return token.marks.end
+					}
 				}
 			}
 		}
