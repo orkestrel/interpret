@@ -84,7 +84,7 @@
 		"@orkestrel/program": "^0.0.33",
 		"@orkestrel/qualifier": "^0.0.35",
 		"@orkestrel/rater": "^0.0.34",
-		"@orkestrel/scaffold": "^0.0.172",
+		"@orkestrel/scaffold": "^0.0.173",
 		"@orkestrel/test": "^0.0.63",
 		"@orkestrel/workflow": "^0.0.39",
 		"@types/node": "^26.6.12",
