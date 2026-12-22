@@ -148,6 +148,28 @@ describe('NumberReader', () => {
 		expect(reader.read('drift -0.8 m')[0]?.value).not.toBe(-0.8)
 		expect(reader.read('$75k at 6%').map((number) => number.value)).toEqual([75000, 6])
 	})
+
+	it('remembers frozen options and reads live ones again after a change', () => {
+		const reader = new NumberReader()
+		const frozen = Object.freeze({ units: Object.freeze(['kg']), signed: true })
+		expect(reader.read('-5kg', frozen)[0]).toMatchObject({ value: -5, unit: 'kg' })
+		expect(reader.read('-5kg', frozen)[0]).toMatchObject({ value: -5, unit: 'kg' })
+
+		// A frozen record over a live list still changes when the list does.
+		const units = ['kg']
+		const shallow = Object.freeze({ units })
+		expect(reader.read('6box', shallow)[0]?.value).toBeUndefined()
+		units.push('box')
+		expect(reader.read('6box', shallow)[0]).toMatchObject({ value: 6, unit: 'box' })
+
+		const state = { signed: false }
+		const accessor = Object.freeze(
+			Object.defineProperty({}, 'signed', { get: () => state.signed, enumerable: true }),
+		)
+		expect(reader.read('-5', accessor)[0]?.value).toBeUndefined()
+		state.signed = true
+		expect(reader.read('-5', accessor)[0]?.value).toBe(-5)
+	})
 })
 
 describe('ReaderToken', () => {
@@ -162,8 +184,48 @@ describe('ReaderToken', () => {
 			4,
 		])
 		expect(token.marks).toEqual({ end: 6, index: 0, sentence: 0, segment: 0 })
+		const before = token.marks
 		token.mark({ value: 25, index: 3 })
+		expect(before).toEqual({ end: 6, index: 0, sentence: 0, segment: 0 })
 		expect(token.marks).toEqual({ end: 6, index: 3, sentence: 0, segment: 0, value: 25 })
 		expect(input.end).toBe(6)
+	})
+
+	it('keeps a canon it is given and otherwise folds a word to its canonical unit or singular', () => {
+		const given = new ReaderToken({
+			form: 'word',
+			raw: 'Hours',
+			lower: 'hours',
+			canon: 'given',
+			start: 0,
+			end: 5,
+		})
+		expect(given.canon).toBe('given')
+		const folds = [
+			['hrs', 'hour'],
+			['weeks', 'week'],
+			["week's", 'week'],
+			['companies', 'company'],
+			['boxes', 'box'],
+			['inches', 'inch'],
+			['classes', 'class'],
+			['glass', 'glass'],
+			['status', 'status'],
+			['basis', 'basis'],
+			['gas', 'gas'],
+			['box', 'box'],
+		] as const
+		for (const [lower, canon] of folds) {
+			const token = new ReaderToken({
+				form: 'word',
+				raw: lower,
+				lower,
+				start: 0,
+				end: lower.length,
+			})
+			expect([lower, token.canon, token.canon]).toEqual([lower, canon, canon])
+		}
+		const mark = new ReaderToken({ form: 'mark', raw: '@', lower: 'ats', start: 0, end: 1 })
+		expect(mark.canon).toBe('ats')
 	})
 })

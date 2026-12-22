@@ -1660,6 +1660,15 @@ export const READER_SCALES = Object.freeze({
 	}),
 })
 
+/**
+ * Matches a digit or number word, the least any text must hold before a number scan can find one.
+ *
+ * @remarks
+ * A text this pattern misses holds no number, so a scan skips it whole.
+ */
+export const NUMBER_CANDIDATE_PATTERN =
+	/\d|(?<![a-z])(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|grand|mil|dozen|half|quarter|once|twice|thrice|couple|few|several|handful|dozens|hundreds|thousands|pair|trio)(?![a-z])/i
+
 /** Holds the word lists `NumberReader` reads a number's surroundings by. */
 export const READER_WORDS = Object.freeze({
 	synonyms: Object.freeze<Record<string, string>>({
@@ -2200,6 +2209,72 @@ export const QUANTITY_UNITS: Readonly<Record<string, QuantityUnit>> = Object.fre
 })
 
 /**
+ * Maps every context-free unit spelling, canonical name or alias, to its {@link QuantityUnit} in a frozen record.
+ *
+ * @remarks
+ * No caller can change a spelling, and the record has no prototype, so no inherited name reads as
+ * one. Keys are lowercase with no trailing dot. The letters `m`, `s`, `g`, `l`, `c`,
+ * `f`, and `k` are absent because `parseQuantityUnit` resolves them only beside a declared measure.
+ *
+ * @example
+ * ```ts
+ * import { QUANTITY_ALIASES } from '@orkestrel/interpret'
+ *
+ * QUANTITY_ALIASES['hrs']?.unit // 'hour'
+ * QUANTITY_ALIASES['m'] // undefined
+ * ```
+ */
+export const QUANTITY_ALIASES: Readonly<Record<string, QuantityUnit>> = Object.freeze(
+	Object.assign(
+		Object.create(null),
+		...Object.entries({
+			each: 'ea',
+			percent: '% pct percentage',
+			usd: '$ us$ dollar dollars buck bucks',
+			eur: '€ euro euros',
+			gbp: '£ sterling',
+			cad: 'c$ ca$',
+			aud: 'a$ au$',
+			chf: 'franc francs',
+			jpy: '¥ yen',
+			millisecond: 'milliseconds ms msec msecs',
+			second: 'seconds sec secs',
+			minute: 'minutes min mins',
+			hour: 'hours hr hrs',
+			day: 'days',
+			week: 'weeks wk wks',
+			month: 'months mo mos mth mths',
+			year: 'years yr yrs',
+			decade: 'decades',
+			millimeter: 'millimeters millimetre millimetres mm',
+			centimeter: 'centimeters centimetre centimetres cm',
+			meter: 'meters metre metres',
+			kilometer: 'kilometers kilometre kilometres km kms',
+			inch: 'inches',
+			foot: 'feet ft',
+			yard: 'yards yd yds',
+			mile: 'miles mi',
+			gram: 'grams gramme grammes gm gms',
+			kilogram: 'kilograms kilogramme kilogrammes kg kgs kilo kilos',
+			ounce: 'ounces oz',
+			pound: 'pounds lb lbs',
+			milliliter: 'milliliters millilitre millilitres ml',
+			liter: 'liters litre litres',
+			gallon: 'gallons gal gals',
+			kelvin: 'kelvins °k',
+			celsius: '°c degc',
+			fahrenheit: '°f degf',
+		}).flatMap(([name, aliases]) => {
+			const unit = QUANTITY_UNITS[name]
+			return unit === undefined
+				? []
+				: aliases.split(' ').map((alias): Record<string, QuantityUnit> => ({ [alias]: unit }))
+		}),
+		QUANTITY_UNITS,
+	),
+)
+
+/**
  * Lists the connector tokens allowed between constituent parts of a compound physical or count phrase.
  *
  * @example
@@ -2351,6 +2426,40 @@ export const DECLARATION_WORDED_PATTERN =
 /** Matches a normalized calendar period header with an optional parenthesized qualifier. */
 export const DECLARATION_PERIOD_PATTERN =
 	/^(?:(?:19|20)\d{2}(?:\s*[-–—/]\s*(?:(?:19|20)\d{2}|\d{2}))?|(?:as\s+of\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(?:(?:[12]\d|3[01]|0?[1-9])(?:\s*,\s*|\s+))?(?:19|20)\d{2}|(?:fy|fiscal\s+year)\s*(?:19|20)\d{2}|q[1-4]\s*[-–—/]?\s*(?:19|20)\d{2}|(?:19|20)\d{2}\s*q[1-4]|(?:19|20)\d{2}\s*m(?:0[1-9]|1[0-2]))(?:\s*\([^()]{1,40}\))?$/iu
+
+/**
+ * Holds the shapes the declaration scanners split a clause, read a label, and admit a unit by.
+ *
+ * @remarks
+ * `break` and `cue` are gates: each matches wherever `clause` or `DECLARATION_WORDED_PATTERN`
+ * could, so a miss skips the costlier pattern. `clause` and `space` carry the global flag, so
+ * running either writes its `lastIndex`; the scanners run their own copies and never write these.
+ */
+export const DECLARATION_SHAPES = Object.freeze({
+	pipe: /^\s*([+-]?[$€£¥]?\s*\d[\d,]*(?:\.\d+)?(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2})[ \t]+\|[ \t]+([A-Za-z][A-Za-z0-9'_ -]{0,60}?)\s*[.;]?\s*$/u,
+	colon:
+		/^(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*(?:::|->)[ \t]*([A-Za-z][A-Za-z0-9'_ -]{0,60}?)(?=[ \t]*[,.;]|[ \t]+(?:[+-]?[$€£¥]?\d[\d,]*(?:\.\d+)?(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*(?:::|->|\())|[ \t]*$)/u,
+	paren:
+		/^(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*\(\s*([A-Za-z][A-Za-z0-9'_ -]{0,60}?)\s*\)(?=[ \t]*[,.;]|[ \t]+(?:[+-]?[$€£¥]?\d)|[ \t]*$)/u,
+	gap: /^[\s,;:-]*$/u,
+	trailing: /^([ \t]+)([^\s,;:.!?()[\]]+)/,
+	symbol: /^[%$€£¥]$/,
+	code: /^(?:usd|eur|gbp|cad|aud|chf|jpy|cny)$/i,
+	currency: /^\s*[$€£¥]/u,
+	year: /^(?:19|20)\d{2}$/u,
+	cue: /(?:^|\s)(?:at|to|as|of|is|are|was|were|reads?|marks|marked|shows|posts|posted|totals|totaled|reached|reaches|measures|measured|notes|noted|lists|listed|sets|equals)$/iu,
+	qualifier:
+		/^(?:in|of|per|as|for|to|at|by|on|from|with|see|or|and|not|no|approx|approximately|about|around|est|estimated|unaudited|audited|restated|adjusted)\b/iu,
+	stop: /^(?:a|an|the|in|of|on|at|to|by|for|from|with|per|as|or|and|nor|but|not|no|if|when|while|where|then|than|that|this|these|those|it|its|there|here|which|who|whom|whose|what|how|see|check|refer|consult|compare)$/u,
+	citation: /^(?:see|refer\s+to|consult)\s+/u,
+	break: /[;|/]|\.(?:\s|$)/u,
+	clause: /\s*(?:;|\s+\/\s+|\|)\s*|\.(?=\s|$)/gu,
+	plain: /^[A-Za-z0-9'_]+(?: [A-Za-z0-9'_]+)*$/u,
+	space: /\s+/gu,
+	marker: /^(?:[-*•]\s+|\(?[a-z0-9]{1,2}[).]\s+|\[[a-z0-9]{1,2}\]\s*)/u,
+	tail: /[\s:.–—-]+$/u,
+	bracket: /^\[([a-z][a-z0-9 '_-]{0,60})\]$/u,
+})
 
 /** Matches bounded inline Markdown footnote markers (`[^label]`) inside table cells. */
 export const TABLE_FOOTNOTE_PATTERN = /\[\^[^\]\r\n]{1,16}\]/gu

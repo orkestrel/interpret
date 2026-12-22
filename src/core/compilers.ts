@@ -23,7 +23,7 @@ import type {
 import { holds, isArray, isString, pickDefined } from '@orkestrel/contract'
 import {
 	isLayoutDocument,
-	parseLayoutProvenance,
+	parseLayout,
 	projectMarkdownSpan,
 	sliceSource,
 	walkLayoutNodes,
@@ -33,8 +33,10 @@ import {
 	DECLARATION_PERIOD_PATTERN,
 	DECLARATION_PUNCTUATED_PATTERN,
 	DECLARATION_ROTATED_PATTERN,
+	DECLARATION_SHAPES,
 	DECLARATION_WORDED_PATTERN,
 	INTERPRET_TEXT_LIMIT,
+	NUMBER_CANDIDATE_PATTERN,
 	READER_WORDS,
 } from './constants.js'
 import { InterpretError } from './errors.js'
@@ -400,9 +402,7 @@ export function scanInlineDeclarations(
 		scanNumbers(text, options)
 	}
 	const maskedText = maskStrikethrough(text)
-	const numberCandidate =
-		/\d|(?<![a-z])(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|grand|mil|dozen|half|quarter|once|twice|thrice|couple|few|several|handful|dozens|hundreds|thousands|pair|trio)(?![a-z])/i
-	if (maskedText.length === 0 || !numberCandidate.test(maskedText)) return Object.freeze([])
+	if (!NUMBER_CANDIDATE_PATTERN.test(maskedText)) return Object.freeze([])
 	const resolvedScan = resolveNumberScanOptions(options)
 	const results: DocumentDeclaration[] = []
 	const pos = { offset: 0 }
@@ -413,7 +413,7 @@ export function scanInlineDeclarations(
 		const lineText = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
 		const lineStart = pos.offset
 		pos.offset = lineEnd + 1
-		if (!numberCandidate.test(lineText)) continue
+		if (!NUMBER_CANDIDATE_PATTERN.test(lineText)) continue
 
 		const rotated = DECLARATION_ROTATED_PATTERN.exec(lineText)
 		if (rotated?.[1] !== undefined && rotated[2] !== undefined) {
@@ -470,10 +470,7 @@ export function scanInlineDeclarations(
 			firstPipe > 0 &&
 			firstPipe === lineText.lastIndexOf('|')
 		) {
-			const pipeRot =
-				/^\s*([+-]?[$€£¥]?\s*\d[\d,]*(?:\.\d+)?(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2})[ \t]+\|[ \t]+([A-Za-z][A-Za-z0-9'_ -]{0,60}?)\s*[.;]?\s*$/u.exec(
-					lineText,
-				)
+			const pipeRot = DECLARATION_SHAPES.pipe.exec(lineText)
 			if (pipeRot?.[1] !== undefined && pipeRot[2] !== undefined) {
 				const leftText = pipeRot[1]
 				const rawRight = pipeRot[2].trim()
@@ -487,9 +484,9 @@ export function scanInlineDeclarations(
 				const antiIndexOk =
 					entry !== undefined &&
 					(entry.unit !== undefined ||
-						/^\s*[$€£¥]/u.test(leftText) ||
+						DECLARATION_SHAPES.currency.test(leftText) ||
 						leftText.slice(entry.end).trim().length > 0 ||
-						(!/^(?:19|20)\d{2}$/u.test(leftText.trim()) &&
+						(!DECLARATION_SHAPES.year.test(leftText.trim()) &&
 							normalizeDeclarationLabel(rawRight).split(' ').length >= 2))
 				if (
 					entry !== undefined &&
@@ -533,20 +530,31 @@ export function scanInlineDeclarations(
 			}
 		}
 
-		for (const clause of splitDeclarationClauses(lineText, lineStart)) {
+		const lineLead = lineText.length - lineText.trimStart().length
+		const lineBody = lineText.trim()
+		// A line with no break is one clause, which needs neither the split nor its frozen records.
+		const clauses = DECLARATION_SHAPES.break.test(lineText)
+			? splitDeclarationClauses(lineText, lineStart)
+			: [{ text: lineBody, start: lineStart + lineLead }]
+		for (const clause of clauses) {
 			const entries = scanNumbers(clause.text, options)
 			const prev = { offset: 0 }
 			for (let entryIdx = 0; entryIdx < entries.length; entryIdx += 1) {
 				const entry = entries[entryIdx]
 				if (entry === undefined || entry.start < prev.offset) continue
 				const sliceFrom = Math.min(prev.offset, entry.start)
+				// The attached unit only moves where the next number's prefix starts.
+				const spaceCode =
+					entry.foreign === undefined && entryIdx + 1 < entries.length
+						? clause.text.charCodeAt(entry.end)
+						: 0
 				const trailing =
-					entry.foreign === undefined
-						? /^([ \t]+)([^\s,;:.!?()[\]]+)/.exec(clause.text.slice(entry.end))
+					spaceCode === 32 || spaceCode === 9
+						? DECLARATION_SHAPES.trailing.exec(clause.text.slice(entry.end))
 						: null
 				const unitTok = trailing?.[2]
 				const unitLower = unitTok?.toLowerCase() ?? ''
-				const unitStem = unitLower.replace(/s$/, '')
+				const unitStem = unitLower.endsWith('s') ? unitLower.slice(0, -1) : unitLower
 				const isAttachedUnit =
 					trailing !== null &&
 					unitTok !== undefined &&
@@ -558,8 +566,8 @@ export function scanInlineDeclarations(
 						resolvedScan.units.has(unitLower) ||
 						resolvedScan.units.has(unitStem) ||
 						(entry.unit !== undefined && unitLower === entry.unit.toLowerCase()) ||
-						/^[%$€£¥]$/.test(unitTok) ||
-						/^(?:usd|eur|gbp|cad|aud|chf|jpy|cny)$/i.test(unitTok))
+						DECLARATION_SHAPES.symbol.test(unitTok) ||
+						DECLARATION_SHAPES.code.test(unitTok))
 				prev.offset =
 					isAttachedUnit && trailing !== null ? entry.end + trailing[0].length : entry.end
 				if (
@@ -570,21 +578,31 @@ export function scanInlineDeclarations(
 					continue
 				}
 				const prefix = clause.text.slice(sliceFrom, entry.start)
-				const punctuated = DECLARATION_PUNCTUATED_PATTERN.exec(prefix)
-				const worded = punctuated === null ? DECLARATION_WORDED_PATTERN.exec(prefix) : null
+				const lead = prefix.trimEnd()
+				// Both prefix patterns search from every start, so each runs only on an ending it admits.
+				const leadEnd = lead.charAt(lead.length - 1)
+				const punctuated =
+					leadEnd !== '' && ':=>-–—'.includes(leadEnd)
+						? DECLARATION_PUNCTUATED_PATTERN.exec(prefix)
+						: null
+				const worded =
+					punctuated === null &&
+					lead.length < prefix.length &&
+					DECLARATION_SHAPES.cue.test(lead.slice(lead.lastIndexOf(' ') + 1))
+						? DECLARATION_WORDED_PATTERN.exec(prefix)
+						: null
 				const rawLabel = punctuated?.[1] ?? punctuated?.[2] ?? worded?.[1]
 				if (rawLabel === undefined) {
 					const suffix = clause.text.slice(entry.end)
 					const colonMatch =
-						/^(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*(?:::|->)[ \t]*([A-Za-z][A-Za-z0-9'_ -]{0,60}?)(?=[ \t]*[,.;]|[ \t]+(?:[+-]?[$€£¥]?\d[\d,]*(?:\.\d+)?(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*(?:::|->|\())|[ \t]*$)/u.exec(
-							suffix,
-						)
-					const parenMatch =
-						colonMatch === null && /^[\s,;:-]*$/u.test(prefix)
-							? /^(?:[ \t]+(?:[%$€£¥°]|[A-Za-z][A-Za-z/°'-]{0,19})){0,2}[ \t]*\(\s*([A-Za-z][A-Za-z0-9'_ -]{0,60}?)\s*\)(?=[ \t]*[,.;]|[ \t]+(?:[+-]?[$€£¥]?\d)|[ \t]*$)/u.exec(
-									suffix,
-								)
+						suffix.includes('::') || suffix.includes('->')
+							? DECLARATION_SHAPES.colon.exec(suffix)
 							: null
+					const parenMatch =
+						colonMatch === null && suffix.includes('(') && DECLARATION_SHAPES.gap.test(prefix)
+							? DECLARATION_SHAPES.paren.exec(suffix)
+							: null
+					if (colonMatch === null && parenMatch === null) continue
 					const rawColonLabel = colonMatch?.[1]?.trim()
 					const rawParenLabel = parenMatch?.[1]?.trim()
 					const isValidColon = rawColonLabel !== undefined && matchesDeclarationLabel(rawColonLabel)
@@ -593,9 +611,7 @@ export function scanInlineDeclarations(
 						rawParenLabel !== undefined &&
 						matchesDeclarationLabel(rawParenLabel) &&
 						normalizeDeclarationLabel(rawParenLabel).split(' ').length >= 2 &&
-						!/^(?:in|of|per|as|for|to|at|by|on|from|with|see|or|and|not|no|approx|approximately|about|around|est|estimated|unaudited|audited|restated|adjusted)\b/iu.test(
-							rawParenLabel,
-						)
+						!DECLARATION_SHAPES.qualifier.test(rawParenLabel)
 					const matchedRawLabel = isValidColon
 						? rawColonLabel
 						: isValidParen
@@ -646,10 +662,7 @@ export function scanInlineDeclarations(
 				if (label.length === 0) continue
 				if (
 					punctuated === null &&
-					(/^(?:a|an|the|in|of|on|at|to|by|for|from|with|per|as|or|and|nor|but|not|no|if|when|while|where|then|than|that|this|these|those|it|its|there|here|which|who|whom|whose|what|how|see|check|refer|consult|compare)$/u.test(
-						label,
-					) ||
-						/^(?:see|refer\s+to|consult)\s+/u.test(label))
+					(DECLARATION_SHAPES.stop.test(label) || DECLARATION_SHAPES.citation.test(label))
 				) {
 					continue
 				}
@@ -715,7 +728,7 @@ export function scanDeclarations(
 		throw new InterpretError('OPTIONS', 'Declaration scan input must be a string or LayoutDocument')
 	}
 	const document: LayoutDocument = isString(input)
-		? parseLayoutProvenance(input, pickDefined({ tab: resolved.tab }))[0]
+		? parseLayout(input, pickDefined({ tab: resolved.tab }))
 		: input
 
 	const nodes: LayoutTreeNode[] = []
@@ -772,6 +785,12 @@ export function scanDeclarations(
 					interrupted: false,
 				})
 			} else {
+				if (
+					node.value.text.length <= INTERPRET_TEXT_LIMIT &&
+					!NUMBER_CANDIDATE_PATTERN.test(node.value.text)
+				) {
+					continue
+				}
 				const clauses = splitDeclarationClauses(maskStrikethrough(node.value.text), 0)
 				const firstClause = clauses[0]
 				if (firstClause !== undefined) {
@@ -1277,6 +1296,13 @@ export function scanDeclarations(
 			}
 		} else if (node.structure === 'paragraph' || node.structure === 'entry') {
 			const source = node.structure === 'paragraph' ? node.source : node.content
+			// Text past the limit still goes on, because the scan is what refuses it.
+			if (
+				source.text.length <= INTERPRET_TEXT_LIMIT &&
+				!NUMBER_CANDIDATE_PATTERN.test(source.text)
+			) {
+				continue
+			}
 			const maskedSource = maskStrikethrough(source.text)
 			if (maskedSource.trim().length > 0) {
 				inlineTargets.push({ source, sliceStart: 0, sliceText: maskedSource })
@@ -1554,7 +1580,7 @@ export function scanBindings(
 	if (byLabel.size === 0) return Object.freeze([])
 
 	const document: LayoutDocument = isString(input)
-		? parseLayoutProvenance(input, pickDefined({ tab: tabOpt }))[0]
+		? parseLayout(input, pickDefined({ tab: tabOpt }))
 		: input
 	const nodes: LayoutTreeNode[] = []
 	walkLayoutNodes(document, (node) => {

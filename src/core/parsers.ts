@@ -8,6 +8,7 @@ import type {
 } from './types.js'
 import { isFiniteNumber, parseJSONAs } from '@orkestrel/contract'
 import {
+	QUANTITY_ALIASES,
 	QUANTITY_UNITS,
 	READBACK_CURRENCY_PREFIX,
 	READBACK_LOCALIZED_DIGITS,
@@ -126,10 +127,12 @@ export function parseLiteralNumber(raw: string, commaDecimal = false): ReadbackL
  * ```
  */
 export function parseQuantityUnit(word: string, measure?: EntityMeasure): QuantityUnit | undefined {
+	if (measure === undefined && Object.hasOwn(QUANTITY_ALIASES, word)) return QUANTITY_ALIASES[word]
 	const trimmed = word.trim().toLowerCase()
-	if (trimmed === '') return undefined
-	const cleaned = trimmed.replace(/\.+$/u, '')
-	if (cleaned === '') return undefined
+	const cut = { at: trimmed.length }
+	while (cut.at > 0 && trimmed.charCodeAt(cut.at - 1) === 46) cut.at -= 1
+	if (cut.at === 0) return undefined
+	const cleaned = cut.at === trimmed.length ? trimmed : trimmed.slice(0, cut.at)
 
 	if (measure !== undefined) {
 		if (measure.dimension === 'length' && trimmed === 'in.') return QUANTITY_UNITS.inch
@@ -150,154 +153,7 @@ export function parseQuantityUnit(word: string, measure?: EntityMeasure): Quanti
 		if (measure.dimension === 'temperature' && cleaned === 'k') return QUANTITY_UNITS.kelvin
 	}
 
-	if (Object.hasOwn(QUANTITY_UNITS, cleaned)) return QUANTITY_UNITS[cleaned]
-
-	switch (cleaned) {
-		case 'ea':
-			return QUANTITY_UNITS.each
-		case '%':
-		case 'pct':
-		case 'percentage':
-			return QUANTITY_UNITS.percent
-		case '$':
-		case 'us$':
-		case 'dollar':
-		case 'dollars':
-		case 'buck':
-		case 'bucks':
-			return QUANTITY_UNITS.usd
-		case '€':
-		case 'euro':
-		case 'euros':
-			return QUANTITY_UNITS.eur
-		case '£':
-		case 'sterling':
-			return QUANTITY_UNITS.gbp
-		case 'c$':
-		case 'ca$':
-			return QUANTITY_UNITS.cad
-		case 'a$':
-		case 'au$':
-			return QUANTITY_UNITS.aud
-		case 'franc':
-		case 'francs':
-			return QUANTITY_UNITS.chf
-		case '¥':
-		case 'yen':
-			return QUANTITY_UNITS.jpy
-		case 'milliseconds':
-		case 'ms':
-		case 'msec':
-		case 'msecs':
-			return QUANTITY_UNITS.millisecond
-		case 'seconds':
-		case 'sec':
-		case 'secs':
-			return QUANTITY_UNITS.second
-		case 'minutes':
-		case 'min':
-		case 'mins':
-			return QUANTITY_UNITS.minute
-		case 'hours':
-		case 'hr':
-		case 'hrs':
-			return QUANTITY_UNITS.hour
-		case 'days':
-			return QUANTITY_UNITS.day
-		case 'weeks':
-		case 'wk':
-		case 'wks':
-			return QUANTITY_UNITS.week
-		case 'months':
-		case 'mo':
-		case 'mos':
-		case 'mth':
-		case 'mths':
-			return QUANTITY_UNITS.month
-		case 'years':
-		case 'yr':
-		case 'yrs':
-			return QUANTITY_UNITS.year
-		case 'decades':
-			return QUANTITY_UNITS.decade
-		case 'millimeters':
-		case 'millimetre':
-		case 'millimetres':
-		case 'mm':
-			return QUANTITY_UNITS.millimeter
-		case 'centimeters':
-		case 'centimetre':
-		case 'centimetres':
-		case 'cm':
-			return QUANTITY_UNITS.centimeter
-		case 'meters':
-		case 'metre':
-		case 'metres':
-			return QUANTITY_UNITS.meter
-		case 'kilometers':
-		case 'kilometre':
-		case 'kilometres':
-		case 'km':
-		case 'kms':
-			return QUANTITY_UNITS.kilometer
-		case 'inches':
-			return QUANTITY_UNITS.inch
-		case 'feet':
-		case 'ft':
-			return QUANTITY_UNITS.foot
-		case 'yards':
-		case 'yd':
-		case 'yds':
-			return QUANTITY_UNITS.yard
-		case 'miles':
-		case 'mi':
-			return QUANTITY_UNITS.mile
-		case 'grams':
-		case 'gramme':
-		case 'grammes':
-		case 'gm':
-		case 'gms':
-			return QUANTITY_UNITS.gram
-		case 'kilograms':
-		case 'kilogramme':
-		case 'kilogrammes':
-		case 'kg':
-		case 'kgs':
-		case 'kilo':
-		case 'kilos':
-			return QUANTITY_UNITS.kilogram
-		case 'ounces':
-		case 'oz':
-			return QUANTITY_UNITS.ounce
-		case 'pounds':
-		case 'lb':
-		case 'lbs':
-			return QUANTITY_UNITS.pound
-		case 'milliliters':
-		case 'millilitre':
-		case 'millilitres':
-		case 'ml':
-			return QUANTITY_UNITS.milliliter
-		case 'liters':
-		case 'litre':
-		case 'litres':
-			return QUANTITY_UNITS.liter
-		case 'gallons':
-		case 'gal':
-		case 'gals':
-			return QUANTITY_UNITS.gallon
-		case 'kelvins':
-		case '°k':
-			return QUANTITY_UNITS.kelvin
-		case '°c':
-		case 'degc':
-			return QUANTITY_UNITS.celsius
-		case '°f':
-		case 'degf':
-			return QUANTITY_UNITS.fahrenheit
-		default:
-			return undefined
-	}
+	return Object.hasOwn(QUANTITY_ALIASES, cleaned) ? QUANTITY_ALIASES[cleaned] : undefined
 }
 
 /**

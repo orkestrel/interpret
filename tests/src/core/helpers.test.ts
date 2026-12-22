@@ -176,6 +176,7 @@ import {
 	createNarrator,
 	createInterpretContext,
 	CLAUSE_BREAK_PATTERN,
+	DECLARATION_SHAPES,
 	DEFAULT_LEXICON,
 	NARRATOR_REGISTERS,
 	NEGATION_PATTERN,
@@ -5748,6 +5749,27 @@ describe('layout option resolvers and declaration helpers (D3)', () => {
 			tab: 4,
 			interrupted: false,
 		})
+		const switches = { signed: true, interrupted: true }
+		expect(resolveDeclarationScanOptions(switches)).toEqual({
+			numbers: { signed: true },
+			tab: undefined,
+			interrupted: true,
+		})
+		expect(resolveDeclarationScanOptions({ ...switches })).toBe(
+			resolveDeclarationScanOptions(switches),
+		)
+		expect(resolveDeclarationScanOptions({})).toBe(resolveDeclarationScanOptions())
+		for (const options of [
+			{ signed: 1 },
+			{ interrupted: 'yes' },
+			{ signed: true, other: 1 },
+			Object.defineProperty({}, 'hidden', { value: 1 }),
+			Object.defineProperty({}, 'signed', { get: () => 1, enumerable: true }),
+		]) {
+			expect(() => Reflect.apply(resolveDeclarationScanOptions, undefined, [options])).toThrow(
+				/option/u,
+			)
+		}
 		expect(resolveNormalizerOptions({ layout: { tab: 4 } }).layout).toEqual({ tab: 4 })
 		expect(resolveInterpretOptions({ layout: true }).layout).toBe(true)
 		expect(resolveInterpretTurnOptions({ layout: { interrupted: true } }).layout).toEqual({
@@ -5783,6 +5805,50 @@ describe('layout option resolvers and declaration helpers (D3)', () => {
 			{ text: 'C: 5', start: 34, end: 38 },
 			{ text: 'Next', start: 40, end: 44 },
 		])
+	})
+
+	it('splits clauses and normalizes labels without writing the published global patterns', () => {
+		Object.freeze(DECLARATION_SHAPES.clause)
+		Object.freeze(DECLARATION_SHAPES.space)
+		for (const round of [1, 2]) {
+			expect(
+				splitDeclarationClauses(`A: ${round}; B: 2 | C: 3. Next`).map((clause) => clause.text),
+			).toEqual([`A: ${round}`, 'B: 2', 'C: 3', 'Next'])
+			expect(normalizeDeclarationLabel('  (a)  Gross \t Weight: ')).toBe('gross weight')
+		}
+		expect(DECLARATION_SHAPES.clause.lastIndex).toBe(0)
+		expect(DECLARATION_SHAPES.space.lastIndex).toBe(0)
+	})
+
+	it('scales a short decimal by a power of ten to the same reading as the long arithmetic', () => {
+		const readings = [
+			['2.05', 1_000_000, { value: 2_050_000 }],
+			['1,234.5', 1_000, { value: 1_234_500 }],
+			['.5', 1_000, { value: 500 }],
+			['0', 1_000, { value: 0 }],
+			['0.000', 100, { value: 0 }],
+			['0007', 100, { value: 700 }],
+			['1.2345', 1_000, { value: 1234.5 }],
+			['9007199.254740991', 1_000_000_000, { value: Number.MAX_SAFE_INTEGER }],
+			['9007199.254740992', 1_000_000_000, { unreadable: 'overflow' }],
+			['9007199254740.99', 1_000, { value: 9_007_199_254_740_990 }],
+			['9007199254741', 1_000, { unreadable: 'overflow' }],
+			[' 5 ', 1_000, { value: 5_000 }],
+			['', 1_000, { unreadable: 'precision' }],
+			['.', 1_000, { unreadable: 'precision' }],
+			['5.', 1_000, { unreadable: 'precision' }],
+			[',123', 1_000, { unreadable: 'precision' }],
+			['1,23', 1_000, { unreadable: 'precision' }],
+			['1234,567', 1_000, { unreadable: 'precision' }],
+			['1,234567', 1_000, { unreadable: 'precision' }],
+			['1,23.5', 1_000, { unreadable: 'precision' }],
+			['1.2.3', 1_000, { unreadable: 'precision' }],
+			['1.2,345', 1_000, { unreadable: 'precision' }],
+			['-5', 1_000, { unreadable: 'precision' }],
+		] as const
+		for (const [digits, scale, expected] of readings) {
+			expect([digits, computeScaledDecimal(digits, scale)]).toEqual([digits, expected])
+		}
 	})
 
 	it('masks single-line strikethrough spans with equal-length spaces while leaving single tildes, fences, and unclosed runs intact', () => {

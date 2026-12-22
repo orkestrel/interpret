@@ -748,13 +748,14 @@ export interface WordNumberResult {
  *
  * @remarks
  * `index`, `sentence`, and `segment` are not input: each initializes to `0` on construction, and
- * the number reader's passes set them as they walk.
+ * the number reader's passes set them as they walk. A token given no `canon` reads its own on the
+ * first access: a word folds to its canonical unit or singular, and any other form keeps `lower`.
  */
 export interface ReaderTokenInput {
 	readonly form: ReaderTokenForm
 	readonly raw: string
 	readonly lower: string
-	readonly canon: string
+	readonly canon?: string
 	readonly start: number
 	readonly end: number
 }

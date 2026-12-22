@@ -196,6 +196,7 @@ import {
 	CONTESTED_REFUSAL_REASONS,
 	COUNT_KEYS,
 	DECLARATION_PERIOD_PATTERN,
+	DECLARATION_SHAPES,
 	DEFAULT_INTERPRET_FLOOR,
 	DEFAULT_LEXICON,
 	FRAME_SLOTS,
@@ -2587,6 +2588,39 @@ export function resolveDeclarationScanOptions(options?: DeclarationScanOptions):
 	readonly tab: number | undefined
 	readonly interrupted: boolean
 } {
+	const slot = Symbol.for('@orkestrel/interpret:declarationScanDefaults')
+	const existing: unknown = Reflect.get(resolveDeclarationScanOptions, slot)
+	const settled =
+		existing instanceof Map
+			? existing
+			: new Map<string, ReturnType<typeof resolveDeclarationScanOptions>>(
+					[false, true].flatMap((signed) =>
+						[false, true].map((interrupted) => [
+							`${signed} ${interrupted}`,
+							Object.freeze({ numbers: Object.freeze({ signed }), tab: undefined, interrupted }),
+						]),
+					),
+				)
+	if (!(existing instanceof Map)) Reflect.set(resolveDeclarationScanOptions, slot, settled)
+	// The shape most callers pass: a plain record of nothing but the two switches.
+	const switches = attempt(() => {
+		if (options === undefined) return 'false false'
+		const proto: unknown = Reflect.getPrototypeOf(options)
+		if (proto !== Object.prototype && proto !== null) return undefined
+		if (!Reflect.ownKeys(options).every((key) => key === 'signed' || key === 'interrupted')) {
+			return undefined
+		}
+		const values = ['signed', 'interrupted'].map((key) => {
+			const field = Object.getOwnPropertyDescriptor(options, key)
+			if (field === undefined) return false
+			if (!('value' in field)) return undefined
+			return field.value === undefined ? false : field.value
+		})
+		return values.every(isBoolean) ? values.join(' ') : undefined
+	})
+	const known: ReturnType<typeof resolveDeclarationScanOptions> | undefined =
+		isSuccess(switches) && switches.value !== undefined ? settled.get(switches.value) : undefined
+	if (known !== undefined) return known
 	const raw = resolveOptionFields(
 		options,
 		{
@@ -2597,15 +2631,14 @@ export function resolveDeclarationScanOptions(options?: DeclarationScanOptions):
 		},
 		{ door: 'scanDeclarations', refuse: (fault) => buildOptionError(fault, true) },
 	)
-	const numbers = pickDefined({
-		units: raw.units,
-		signed: raw.signed,
-	})
-	return Object.freeze({
-		numbers: Object.keys(numbers).length === 0 ? undefined : numbers,
-		tab: raw.tab,
-		interrupted: raw.interrupted,
-	})
+	// Frozen through, so `NumberReader` resolves these settings once for a whole document.
+	const numbers = Object.freeze(
+		pickDefined({
+			units: raw.units === undefined ? undefined : Object.freeze([...raw.units]),
+			signed: raw.signed,
+		}),
+	)
+	return Object.freeze({ numbers, tab: raw.tab, interrupted: raw.interrupted })
 }
 
 /** Resolves and validates `ReadbackOptions` for `scanAccountNarration`. */
@@ -6900,6 +6933,49 @@ export function computeTextSpan(span: TextSpan, edits: readonly TextEdit[]): Tex
  * ```
  */
 export function computeScaledDecimal(digits: string, scale: number): DecimalScaleResult {
+	const power =
+		scale === 1_000
+			? 3
+			: scale === 1_000_000
+				? 6
+				: scale === 1_000_000_000
+					? 9
+					: scale === 100
+						? 2
+						: 0
+	// Up to 15 digits fit a safe integer, so a scale that clears every decimal needs no big integers.
+	if (power > 0 && digits.length <= 15) {
+		let mantissa = 0
+		let run = 0
+		let grouped = false
+		let decimals = -1
+		let plain = true
+		for (let index = 0; index < digits.length; index += 1) {
+			const code = digits.charCodeAt(index)
+			if (code >= 48 && code <= 57) {
+				mantissa = mantissa * 10 + code - 48
+				if (decimals >= 0) decimals += 1
+				else run += 1
+			} else if (code === 44 && decimals < 0 && (grouped ? run === 3 : run > 0 && run <= 3)) {
+				grouped = true
+				run = 0
+			} else if (code === 46 && decimals < 0 && (!grouped || run === 3)) decimals = 0
+			else {
+				plain = false
+				break
+			}
+		}
+		const closed = decimals < 0 ? (grouped ? run === 3 : run > 0) : decimals > 0
+		const factor = 10 ** (power - Math.max(0, decimals))
+		if (
+			plain &&
+			closed &&
+			decimals <= power &&
+			mantissa <= Math.floor(Number.MAX_SAFE_INTEGER / factor)
+		) {
+			return { value: mantissa * factor }
+		}
+	}
 	const trimmedDigits = digits.trim()
 	if (!/^(?:\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)$/.test(trimmedDigits)) {
 		return { unreadable: 'precision' }
@@ -8599,14 +8675,23 @@ export function extendRecipe(base: Recipe, changes: RecipeExtension): Recipe {
  * ```
  */
 export function normalizeDeclarationLabel(text: string): string {
+	if (DECLARATION_SHAPES.plain.test(text)) return text.toLowerCase()
+	// A global pattern writes its `lastIndex`, so the published one is copied once and left alone.
+	const slot = Symbol.for('@orkestrel/interpret:declarationSpace')
+	const existing: unknown = Reflect.get(normalizeDeclarationLabel, slot)
+	const space =
+		existing instanceof RegExp
+			? existing
+			: new RegExp(DECLARATION_SHAPES.space.source, DECLARATION_SHAPES.space.flags)
+	if (!(existing instanceof RegExp)) Reflect.set(normalizeDeclarationLabel, slot, space)
 	const stripped = text
 		.toLowerCase()
-		.replace(/\s+/gu, ' ')
+		.replace(space, ' ')
 		.trim()
-		.replace(/^(?:[-*•]\s+|\(?[a-z0-9]{1,2}[).]\s+|\[[a-z0-9]{1,2}\]\s*)/u, '')
-		.replace(/[\s:.–—-]+$/u, '')
+		.replace(DECLARATION_SHAPES.marker, '')
+		.replace(DECLARATION_SHAPES.tail, '')
 		.trim()
-	const bracketMatch = /^\[([a-z][a-z0-9 '_-]{0,60})\]$/u.exec(stripped)
+	const bracketMatch = DECLARATION_SHAPES.bracket.exec(stripped)
 	return bracketMatch?.[1] === undefined ? stripped : bracketMatch[1].trim()
 }
 
@@ -8685,7 +8770,15 @@ export function splitDeclarationClauses(
 	baseOffset: number = 0,
 ): ReadonlyArray<{ readonly text: string; readonly start: number; readonly end: number }> {
 	const clauses: Array<{ readonly text: string; readonly start: number; readonly end: number }> = []
-	const re = /\s*(?:;|\s+\/\s+|\|)\s*|\.(?=\s|$)/gu
+	// A global pattern writes its `lastIndex`, so the published one is copied once and left alone.
+	const slot = Symbol.for('@orkestrel/interpret:declarationClause')
+	const existing: unknown = Reflect.get(splitDeclarationClauses, slot)
+	const re =
+		existing instanceof RegExp
+			? existing
+			: new RegExp(DECLARATION_SHAPES.clause.source, DECLARATION_SHAPES.clause.flags)
+	if (!(existing instanceof RegExp)) Reflect.set(splitDeclarationClauses, slot, re)
+	re.lastIndex = 0
 	const state = { cursor: 0 }
 	for (let match = re.exec(line); match !== null; match = re.exec(line)) {
 		const sliceEnd = match.index

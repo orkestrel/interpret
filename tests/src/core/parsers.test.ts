@@ -7,6 +7,7 @@ import {
 	parseLiteralNumber,
 	parseQuantityUnit,
 	parseRecipe,
+	QUANTITY_ALIASES,
 	QUANTITY_UNITS,
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
@@ -57,6 +58,34 @@ describe('parseQuantityUnit', () => {
 		expect(parseQuantityUnit('gal')?.unit).toBe('gallon')
 		expect(parseQuantityUnit('°C')?.unit).toBe('celsius')
 		expect(parseQuantityUnit('fahrenheit')?.unit).toBe('fahrenheit')
+	})
+
+	it('reads every catalogued alias in any case, padded or dotted, to the same frozen unit', () => {
+		expect(Object.isFrozen(QUANTITY_ALIASES)).toBe(true)
+		expect(Object.keys(QUANTITY_ALIASES)).toContain('hrs')
+		for (const [alias, unit] of Object.entries(QUANTITY_ALIASES)) {
+			expect(parseQuantityUnit(alias)).toBe(unit)
+			expect(parseQuantityUnit(`\t${alias.toUpperCase()}.. `)).toBe(unit)
+			expect(QUANTITY_UNITS[unit.unit]).toBe(unit)
+		}
+		for (const word of ['', ' ', '...', 'constructor', '__proto__', 'cny']) {
+			expect(parseQuantityUnit(word)).toBeUndefined()
+		}
+	})
+
+	it('keeps its alias record unchanged through every way a caller could write it', () => {
+		const before = Object.entries(QUANTITY_ALIASES)
+		expect(Object.isFrozen(QUANTITY_ALIASES)).toBe(true)
+		expect(Object.getPrototypeOf(QUANTITY_ALIASES)).toBe(null)
+		expect(Reflect.set(QUANTITY_ALIASES, 'hrs', QUANTITY_UNITS.day)).toBe(false)
+		expect(Reflect.deleteProperty(QUANTITY_ALIASES, 'hrs')).toBe(false)
+		expect(Reflect.defineProperty(QUANTITY_ALIASES, 'zz', { value: QUANTITY_UNITS.day })).toBe(
+			false,
+		)
+		expect(() => Object.assign(QUANTITY_ALIASES, { hrs: QUANTITY_UNITS.day })).toThrow(TypeError)
+		expect(() => Reflect.apply(Map.prototype.clear, QUANTITY_ALIASES, [])).toThrow(TypeError)
+		expect(Object.entries(QUANTITY_ALIASES)).toEqual(before)
+		expect(parseQuantityUnit('hrs')?.unit).toBe('hour')
 	})
 
 	it('disambiguates overloaded short tokens by EntityMeasure context and guards bare in', () => {

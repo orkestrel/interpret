@@ -12,6 +12,7 @@ import type {
 import {
 	BOUND_CUES,
 	INTERPRET_TEXT_LIMIT,
+	NUMBER_CANDIDATE_PATTERN,
 	READER_SCALES,
 	READER_SHAPES,
 	READER_WORDS,
@@ -48,8 +49,35 @@ import { ReaderToken } from './ReaderToken.js'
  */
 export class NumberReader implements NumberReaderInterface {
 	static readonly #EMPTY_SET: ReadonlySet<never> = new Set()
-	static readonly #HAS_NUMBER_CANDIDATE_RE =
-		/\d|(?<![a-z])(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|grand|mil|dozen|half|quarter|once|twice|thrice|couple|few|several|handful|dozens|hundreds|thousands|pair|trio)(?![a-z])/i
+	static readonly #EMPTY_MAP: ReadonlyMap<string, never> = new Map<string, never>()
+	static readonly #DEFAULTS = resolveNumberScanOptions()
+	// Resolved settings of options no caller can change later, so a document's scans resolve once.
+	static readonly #RESOLVED = new WeakMap<
+		NumberScanOptions,
+		ReturnType<typeof resolveNumberScanOptions>
+	>()
+	static readonly #UNITS: ReadonlyMap<string, number> = new Map(Object.entries(READER_SCALES.units))
+	static readonly #TENS: ReadonlyMap<string, number> = new Map(Object.entries(READER_SCALES.tens))
+	static readonly #WORD_SCALES: ReadonlyMap<string, number> = new Map(
+		Object.entries(READER_SCALES.word),
+	)
+	static readonly #DIGIT_SCALES: ReadonlyMap<string, number> = new Map(
+		Object.entries(READER_SCALES.digit),
+	)
+	// Every word `#readWordNumber` can open a number on.
+	static readonly #OPENERS: ReadonlySet<string> = new Set([
+		'once',
+		'twice',
+		'thrice',
+		'half',
+		'quarter',
+		'hundred',
+		'a',
+		'an',
+		...READER_WORDS.loose,
+		...Object.keys(READER_SCALES.units),
+		...Object.keys(READER_SCALES.tens),
+	])
 	static readonly #CURRENCY_RE = new RegExp(
 		READER_SHAPES.currency.source,
 		READER_SHAPES.currency.flags,
@@ -62,8 +90,61 @@ export class NumberReader implements NumberReaderInterface {
 	static readonly #HYPHEN_UNIT_RE = /-([\p{L}]+)/uy
 	static readonly #ATTACHED_UNIT_RE = /([^\d\s.,!?;()[\]:=/]+)/uy
 	static readonly #LETTERS_RE = /[a-z]+/iy
-	static readonly #CORRECTION_SECOND_WORDS: ReadonlySet<string> = new Set(
-		[...READER_WORDS.correctionPairs].map((pair) => pair.slice(pair.indexOf('_') + 1)),
+	static readonly #UNICODE_RE = /[\u2018\u2019\u2010-\u2015\u2212\u00a0]/
+	static readonly #QUOTES_RE = /[\u2018\u2019]/g
+	static readonly #DASHES_RE = /[\u2010-\u2015\u2212]/g
+	static readonly #NBSP_RE = /\u00a0/g
+	static readonly #COMMAS_RE = /,/g
+	static readonly #SPACE_RE = /\s/
+	static readonly #BRACKET_RE = /[([)\]]/
+	static readonly #ROUND_LIST_RE = /^\(([1-9]\d{0,2})\)$/
+	static readonly #SQUARE_LIST_RE = /^\[([1-9]\d{0,2})\]$/
+	static readonly #LIST_RE = /^(\d{1,3})([.)])$/
+	static readonly #WRAPPED_RE = /^(\*\*|\*|`)(.+?)\1([.,!?;)\]]*)$/
+	static readonly #WRAPPER_RE = /[*`()[\]\s]/
+	static readonly #SIGNED_FIELD_RE = /^([\p{L}][\p{L}_'-]*)([:=,])([+-]?(?:\d|\.\d)[^:=]*)$/u
+	static readonly #FIELD_RE = /^([\p{L}][\p{L}_'-]*)([:=,])(\d[^:=]*|\.\d[^:=]*)$/u
+	static readonly #DECLARED_RE =
+		/^(?<sign>[+-])?(?<num>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?<hyphen>-)?(?<suffix>[^\d\s.,!?;()[\]:=/]+)?$/u
+	static readonly #WORD_SUFFIX_RE = /^[\p{L}]+$/u
+	static readonly #LATIN_RE = /^[a-z]+$/iu
+	static readonly #DOTS_RE = /\.+$/u
+	static readonly #THOUSANDS_RE = /^[1-9]\d{0,2}\.\d{3}$/
+	static readonly #ZIP_RE = /^\d{5}$/
+	static readonly #STATE_RE = /^[A-Z]{2}$/
+	static readonly #PHONE_RE = /^\d{7,}$/
+	static readonly #YEAR_RE = /^(?:19|20)\d{2}$/
+	static readonly #MONTH_RE = /^[A-Z][a-z]/
+	static readonly #LIST_BODY_RE = /^[ \t]+(\S.*)$/
+	static readonly #LIST_GAP_RE = /^[ \t]{2,}[(\d+-]/
+	static readonly #FIRST_RUN_RE = /^\S+/
+	static readonly #AMOUNT_RE = /^[%$€£¥]/
+	static readonly #RUN_TAIL_RE = /[.,;:!?)]+$/
+	static readonly #CURRENCY_CODE_RE = /^(?:usd|eur|gbp|cad|aud|chf|jpy|cny)$/
+	static readonly #CORRECTION_LEADS = NumberReader.#indexPairs(READER_WORDS.correctionPairs, 1)
+	static readonly #HEDGE_LEADS = NumberReader.#indexPairs(READER_WORDS.hedgePairs, 1)
+	static readonly #DOUBT_LEADS = NumberReader.#indexPairs(READER_WORDS.doubtPairs, 1)
+	static readonly #HEDGE_FOLLOWS = NumberReader.#indexPairs(READER_WORDS.hedgeAfterPairs, 0)
+	// Each gate unions the lists its pass checks, so a word in none of them costs one lookup.
+	static readonly #BREAKS: ReadonlySet<string> = new Set([
+		'\n',
+		...READER_WORDS.sentenceEnds,
+		...READER_WORDS.segmentMarks,
+	])
+	static readonly #CUES: ReadonlySet<string> = new Set([
+		'sorry',
+		...READER_WORDS.corrections,
+		...NumberReader.#CORRECTION_LEADS.keys(),
+		...READER_WORDS.changes,
+		...READER_WORDS.compositeCues,
+	])
+	static readonly #BOUND_LEAD_ENDS: ReadonlySet<string> = new Set(
+		[...BOUND_CUES.above, ...BOUND_CUES.below, ...BOUND_CUES.from, ...BOUND_CUES.to].map((cue) =>
+			cue.slice(cue.lastIndexOf(' ') + 1),
+		),
+	)
+	static readonly #BOUND_AFTER_STARTS: ReadonlySet<string> = new Set(
+		[...BOUND_CUES.afterFrom, ...BOUND_CUES.afterTo].map((cue) => cue.split(' ')[0] ?? cue),
 	)
 	static readonly #BOUND_ABOVE_SET: ReadonlySet<string> = new Set(BOUND_CUES.above)
 	static readonly #BOUND_BELOW_SET: ReadonlySet<string> = new Set(BOUND_CUES.below)
@@ -83,26 +164,29 @@ export class NumberReader implements NumberReaderInterface {
 	#matchedClose: ReadonlySet<number> = NumberReader.#EMPTY_SET
 	#units: ReadonlySet<string> = NumberReader.#EMPTY_SET
 	#signed = false
+	// What the last run and word walks saw on the way: a digit, and a capital.
+	#runHasDigit = false
+	#wordHasUpper = false
+	// The sentence of each token and the segment of each number, in buffers every read reuses.
+	#sentences = new Int32Array(1024)
+	#segments = new Int32Array(128)
 
 	read(text: string, options?: NumberScanOptions): readonly ReadNumber[] {
-		const resolved = resolveNumberScanOptions(options)
+		const resolved = this.#resolve(options)
 		this.#units = resolved.units
 		this.#signed = resolved.signed
 		if (text.length > INTERPRET_TEXT_LIMIT)
 			throw new InterpretError('TEXT_LIMIT', `Text exceeds ${INTERPRET_TEXT_LIMIT} UTF-16 units`)
 		try {
-			if (!NumberReader.#HAS_NUMBER_CANDIDATE_RE.test(text)) return []
-			const merged = this.#mergeNumbers(this.#scan(text))
-			if (!merged.some((token) => token.form === 'number')) return []
-			const tokens = this.#annotate(this.#markPairs(merged))
-			const results: ReadNumber[] = []
-			for (let idx = 0; idx < tokens.length; idx += 1) {
-				const token = tokens[idx]
-				if (token !== undefined && token.form === 'number') {
-					results.push(this.#project(token, tokens, text))
-				}
+			if (!NUMBER_CANDIDATE_PATTERN.test(text)) return []
+			const tokens = this.#mergeNumbers(this.#scan(text))
+			const numbers: number[] = []
+			for (let index = 0; index < tokens.length; index += 1) {
+				if (tokens[index]?.form === 'number') numbers.push(index)
 			}
-			return results
+			if (numbers.length === 0) return []
+			this.#markPairs(tokens, numbers)
+			return this.#annotate(tokens, numbers, text)
 		} finally {
 			this.#at = 0
 			this.#boundary = 0
@@ -116,14 +200,36 @@ export class NumberReader implements NumberReaderInterface {
 		}
 	}
 
+	// Remembers what frozen plain-data options resolve to. Any other options resolve on every read.
+	#resolve(options?: NumberScanOptions): ReturnType<typeof resolveNumberScanOptions> {
+		if (options === undefined) return NumberReader.#DEFAULTS
+		const known = NumberReader.#RESOLVED.get(options)
+		if (known !== undefined) return known
+		const resolved = resolveNumberScanOptions(options)
+		if (this.#isSettled(options)) NumberReader.#RESOLVED.set(options, resolved)
+		return resolved
+	}
+
+	#isSettled(options: NumberScanOptions): boolean {
+		if (!Object.isFrozen(options)) return false
+		const fields = Object.values(Object.getOwnPropertyDescriptors(options))
+		if (!fields.every((field) => 'value' in field)) return false
+		const { units } = options
+		return (
+			units === undefined ||
+			(Object.isFrozen(units) &&
+				Object.values(Object.getOwnPropertyDescriptors(units)).every((field) => 'value' in field))
+		)
+	}
+
 	// === Scanner: text to raw tokens
 
 	#scan(text: string): readonly ReaderTokenInterface[] {
-		const source = /[\u2018\u2019\u2010-\u2015\u2212\u00a0]/.test(text)
+		const source = NumberReader.#UNICODE_RE.test(text)
 			? text
-					.replace(/[‘’]/g, "'")
-					.replace(/[‐-―−]/g, '-')
-					.replace(/ /g, ' ')
+					.replace(NumberReader.#QUOTES_RE, "'")
+					.replace(NumberReader.#DASHES_RE, '-')
+					.replace(NumberReader.#NBSP_RE, ' ')
 			: text
 		const tokens: ReaderTokenInterface[] = []
 		this.#at = 0
@@ -161,23 +267,16 @@ export class NumberReader implements NumberReaderInterface {
 		return tokens
 	}
 
-	#cleanedEndOffset(
-		run: string,
-		start: number,
-		afterPunctEnd: number,
-		stripClosers: boolean,
-	): number {
-		if (!stripClosers) return afterPunctEnd
-		const matchedOffsets: number[] = []
-		for (let pos = afterPunctEnd - 1; pos >= 0; pos -= 1) {
-			const c = run.charAt(pos)
-			if (c !== ')' && c !== ']') break
-			if (!this.#matchedClose.has(start + pos)) break
-			matchedOffsets.push(pos)
+	// Where a run ends once the closers that match an opener outside it are left to the brackets.
+	#cleanedEndOffset(run: string, start: number, afterPunctEnd: number): number {
+		const state = { end: afterPunctEnd }
+		while (state.end > 0) {
+			const code = run.charCodeAt(state.end - 1)
+			if ((code !== 41 && code !== 93) || !this.#matchedClose.has(start + state.end - 1)) break
+			state.end -= 1
 		}
-		const candidateEnd = afterPunctEnd - matchedOffsets.length
-		return candidateEnd < afterPunctEnd && !/[([)\]]/.test(run.slice(0, candidateEnd))
-			? candidateEnd
+		return state.end < afterPunctEnd && !NumberReader.#BRACKET_RE.test(run.slice(0, state.end))
+			? state.end
 			: afterPunctEnd
 	}
 
@@ -201,25 +300,39 @@ export class NumberReader implements NumberReaderInterface {
 			return end
 		}
 		const code = source.charCodeAt(index)
-		const char = source.charAt(index)
+		if (code === 10) {
+			tokens.push(
+				new ReaderToken({
+					form: 'mark',
+					raw: '\n',
+					lower: '\n',
+					canon: '\n',
+					start: index,
+					end: index + 1,
+				}),
+			)
+			return index + 1
+		}
+		if (this.#isSpaceCode(code)) return this.#spaceEnd(source, index + 1)
 		if (index >= this.#boundary) {
 			if (this.#close === 0 && (code === 40 || code === 91) && this.#opensLine(source, index)) {
 				const enclosedEnd = this.#scanRunEnd(source, index, source.length)
 				const enclosedRun = source.slice(index, enclosedEnd)
 				const enclosedMatch =
 					code === 40
-						? /^\(([1-9]\d{0,2})\)$/.exec(enclosedRun)
-						: /^\[([1-9]\d{0,2})\]$/.exec(enclosedRun)
+						? NumberReader.#ROUND_LIST_RE.exec(enclosedRun)
+						: NumberReader.#SQUARE_LIST_RE.exec(enclosedRun)
 				const digits = enclosedMatch?.[1]
 				if (digits !== undefined && this.#hasEnclosedListBody(source, enclosedEnd)) {
 					const markerEnd = enclosedEnd
+					const openChar = code === 40 ? '(' : '['
 					const closeChar = code === 40 ? ')' : ']'
 					tokens.push(
 						new ReaderToken({
 							form: 'mark',
-							raw: char,
-							lower: char,
-							canon: char,
+							raw: openChar,
+							lower: openChar,
+							canon: openChar,
 							start: index,
 							end: index + 1,
 						}),
@@ -241,12 +354,13 @@ export class NumberReader implements NumberReaderInterface {
 				}
 			}
 			if (this.#close === 0 && (code === 40 || code === 91) && this.#matchedOpen.has(index)) {
+				const openChar = code === 40 ? '(' : '['
 				tokens.push(
 					new ReaderToken({
 						form: 'mark',
-						raw: char,
-						lower: char,
-						canon: char,
+						raw: openChar,
+						lower: openChar,
+						canon: openChar,
 						start: index,
 						end: index + 1,
 					}),
@@ -254,11 +368,12 @@ export class NumberReader implements NumberReaderInterface {
 				return index + 1
 			}
 			const rawRunEnd = this.#scanRunEnd(source, index, source.length)
-			const rawHasDigit = this.#hasAsciiDigit(source, index, rawRunEnd)
+			const rawHasDigit = this.#runHasDigit
+			const opensCurrency = this.#opensCurrency(source, index, code)
 			if (
 				!rawHasDigit &&
 				(this.#close === 0 ? code !== 42 && code !== 96 : true) &&
-				!this.#canStartCurrency(code)
+				!opensCurrency
 			) {
 				const fastRunEnd = this.#close > index ? Math.min(rawRunEnd, this.#close) : rawRunEnd
 				this.#boundary = Math.max(index + 1, fastRunEnd)
@@ -267,7 +382,7 @@ export class NumberReader implements NumberReaderInterface {
 				if (this.#close === 0) {
 					const listMatch =
 						rawHasDigit && rawRun.length <= 4 && code >= 48 && code <= 57
-							? /^(\d{1,3})([.)])$/.exec(rawRun)
+							? NumberReader.#LIST_RE.exec(rawRun)
 							: null
 					if (
 						listMatch?.[1] !== undefined &&
@@ -297,9 +412,13 @@ export class NumberReader implements NumberReaderInterface {
 					}
 					const md =
 						(code === 42 || code === 96) && rawRun.length >= 3
-							? /^(\*\*|\*|`)(.+?)\1([.,!?;)\]]*)$/.exec(rawRun)
+							? NumberReader.#WRAPPED_RE.exec(rawRun)
 							: null
-					if (md?.[1] !== undefined && md[2] !== undefined && !/[*`()[\]\s]/.test(md[2])) {
+					if (
+						md?.[1] !== undefined &&
+						md[2] !== undefined &&
+						!NumberReader.#WRAPPER_RE.test(md[2])
+					) {
 						const tail = md[3] ?? ''
 						const tailStart = index + md[1].length + md[2].length + md[1].length
 						const allClosersBalanced = [...tail].every(
@@ -326,14 +445,11 @@ export class NumberReader implements NumberReaderInterface {
 						rawHasDigit &&
 						code >= 65 &&
 						(rawRun.includes(':') || rawRun.includes('=') || rawRun.includes(','))
-							? (this.#signed
-									? /^([\p{L}][\p{L}_'-]*)([:=,])([+-]?(?:\d|\.\d)[^:=]*)$/u
-									: /^([\p{L}][\p{L}_'-]*)([:=,])(\d[^:=]*|\.\d[^:=]*)$/u
-								).exec(rawRun)
+							? (this.#signed ? NumberReader.#SIGNED_FIELD_RE : NumberReader.#FIELD_RE).exec(rawRun)
 							: null
 					if (kv?.[1] !== undefined && kv[2] !== undefined) {
 						const prefixEnd = index + kv[1].length
-						tokens.push(this.#wordToken(kv[1], index, prefixEnd))
+						tokens.push(this.#wordToken(kv[1], this.#lower(kv[1]), index))
 						tokens.push(
 							new ReaderToken({
 								form: 'mark',
@@ -348,7 +464,7 @@ export class NumberReader implements NumberReaderInterface {
 						return prefixEnd + 1
 					}
 				}
-				const currency = this.#canStartCurrency(code)
+				const currency = opensCurrency
 					? this.#execSticky(NumberReader.#CURRENCY_RE, source, index)
 					: undefined
 				const start = index + (currency?.length ?? 0)
@@ -359,45 +475,31 @@ export class NumberReader implements NumberReaderInterface {
 						: this.#scanRunEnd(source, start, runLimit)
 				const run =
 					currency === undefined && this.#close <= index ? rawRun : source.slice(start, runEnd)
-				const hasDigit =
-					currency === undefined && this.#close <= index
-						? rawHasDigit
-						: this.#hasAsciiDigit(source, index, runEnd)
+				// A currency prefix holds no digit, so the last run walked answers for the whole run.
+				const hasDigit = this.#runHasDigit
 				this.#boundary = Math.max(index + 1, runEnd)
 				if (hasDigit) {
-					const trimmedInner = run.replace(/[)\]]+[.,!?;:]*$/, '')
-					const stripClosers = this.#close === 0 && !/[([)\]]/.test(trimmedInner)
-					const punctEndMatch = /[.,!?;:]+$/.exec(run)
-					const afterPunctEnd =
-						punctEndMatch === null ? run.length : run.length - punctEndMatch[0].length
-					const cleanedEndOffset = this.#cleanedEndOffset(run, start, afterPunctEnd, stripClosers)
-					const cleanedRun = run.slice(0, cleanedEndOffset)
-					const whole = source.slice(index, start + cleanedRun.length)
-					if (this.#hasAsciiDigit(whole, 0, whole.length) && !this.#matchesAdmittedToken(whole)) {
-						const token = this.#numberToken(whole, index, index + whole.length)
+					const afterPunctEnd = this.#punctuationStart(run)
+					const end =
+						start +
+						(this.#close === 0 ? this.#cleanedEndOffset(run, start, afterPunctEnd) : afterPunctEnd)
+					const plain = (currency === undefined || code === 36) && this.#isPlain(source, start, end)
+					if (
+						!plain &&
+						this.#hasAsciiDigit(source, index, end) &&
+						!this.#matchesAdmittedToken(source.slice(index, end))
+					) {
+						const token = this.#numberToken(source.slice(index, end), index, end)
 						token.mark({ unreadable: 'undeclared' })
 						tokens.push(token)
-						return token.marks.end
+						return end
 					}
 				}
 			}
 		}
-		if (code === 10) {
-			tokens.push(
-				new ReaderToken({
-					form: 'mark',
-					raw: char,
-					lower: '\n',
-					canon: '\n',
-					start: index,
-					end: index + 1,
-				}),
-			)
-			return index + 1
-		}
-		if (this.#isSpaceCode(code) || code === 39 || code === 34) return index + 1
+		if (code === 39 || code === 34) return index + 1
 		if (
-			this.#canStartCurrency(code) ||
+			this.#opensCurrency(source, index, code) ||
 			(code >= 48 && code <= 57) ||
 			code === 46 ||
 			(this.#signed && (code === 45 || code === 43))
@@ -412,7 +514,8 @@ export class NumberReader implements NumberReaderInterface {
 		const word = this.#scanWordAt(source, index)
 		if (word !== undefined) return this.#scanWord(source, index, word, tokens)
 		if (code === 45) return this.#scanHyphen(source, index, tokens)
-		const reading = char === '@' ? 'at' : char
+		const char = source.charAt(index)
+		const reading = code === 64 ? 'at' : char
 		tokens.push(
 			new ReaderToken({
 				form: 'mark',
@@ -428,13 +531,14 @@ export class NumberReader implements NumberReaderInterface {
 
 	#scanWord(source: string, index: number, word: string, tokens: ReaderTokenInterface[]): number {
 		const end = index + word.length
-		if (word.toLowerCase() === 'out' && READER_WORDS.workOut.has(tokens.at(-1)?.lower ?? '')) {
+		const lower = this.#wordHasUpper ? word.toLowerCase() : word
+		if (lower === 'out' && READER_WORDS.workOut.has(tokens.at(-1)?.lower ?? '')) {
 			tokens.pop()
 			return end
 		}
-		tokens.push(this.#wordToken(word, index, end))
+		tokens.push(this.#wordToken(word, lower, index))
 		// An abbreviation's dot ends the sentence only when a capital or the end of the text follows.
-		if (source.charCodeAt(end) === 46 && READER_WORDS.abbreviations.has(word.toLowerCase())) {
+		if (source.charCodeAt(end) === 46 && READER_WORDS.abbreviations.has(lower)) {
 			NumberReader.#ABBREV_TAIL_RE.lastIndex = end
 			if (NumberReader.#ABBREV_TAIL_RE.test(source)) return end + 1
 		}
@@ -446,10 +550,10 @@ export class NumberReader implements NumberReaderInterface {
 		const glued =
 			(at > 0 ? !this.#isSpaceCode(source.charCodeAt(at - 1)) : false) &&
 			(at + 1 < source.length ? !this.#isSpaceCode(source.charCodeAt(at + 1)) : false)
-		if (glued && this.#isLetter(source[at + 1])) {
+		if (glued && this.#isLetterCode(source.charCodeAt(at + 1))) {
 			const next = this.#scanWordAt(source, at + 1)
 			if (next === undefined) return at + 1
-			const word = this.#wordToken(next, at + 1, at + 1 + next.length)
+			const word = this.#wordToken(next, this.#wordHasUpper ? next.toLowerCase() : next, at + 1)
 			word.mark({ glued: true })
 			tokens.push(word)
 			return at + 1 + next.length
@@ -471,59 +575,101 @@ export class NumberReader implements NumberReaderInterface {
 	// One digit literal with its currency prefix, percent sign, and attached letters.
 	#readLiteral(source: string, index: number): ReaderTokenInterface | undefined {
 		const code = source.charCodeAt(index)
-		const currency = this.#canStartCurrency(code)
+		const currency = this.#opensCurrency(source, index, code)
 			? this.#execSticky(NumberReader.#CURRENCY_RE, source, index)
 			: undefined
-		const signChar =
-			currency === undefined && this.#signed && (code === 45 || code === 43)
-				? source[index]
-				: undefined
-		const start = index + (currency?.length ?? (signChar === undefined ? 0 : 1))
-		const digits = this.#execSticky(NumberReader.#DIGIT_RE, source, start)
+		const signed = currency === undefined && this.#signed && (code === 45 || code === 43)
+		const start = index + (currency?.length ?? (signed ? 1 : 0))
+		const digits = this.#readDigits(source, start)
 		if (digits === undefined) return undefined
-		const token = this.#numberToken(digits, index, start + digits.length)
-		const rawValue = (signChar === '-' ? -1 : 1) * Number(digits.replace(/,/g, ''))
-		token.mark({ value: rawValue === 0 ? 0 : rawValue })
-		NumberReader.#GROUPED_RE.lastIndex = token.marks.end
-		const grouped = NumberReader.#GROUPED_RE.exec(source)
-		if (grouped !== null)
-			token.mark({ unreadable: 'grouping', end: token.marks.end + grouped[0].length })
-		if (currency !== undefined) token.mark({ money: true })
-		if (
-			currency !== undefined &&
-			!READER_SHAPES.admitted.test(source.slice(index, start + digits.length))
+		const digitsEnd = start + digits.length
+		const magnitude = Number(
+			digits.includes(',') ? digits.replace(NumberReader.#COMMAS_RE, '') : digits,
 		)
-			token.mark({ unreadable: 'undeclared' })
-		NumberReader.#PERCENT_RE.lastIndex = token.marks.end
-		const percent = NumberReader.#PERCENT_RE.exec(source)
-		if (percent !== null) {
-			const afterPercentIdx = token.marks.end + percent[0].length
-			NumberReader.#PERCENT_PUNCT_RE.lastIndex = afterPercentIdx
-			if (
-				afterPercentIdx === source.length ||
-				this.#isSpaceCode(source.charCodeAt(afterPercentIdx)) ||
-				NumberReader.#PERCENT_PUNCT_RE.test(source) ||
-				(this.#close > 0 && afterPercentIdx === this.#close) ||
-				this.#matchedClose.has(afterPercentIdx)
-			) {
-				token.mark({
-					percent: true,
-					end: afterPercentIdx,
-					...(currency !== undefined ? { unreadable: 'undeclared' as const } : {}),
-				})
-			}
+		const groupedEnd = this.#groupedEnd(source, digitsEnd)
+		const end = this.#percentEnd(source, groupedEnd)
+		const percent = end > groupedEnd
+		const undeclared =
+			currency !== undefined &&
+			(percent ||
+				!(
+					(code === 36 && this.#isPlain(source, start, digitsEnd)) ||
+					READER_SHAPES.admitted.test(source.slice(index, digitsEnd))
+				))
+		const marks: { -readonly [Key in keyof ReaderMarks]?: ReaderMarks[Key] } = {
+			value: signed && code === 45 && magnitude !== 0 ? -magnitude : magnitude,
 		}
+		if (undeclared) marks.unreadable = 'undeclared'
+		else if (groupedEnd > digitsEnd) marks.unreadable = 'grouping'
+		if (currency !== undefined) marks.money = true
+		if (percent) marks.percent = true
+		const token = this.#numberToken(digits, index, end)
+		token.mark(marks)
 		return token
+	}
+
+	// The digit literal at one place: the whole `READER_SHAPES.digit` match, scanned by hand when plain.
+	#readDigits(source: string, start: number): string | undefined {
+		const whole = this.#digitsEnd(source, start, source.length)
+		const next = source.charCodeAt(whole)
+		if (whole > start && next === 44) {
+			return this.#execSticky(NumberReader.#DIGIT_RE, source, start)
+		}
+		const fraction = next === 46 ? this.#digitsEnd(source, whole + 1, source.length) : whole
+		const end = fraction > whole + 1 ? fraction : whole
+		return end > start ? source.slice(start, end) : undefined
+	}
+
+	#digitsEnd(source: string, start: number, limit: number): number {
+		for (let pos = start; pos < limit; pos += 1) {
+			const code = source.charCodeAt(pos)
+			if (code < 48 || code > 57) return pos
+		}
+		return Math.max(start, limit)
+	}
+
+	// Whether a slice is digits, one optional fraction, and an optional percent: always admitted.
+	#isPlain(source: string, start: number, end: number): boolean {
+		const whole = this.#digitsEnd(source, start, end)
+		if (whole === start) return false
+		const dotted = whole < end && source.charCodeAt(whole) === 46
+		const digitsEnd = dotted ? this.#digitsEnd(source, whole + 1, end) : whole
+		if (dotted && digitsEnd === whole + 1) return false
+		return digitsEnd === end || (digitsEnd + 1 === end && source.charCodeAt(digitsEnd) === 37)
+	}
+
+	#groupedEnd(source: string, end: number): number {
+		const code = source.charCodeAt(end)
+		if (code !== 32 && code !== 0x202f) return end
+		NumberReader.#GROUPED_RE.lastIndex = end
+		return end + (NumberReader.#GROUPED_RE.exec(source)?.[0].length ?? 0)
+	}
+
+	// Where a percent sign written after a literal ends, or the literal's own end when none counts.
+	#percentEnd(source: string, end: number): number {
+		if (source.charCodeAt(end) !== 37 && source.charCodeAt(end + 1) !== 37) return end
+		NumberReader.#PERCENT_RE.lastIndex = end
+		const percent = NumberReader.#PERCENT_RE.exec(source)
+		if (percent === null) return end
+		const after = end + percent[0].length
+		NumberReader.#PERCENT_PUNCT_RE.lastIndex = after
+		return after === source.length ||
+			this.#isSpaceCode(source.charCodeAt(after)) ||
+			NumberReader.#PERCENT_PUNCT_RE.test(source) ||
+			(this.#close > 0 && after === this.#close) ||
+			this.#matchedClose.has(after)
+			? after
+			: end
 	}
 
 	#matchesDeclaredUnit(suffix: string): string | undefined {
 		if (this.#units.size === 0) return undefined
-		const cleaned = suffix.trim().toLowerCase().replace(/\.+$/u, '')
+		const cleaned = suffix.trim().toLowerCase().replace(NumberReader.#DOTS_RE, '')
 		if (cleaned === '') return undefined
 		if (this.#units.has(cleaned)) {
-			return /^[a-z]+$/iu.test(cleaned) ? this.#canon(cleaned) : cleaned
+			return NumberReader.#LATIN_RE.test(cleaned) ? this.#canon(cleaned) : cleaned
 		}
-		if (/^[a-z]+$/iu.test(cleaned)) {
+		if (NumberReader.#LATIN_RE.test(cleaned)) {
 			const canon = this.#canon(cleaned)
 			if (this.#units.has(canon)) return canon
 		}
@@ -534,15 +680,12 @@ export class NumberReader implements NumberReaderInterface {
 
 	#matchesAdmittedToken(whole: string): boolean {
 		if (READER_SHAPES.admitted.test(whole)) return true
-		const match =
-			/^(?<sign>[+-])?(?<num>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?<hyphen>-)?(?<suffix>[^\d\s.,!?;()[\]:=/]+)?$/u.exec(
-				whole,
-			)
+		const match = NumberReader.#DECLARED_RE.exec(whole)
 		if (match?.groups === undefined) return false
 		const { sign, hyphen, suffix } = match.groups
 		if (sign !== undefined && !this.#signed) return false
 		if (suffix === undefined) return hyphen === undefined
-		if (hyphen === '-' && !/^[\p{L}]+$/u.test(suffix)) return false
+		if (hyphen === '-' && !NumberReader.#WORD_SUFFIX_RE.test(suffix)) return false
 		return this.#matchesDeclaredUnit(suffix) !== undefined
 	}
 
@@ -572,6 +715,7 @@ export class NumberReader implements NumberReaderInterface {
 				}
 			}
 		}
+		if (!this.#isLetterCode(tail.charCodeAt(scanAt))) return
 		const letters = this.#execSticky(NumberReader.#LETTERS_RE, tail, scanAt)
 		if (letters !== undefined) {
 			const suffix = letters.toLowerCase()
@@ -581,7 +725,7 @@ export class NumberReader implements NumberReaderInterface {
 			}
 			if (READER_WORDS.gluedScales.has(suffix)) {
 				token.mark({ end: start + letters.length })
-				this.#scale(token, this.#own(READER_SCALES.digit, suffix) ?? 1)
+				this.#scale(token, NumberReader.#DIGIT_SCALES.get(suffix) ?? 1)
 				return
 			}
 			if (
@@ -646,8 +790,8 @@ export class NumberReader implements NumberReaderInterface {
 	#isNumberWord(token: ReaderTokenInterface | undefined): boolean {
 		return (
 			token?.form === 'word' &&
-			(this.#own(READER_SCALES.units, token.lower) !== undefined ||
-				this.#own(READER_SCALES.tens, token.lower) !== undefined)
+			(NumberReader.#UNITS.get(token.lower) !== undefined ||
+				NumberReader.#TENS.get(token.lower) !== undefined)
 		)
 	}
 
@@ -674,14 +818,14 @@ export class NumberReader implements NumberReaderInterface {
 		const word = token.lower
 		const spoken = last === 'unit' || last === 'teen' || last === 'tens'
 		const heard = spoken ? { unreadable: 'spoken' as const } : {}
-		const unit = this.#own(READER_SCALES.units, word)
+		const unit = NumberReader.#UNITS.get(word)
 		if (unit !== undefined) {
 			if (last === 'tens' && unit > 0 && unit < 10) {
 				return this.#growCardinal({ part: part + unit, last: 'unit' })
 			}
 			return this.#growCardinal({ ...heard, part: part + unit, last: unit < 10 ? 'unit' : 'teen' })
 		}
-		const tens = this.#own(READER_SCALES.tens, word)
+		const tens = NumberReader.#TENS.get(word)
 		if (tens !== undefined) return this.#growCardinal({ ...heard, part: part + tens, last: 'tens' })
 		const whole = last === '' ? 1 : part
 		if (word === 'hundred') {
@@ -700,7 +844,7 @@ export class NumberReader implements NumberReaderInterface {
 				ceiling: 12,
 			})
 		}
-		const scale = this.#own(READER_SCALES.word, word)
+		const scale = NumberReader.#WORD_SCALES.get(word)
 		if (scale !== undefined) {
 			return this.#growCardinal({
 				...(last === 'scale' || scale >= ceiling ? { unreadable: 'joined' as const } : {}),
@@ -734,14 +878,14 @@ export class NumberReader implements NumberReaderInterface {
 		if (raw[index]?.lower !== 'point') return undefined
 		const digits: number[] = []
 		while (this.#isDigitWord(raw[index + 1 + digits.length])) {
-			digits.push(this.#own(READER_SCALES.units, raw[index + 1 + digits.length]?.lower ?? '') ?? 0)
+			digits.push(NumberReader.#UNITS.get(raw[index + 1 + digits.length]?.lower ?? '') ?? 0)
 		}
 		if (digits.length === 0) return undefined
 		return { amount: Number(`0.${digits.join('')}`), next: index + 1 + digits.length }
 	}
 
 	#isDigitWord(token: ReaderTokenInterface | undefined): boolean {
-		const unit = token?.form === 'word' ? this.#own(READER_SCALES.units, token.lower) : undefined
+		const unit = token?.form === 'word' ? NumberReader.#UNITS.get(token.lower) : undefined
 		return unit !== undefined && unit < 10
 	}
 
@@ -751,7 +895,7 @@ export class NumberReader implements NumberReaderInterface {
 		index: number,
 	): WordNumberResult | undefined {
 		const token = raw[index]
-		if (token === undefined) return undefined
+		if (token === undefined || !NumberReader.#OPENERS.has(token.lower)) return undefined
 		const next = raw[index + 1]
 		const lower = token.lower
 		// "twice a week" states a count in a word no field phrase carries, so it reads as unreadable.
@@ -784,7 +928,7 @@ export class NumberReader implements NumberReaderInterface {
 			(lower === 'a' || lower === 'an') &&
 			(next?.lower === 'hundred' ||
 				next?.lower === 'dozen' ||
-				this.#own(READER_SCALES.word, next?.lower ?? '') !== undefined)
+				NumberReader.#WORD_SCALES.get(next?.lower ?? '') !== undefined)
 		if (!article && !this.#isNumberWord(token) && lower !== 'hundred') return undefined
 		if (
 			lower === 'one' &&
@@ -801,7 +945,7 @@ export class NumberReader implements NumberReaderInterface {
 			.slice(index, cardinal.next)
 			.some(
 				(part) =>
-					this.#own(READER_SCALES.word, part.lower) !== undefined || part.lower === 'hundred',
+					NumberReader.#WORD_SCALES.get(part.lower) !== undefined || part.lower === 'hundred',
 			)
 		return {
 			token: this.#spanToken(raw, index, end, {
@@ -829,7 +973,7 @@ export class NumberReader implements NumberReaderInterface {
 		if (scale === 'dozen') {
 			return { token: this.#spanToken(raw, index, index + 3, { value: 6 }), next: index + 3 }
 		}
-		const whole = this.#own(READER_SCALES.word, scale)
+		const whole = NumberReader.#WORD_SCALES.get(scale)
 		if (whole !== undefined) {
 			return {
 				token: this.#spanToken(raw, index, index + 3, { value: whole / 2 }),
@@ -879,7 +1023,8 @@ export class NumberReader implements NumberReaderInterface {
 			token.marks.word !== true &&
 			token.marks.percent !== true &&
 			token.marks.scaled !== true &&
-			/^[1-9]\d{0,2}\.\d{3}$/.test(token.raw)
+			token.raw.charCodeAt(token.raw.length - 4) === 46 &&
+			NumberReader.#THOUSANDS_RE.test(token.raw)
 		) {
 			token.mark({ unreadable: 'grouping' })
 		}
@@ -892,7 +1037,7 @@ export class NumberReader implements NumberReaderInterface {
 		if (next?.form !== 'word') return false
 		const word = next.lower
 		const written = token.marks.word === true
-		const scale = this.#own(READER_SCALES.digit, word)
+		const scale = NumberReader.#DIGIT_SCALES.get(word)
 		const follow = raw[this.#cursor + 2]?.lower
 		if (!written && scale !== undefined) {
 			this.#scale(token, scale)
@@ -941,7 +1086,7 @@ export class NumberReader implements NumberReaderInterface {
 			const followAfterWord = followAfter?.form === 'word' ? followAfter.lower : ''
 			const followHasScale =
 				followAfterWord !== '' &&
-				(this.#own(READER_SCALES.digit, followAfterWord) !== undefined ||
+				(NumberReader.#DIGIT_SCALES.get(followAfterWord) !== undefined ||
 					READER_WORDS.dollars.has(followAfterWord) ||
 					followAfterWord === 'percent' ||
 					followAfterWord === 'pct' ||
@@ -995,9 +1140,10 @@ export class NumberReader implements NumberReaderInterface {
 	}
 
 	// Pairs of numbers that together state no single value: ranges, alternatives, and dimensions.
-	#markPairs(tokens: readonly ReaderTokenInterface[]): readonly ReaderTokenInterface[] {
-		for (const [index, first] of tokens.entries()) {
-			if (first.form !== 'number') continue
+	#markPairs(tokens: readonly ReaderTokenInterface[], numbers: readonly number[]): void {
+		for (const index of numbers) {
+			const first = tokens[index]
+			if (first === undefined) continue
 			const unitFirst = tokens[index + 1]
 			const unitSecond = tokens[index + 4]
 			const spacedUnitPair =
@@ -1020,7 +1166,7 @@ export class NumberReader implements NumberReaderInterface {
 			) {
 				continue
 			}
-			const between = joiner === 'and' && tokens[index - 1]?.lower === 'between'
+			const between = joiner === 'and' && this.#lowerBefore(tokens, index, 1) === 'between'
 			const reason = READER_WORDS.dimensions.has(joiner)
 				? ('dimensions' as const)
 				: READER_WORDS.alternatives.has(joiner) || between
@@ -1047,106 +1193,85 @@ export class NumberReader implements NumberReaderInterface {
 			first.mark({ unreadable: reason })
 			second.mark({ unreadable: reason })
 		}
-		return tokens
 	}
 
 	// === Flags: what the words around a number say about it
 
-	#annotate(tokens: readonly ReaderTokenInterface[]): readonly ReaderTokenInterface[] {
-		const len = tokens.length
-		const sentences = new Int32Array(len)
-		const corrected = new Set<number>()
-		const changed = new Set<number>()
-		const compound = new Set<number>()
-		const numbers: number[] = []
-		const state = { sentence: 0, segment: 0 }
-		for (let index = 0; index < len; index += 1) {
+	// Projects each number under the flags its sentence and neighbors give it. No token takes the
+	// flags back, because no pass reads another number's.
+	#annotate(
+		tokens: readonly ReaderTokenInterface[],
+		numbers: readonly number[],
+		text: string,
+	): readonly ReadNumber[] {
+		if (this.#sentences.length < tokens.length) {
+			this.#sentences = new Int32Array(Math.max(tokens.length, this.#sentences.length * 2))
+		}
+		if (this.#segments.length < numbers.length) {
+			this.#segments = new Int32Array(Math.max(numbers.length, this.#segments.length * 2))
+		}
+		const sentences = this.#sentences
+		const segments = this.#segments
+		// What each sentence says of its numbers: 1 corrected, 2 changed, 4 composite.
+		const cues: number[] = [0]
+		let sentenceAt = 0
+		let segmentAt = 0
+		let seen = 0
+		for (let index = 0; index < tokens.length; index += 1) {
 			const token = tokens[index]
-			if (token === undefined) continue
 			const before = index > 0 ? tokens[index - 1] : undefined
-			if (before !== undefined) {
-				const ended = this.#endsSentence(before)
-				if (ended) {
-					state.sentence += 1
-					state.segment += 1
-				} else if (READER_WORDS.segmentMarks.has(before.lower)) {
-					state.segment += 1
+			if (before !== undefined && NumberReader.#BREAKS.has(before.lower)) {
+				segmentAt += 1
+				if (this.#endsSentence(before)) {
+					sentenceAt += 1
+					cues.push(0)
 				}
 			}
-			const { sentence } = state
-			sentences[index] = sentence
+			sentences[index] = sentenceAt
+			if (token === undefined) continue
 			if (token.form === 'number') {
-				token.mark({ index, sentence, segment: state.segment })
-				numbers.push(index)
+				segments[seen] = segmentAt
+				seen += 1
 				continue
 			}
 			const { lower } = token
-			if (READER_WORDS.corrections.has(lower) && !(lower === 'old' && this.#isTimeWord(before))) {
-				corrected.add(sentence)
-			}
-			if (
-				NumberReader.#CORRECTION_SECOND_WORDS.has(lower) &&
-				READER_WORDS.correctionPairs.has(this.#pair(before?.lower, lower))
-			) {
-				corrected.add(sentence)
-			}
-			const after = index + 1 < len ? tokens[index + 1]?.lower : undefined
-			if (lower === 'sorry' && after !== 'to' && after !== 'for') corrected.add(sentence)
-			if (READER_WORDS.changes.has(lower)) changed.add(sentence)
-			if (READER_WORDS.compositeCues.has(lower)) compound.add(sentence)
+			if (!NumberReader.#CUES.has(lower)) continue
+			const after = tokens[index + 1]?.lower
+			const corrected =
+				(READER_WORDS.corrections.has(lower) && !(lower === 'old' && this.#isTimeWord(before))) ||
+				NumberReader.#CORRECTION_LEADS.get(lower)?.has(before?.lower ?? '') === true ||
+				(lower === 'sorry' && after !== 'to' && after !== 'for')
+			cues[sentenceAt] =
+				(cues[sentenceAt] ?? 0) |
+				(corrected ? 1 : 0) |
+				(READER_WORDS.changes.has(lower) ? 2 : 0) |
+				(READER_WORDS.compositeCues.has(lower) ? 4 : 0)
 		}
-		if (numbers.length === 0) return tokens
 		const counted = this.#findCountedPeriods(tokens, numbers, sentences)
+		const results: ReadNumber[] = []
 		for (let nIdx = 0; nIdx < numbers.length; nIdx += 1) {
 			const index = numbers[nIdx]
 			if (index === undefined) continue
 			const token = tokens[index]
 			if (token === undefined) continue
 			const sentence = sentences[index] ?? 0
-			const patch: {
-				foreign?: ReaderMarks['foreign']
-				phone?: boolean
-				yearish?: boolean
-				reference?: string
-				hedged?: boolean
-				bound?: QuantityBound
-				suspect?: boolean
-				changed?: boolean
-				composite?: boolean
-			} = {}
+			const cue = cues[sentence] ?? 0
+			const patch: { -readonly [Key in keyof ReaderMarks]?: ReaderMarks[Key] } = {
+				index,
+				sentence,
+				segment: segments[nIdx] ?? 0,
+			}
 			this.#flagForeign(tokens, index, token, patch)
 			this.#flagHedge(tokens, sentences, index, sentence, patch)
 			this.#flagBound(tokens, sentences, index, token, sentence, patch)
 			this.#flagSuspect(tokens, index, patch)
 			this.#flagPeriod(tokens, index, token, sentence, counted, patch)
-			if (corrected.has(sentence)) patch.suspect = true
-			if (changed.has(sentence)) patch.changed = true
-			if (compound.has(sentence)) patch.composite = true
-			if (
-				patch.foreign !== undefined ||
-				patch.phone !== undefined ||
-				patch.yearish !== undefined ||
-				patch.reference !== undefined ||
-				patch.hedged !== undefined ||
-				patch.bound !== undefined ||
-				patch.suspect !== undefined ||
-				patch.changed !== undefined ||
-				patch.composite !== undefined
-			) {
-				token.mark({
-					...(patch.foreign === undefined ? {} : { foreign: patch.foreign }),
-					...(patch.phone === undefined ? {} : { phone: patch.phone }),
-					...(patch.yearish === undefined ? {} : { yearish: patch.yearish }),
-					...(patch.reference === undefined ? {} : { reference: patch.reference }),
-					...(patch.hedged === undefined ? {} : { hedged: patch.hedged }),
-					...(patch.bound === undefined ? {} : { bound: patch.bound }),
-					...(patch.suspect === undefined ? {} : { suspect: patch.suspect }),
-					...(patch.changed === undefined ? {} : { changed: patch.changed }),
-					...(patch.composite === undefined ? {} : { composite: patch.composite }),
-				})
-			}
+			if ((cue & 1) !== 0) patch.suspect = true
+			if ((cue & 2) !== 0) patch.changed = true
+			if ((cue & 4) !== 0) patch.composite = true
+			results.push(this.#project(token, patch, tokens, text))
 		}
-		return tokens
+		return results
 	}
 
 	// Which numbers count each period in each sentence: "for 2 weeks", "over 3 months".
@@ -1155,7 +1280,7 @@ export class NumberReader implements NumberReaderInterface {
 		numbers: readonly number[],
 		sentences: Int32Array,
 	): ReadonlyMap<string, number | ReaderTokenInterface> {
-		const counted = new Map<string, number | ReaderTokenInterface>()
+		let counted: Map<string, number | ReaderTokenInterface> | undefined = undefined
 		for (let nIdx = 0; nIdx < numbers.length; nIdx += 1) {
 			const index = numbers[nIdx]
 			if (index === undefined) continue
@@ -1164,16 +1289,17 @@ export class NumberReader implements NumberReaderInterface {
 			if (
 				number === undefined ||
 				unit === undefined ||
-				!READER_WORDS.countedOver.has(tokens[index - 1]?.lower ?? '')
+				!READER_WORDS.countedOver.has(this.#lowerBefore(tokens, index, 1) ?? '')
 			) {
 				continue
 			}
 			const key = `${String(sentences[index] ?? 0)} ${unit.canon}`
+			counted ??= new Map<string, number | ReaderTokenInterface>()
 			const prev = counted.get(key)
 			if (prev === undefined) counted.set(key, number)
 			else if (prev !== number) counted.set(key, 2)
 		}
-		return counted
+		return counted ?? NumberReader.#EMPTY_MAP
 	}
 
 	// Marks each number that is a date, time, age, year, address, or identifier rather than a quantity.
@@ -1190,12 +1316,14 @@ export class NumberReader implements NumberReaderInterface {
 	): void {
 		const { money, percent, scaled, unreadable } = token.marks
 		const plain = money !== true && percent !== true
-		const before = tokens[index - 1]?.lower
+		const lead = index > 0 ? tokens[index - 1] : undefined
+		const before = lead?.lower
 		const after = tokens[index + 1]?.lower
 		const beyond = tokens[index + 2]?.lower
+		const timed = this.#isTimeWord(tokens[index + 1])
 		const opensLine = index === 0 || before === '\n'
 		if (opensLine && plain && (after === '.' || after === ')')) patch.foreign = 'list'
-		if (this.#isMonth(tokens[index - 1]) || this.#isMonth(tokens[index + 1])) {
+		if (this.#isMonth(lead) || this.#isMonth(tokens[index + 1])) {
 			patch.foreign = 'date'
 		}
 		if (
@@ -1207,16 +1335,16 @@ export class NumberReader implements NumberReaderInterface {
 		) {
 			patch.foreign = 'time'
 		}
-		if (after === 'old' || (this.#isTimeWord(tokens[index + 1]) && beyond === 'old')) {
+		if (after === 'old' || (timed && beyond === 'old')) {
 			patch.foreign = 'age'
 		}
-		if (after === 'ago' || (this.#isTimeWord(tokens[index + 1]) && beyond === 'ago')) {
+		if (after === 'ago' || (timed && beyond === 'ago')) {
 			patch.foreign = 'past'
 		}
-		if (before === 'every' && this.#isTimeWord(tokens[index + 1])) patch.foreign = 'period'
+		if (before === 'every' && timed) patch.foreign = 'period'
 		if (before === '#') patch.foreign = 'reference'
 		if (!plain) return
-		const earlier = tokens[index - 2]?.lower
+		const earlier = this.#lowerBefore(tokens, index, 2)
 		if (
 			READER_WORDS.ageBefore.has(before ?? '') ||
 			(earlier === 'i' && (before === 'am' || before === 'm')) ||
@@ -1227,15 +1355,15 @@ export class NumberReader implements NumberReaderInterface {
 		if (before === 'at' && (earlier === 'me' || earlier === 'us')) patch.foreign = 'phone'
 		if (
 			token.raw.length === 5 &&
-			/^\d{5}$/.test(token.raw) &&
-			/^[A-Z]{2}$/.test(tokens[index - 1]?.raw ?? '')
+			NumberReader.#ZIP_RE.test(token.raw) &&
+			NumberReader.#STATE_RE.test(lead?.raw ?? '')
 		) {
 			patch.foreign = 'zip'
 		}
 		const nextWord = tokens[index + 1]
 		if (
 			nextWord?.form === 'word' &&
-			/^[A-Z]/.test(nextWord.raw) &&
+			this.#isCapitalCode(nextWord.raw.charCodeAt(0)) &&
 			((tokens[index + 2]?.form === 'word' &&
 				READER_WORDS.streets.has(tokens[index + 2]?.lower ?? '')) ||
 				(tokens[index + 3]?.form === 'word' &&
@@ -1243,8 +1371,9 @@ export class NumberReader implements NumberReaderInterface {
 		) {
 			patch.foreign = 'address'
 		}
-		if (token.raw.length >= 7 && scaled !== true && /^\d{7,}$/.test(token.raw)) patch.phone = true
-		if (token.raw.length === 4 && scaled !== true && /^(?:19|20)\d{2}$/.test(token.raw)) {
+		if (token.raw.length >= 7 && scaled !== true && NumberReader.#PHONE_RE.test(token.raw))
+			patch.phone = true
+		if (token.raw.length === 4 && scaled !== true && NumberReader.#YEAR_RE.test(token.raw)) {
 			const nextIsHead = nextWord?.form === 'word' && !READER_WORDS.functions.has(nextWord.lower)
 			if (unreadable === 'range' || (READER_WORDS.yearCues.has(before ?? '') && !nextIsHead)) {
 				patch.foreign = 'year'
@@ -1270,49 +1399,43 @@ export class NumberReader implements NumberReaderInterface {
 		sentence: number,
 		patch: { hedged?: boolean },
 	): void {
-		const before = tokens[index - 1]?.lower ?? ''
-		const earlier = tokens[index - 2]?.lower
+		const before = this.#lowerBefore(tokens, index, 1) ?? ''
+		const earlier = this.#lowerBefore(tokens, index, 2) ?? ''
 		const article = before === 'a' || before === 'an' || before === 'the'
 		if (
 			before === '~' ||
 			READER_WORDS.hedgesBefore.has(before) ||
-			(article && READER_WORDS.hedgesBefore.has(earlier ?? ''))
+			(article && READER_WORDS.hedgesBefore.has(earlier)) ||
+			NumberReader.#HEDGE_LEADS.get(before)?.has(earlier) === true ||
+			NumberReader.#HEDGE_LEADS.get(earlier)?.has(this.#lowerBefore(tokens, index, 3) ?? '') ===
+				true ||
+			this.#hedgesAfter(tokens, index + 1) ||
+			(tokens[index + 1]?.form === 'word' && this.#hedgesAfter(tokens, index + 2))
 		) {
 			patch.hedged = true
-		}
-		if (
-			READER_WORDS.hedgePairs.has(this.#pair(earlier, before)) ||
-			READER_WORDS.hedgePairs.has(this.#pair(tokens[index - 3]?.lower, earlier))
-		) {
-			patch.hedged = true
+			return
 		}
 		const limit = Math.min(6, index)
-		for (let steps = 0; steps < limit; steps += 1) {
-			const pos = index - 1 - steps
-			const walked = tokens[pos]
-			if (walked === undefined || (sentences[pos] ?? 0) !== sentence) break
-			const prior = tokens[pos - 1]?.lower
-			if (READER_WORDS.doubtPairs.has(this.#pair(prior, walked.lower))) patch.hedged = true
-			if (steps < 3 && READER_WORDS.hedgesNear.has(walked.lower)) patch.hedged = true
-		}
-		const after1 = tokens[index + 1]
-		if (after1 !== undefined) {
+		for (let steps = 1; steps <= limit; steps += 1) {
+			const walked = tokens[index - steps]
+			if (walked === undefined || (sentences[index - steps] ?? 0) !== sentence) return
+			const leads = NumberReader.#DOUBT_LEADS.get(walked.lower)
 			if (
-				READER_WORDS.hedgesAfter.has(after1.lower) ||
-				READER_WORDS.hedgeAfterPairs.has(this.#pair(after1.lower, tokens[index + 2]?.lower))
+				(leads !== undefined && leads.has(this.#lowerBefore(tokens, index, steps + 1) ?? '')) ||
+				(steps <= 3 && READER_WORDS.hedgesNear.has(walked.lower))
 			) {
 				patch.hedged = true
-			}
-			if (after1.form === 'word') {
-				const after2 = tokens[index + 2]?.lower
-				if (
-					READER_WORDS.hedgesAfter.has(after2 ?? '') ||
-					READER_WORDS.hedgeAfterPairs.has(this.#pair(after2, tokens[index + 3]?.lower))
-				) {
-					patch.hedged = true
-				}
+				return
 			}
 		}
+	}
+
+	#hedgesAfter(tokens: readonly ReaderTokenInterface[], at: number): boolean {
+		const lower = tokens[at]?.lower
+		if (lower === undefined) return false
+		if (READER_WORDS.hedgesAfter.has(lower)) return true
+		const follows = NumberReader.#HEDGE_FOLLOWS.get(lower)
+		return follows !== undefined && follows.has(tokens[at + 1]?.lower ?? '')
 	}
 
 	// Marks additive comparative or interval `bound` cues while keeping `hedged: true`.
@@ -1335,9 +1458,10 @@ export class NumberReader implements NumberReaderInterface {
 		) {
 			return
 		}
-		const w1 = tokens[index - 1]
-		const w2 = tokens[index - 2]
-		const w3 = tokens[index - 3]
+		const w1 = index > 0 ? tokens[index - 1] : undefined
+		const cued = w1?.form === 'word' && NumberReader.#BOUND_LEAD_ENDS.has(w1.lower)
+		const w2 = cued && index > 1 ? tokens[index - 2] : undefined
+		const w3 = cued && index > 2 ? tokens[index - 3] : undefined
 		if (
 			w3?.form === 'word' &&
 			w2?.form === 'word' &&
@@ -1367,7 +1491,7 @@ export class NumberReader implements NumberReaderInterface {
 			}
 		}
 		if (
-			w1?.form === 'word' &&
+			cued &&
 			(sentences[index - 1] ?? 0) === sentence &&
 			(w1.lower !== 'over' || !this.#isTimeWord(tokens[index + 1]))
 		) {
@@ -1379,6 +1503,13 @@ export class NumberReader implements NumberReaderInterface {
 			}
 		}
 
+		if (
+			!NumberReader.#BOUND_AFTER_STARTS.has(tokens[index + 1]?.lower ?? '') &&
+			!NumberReader.#BOUND_AFTER_STARTS.has(tokens[index + 2]?.lower ?? '') &&
+			!NumberReader.#BOUND_AFTER_STARTS.has(tokens[index + 3]?.lower ?? '')
+		) {
+			return
+		}
 		const maybeUnit = tokens[index + 1]
 		const afterUnitPos =
 			maybeUnit?.form === 'word' &&
@@ -1438,8 +1569,8 @@ export class NumberReader implements NumberReaderInterface {
 		index: number,
 		patch: { suspect?: boolean },
 	): void {
-		const before = tokens[index - 1]?.lower ?? ''
-		const earlier = tokens[index - 2]?.lower ?? ''
+		const before = this.#lowerBefore(tokens, index, 1) ?? ''
+		const earlier = this.#lowerBefore(tokens, index, 2) ?? ''
 		// "It'll last 5 hours" and "put in 60 hours" use the same words as a dated value and state a current one.
 		const verbLast = before === 'last' && READER_WORDS.verbLastBefore.has(earlier)
 		if (READER_WORDS.suspectBefore.has(before) && !verbLast) patch.suspect = true
@@ -1475,6 +1606,7 @@ export class NumberReader implements NumberReaderInterface {
 		patch: { composite?: boolean },
 	): void {
 		if (
+			counted.size === 0 ||
 			token.marks.money === true ||
 			!READER_WORDS.generalUnits.has(tokens[index + 1]?.canon ?? '') ||
 			!READER_WORDS.per.has(tokens[index + 2]?.lower ?? '')
@@ -1491,13 +1623,16 @@ export class NumberReader implements NumberReaderInterface {
 
 	#project(
 		token: ReaderTokenInterface,
+		patch: Partial<ReaderMarks>,
 		tokens: readonly ReaderTokenInterface[],
 		text: string,
 	): ReadNumber {
 		const { marks } = token
-		const unit = tokens[marks.index + 1]
-		const pairUpper = marks.bound?.relation === 'between' ? tokens[marks.index + 2] : undefined
-		const pairUnit = marks.bound?.relation === 'between' ? tokens[marks.index + 3] : undefined
+		const { index = 0, sentence = 0, segment = 0 } = patch
+		const unit = tokens[index + 1]
+		const paired = marks.bound?.relation === 'between'
+		const pairUpper = paired ? tokens[index + 2] : undefined
+		const pairUnit = paired ? tokens[index + 3] : undefined
 		const resolvedUnit =
 			marks.unit ??
 			(unit !== undefined && READER_WORDS.generalUnits.has(unit.canon) ? unit.canon : undefined)
@@ -1518,87 +1653,75 @@ export class NumberReader implements NumberReaderInterface {
 										? parseQuantityUnit(pairUnit.raw)?.dimension
 										: undefined
 		// A value past what a number holds exactly is not read, whatever its digits say.
-		const exact = marks.value !== undefined && Number.isSafeInteger(Math.trunc(marks.value))
-		return {
-			raw: text.slice(token.start, marks.end),
-			start: token.start,
-			end: marks.end,
-			...(exact && marks.value !== undefined && marks.unreadable === undefined
-				? { value: marks.value }
-				: {}),
-			...(marks.unreadable !== undefined
-				? { unreadable: marks.unreadable }
-				: marks.value !== undefined && !exact
-					? { unreadable: 'overflow' as const }
-					: {}),
-			...(marks.foreign === undefined ? {} : { foreign: marks.foreign }),
-			...(marks.money === true ? { money: true } : {}),
-			...(marks.percent === true ? { percent: true } : {}),
-			...(marks.scaled === true ? { scaled: true } : {}),
-			...(marks.word === true ? { word: true } : {}),
-			...(marks.hedged === true ? { hedged: true } : {}),
-			...(marks.suspect === true ? { suspect: true } : {}),
-			...(marks.changed === true ? { changed: true } : {}),
-			...(marks.composite === true ? { composite: true } : {}),
-			...(marks.loose === true ? { loose: true } : {}),
-			...(marks.magnitude === true ? { magnitude: true } : {}),
-			...(marks.weak === true ? { weak: true } : {}),
-			...(marks.tail === true ? { tail: true } : {}),
-			...(marks.yearish === true ? { yearish: true } : {}),
-			...(marks.phone === true ? { phone: true } : {}),
-			...(marks.reference === undefined ? {} : { reference: marks.reference }),
-			...(resolvedUnit === undefined ? {} : { unit: resolvedUnit }),
-			...(unitDimension === undefined ? {} : { dimension: unitDimension }),
-			...(marks.bound === undefined ? {} : { bound: marks.bound }),
-			sentence: marks.sentence,
-			segment: marks.segment,
-		}
+		const { value } = marks
+		const exact = value !== undefined && Number.isSafeInteger(Math.trunc(value))
+		const unreadable =
+			marks.unreadable ?? (value !== undefined && !exact ? ('overflow' as const) : undefined)
+		const foreign = patch.foreign ?? marks.foreign
+		const reference = patch.reference ?? marks.reference
+		const bound = patch.bound ?? marks.bound
+		// Assigned in the order the record prints, because its serialized form is compared byte for byte.
+		const reading: Pick<ReadNumber, 'raw' | 'start' | 'end'> & {
+			-readonly [Key in keyof ReadNumber]?: ReadNumber[Key]
+		} = { raw: text.slice(token.start, marks.end), start: token.start, end: marks.end }
+		if (value !== undefined && unreadable === undefined) reading.value = value
+		if (unreadable !== undefined) reading.unreadable = unreadable
+		if (foreign !== undefined) reading.foreign = foreign
+		if (marks.money === true) reading.money = true
+		if (marks.percent === true) reading.percent = true
+		if (marks.scaled === true) reading.scaled = true
+		if (marks.word === true) reading.word = true
+		if (marks.hedged === true || patch.hedged === true) reading.hedged = true
+		if (patch.suspect === true) reading.suspect = true
+		if (patch.changed === true) reading.changed = true
+		if (patch.composite === true) reading.composite = true
+		if (marks.loose === true) reading.loose = true
+		if (marks.magnitude === true) reading.magnitude = true
+		if (marks.weak === true) reading.weak = true
+		if (marks.tail === true) reading.tail = true
+		if (patch.yearish === true) reading.yearish = true
+		if (patch.phone === true) reading.phone = true
+		if (reference !== undefined) reading.reference = reference
+		if (resolvedUnit !== undefined) reading.unit = resolvedUnit
+		if (unitDimension !== undefined) reading.dimension = unitDimension
+		if (bound !== undefined) reading.bound = bound
+		this.#place(reading, sentence, segment)
+		return reading
+	}
+
+	// Writes the last two required fields where the record prints them, which completes the reading.
+	#place(
+		reading: Pick<ReadNumber, 'raw' | 'start' | 'end'> & {
+			-readonly [Key in keyof ReadNumber]?: ReadNumber[Key]
+		},
+		sentence: number,
+		segment: number,
+	): asserts reading is ReadNumber {
+		reading.sentence = sentence
+		reading.segment = segment
 	}
 
 	#numberToken(raw: string, start: number, end: number): ReaderTokenInterface {
-		const lower = raw.toLowerCase()
+		const lower = this.#lower(raw)
 		return new ReaderToken({ form: 'number', raw, lower, canon: lower, start, end })
 	}
 
-	#wordToken(raw: string, start: number, end: number): ReaderTokenInterface {
-		const lower = raw.toLowerCase()
-		return new ReaderToken({
-			form: 'word',
-			raw,
-			lower,
-			canon: this.#canonLower(lower),
-			start,
-			end,
-		})
+	// A word token, which folds its own canonical form when a pass first asks for it.
+	#wordToken(raw: string, lower: string, start: number): ReaderTokenInterface {
+		return new ReaderToken({ form: 'word', raw, lower, start, end: start + raw.length })
 	}
 
-	// Lowercases, maps a spelling variant to its canonical unit, and folds a regular plural.
+	// The canonical form of a word no token holds.
 	#canon(word: string): string {
-		return this.#canonLower(word.toLowerCase())
+		return this.#wordToken(word, word.toLowerCase(), 0).canon
 	}
 
-	#canonLower(rawLower: string): string {
-		const lower = rawLower.endsWith("'s") ? rawLower.slice(0, -2) : rawLower
-		const synonym = this.#own(READER_WORDS.synonyms, lower)
-		if (synonym !== undefined) return synonym
-		if (lower.length <= 3 || lower.endsWith('ss') || lower.endsWith('us') || lower.endsWith('is')) {
-			return lower
+	#lower(raw: string): string {
+		for (let pos = 0; pos < raw.length; pos += 1) {
+			const code = raw.charCodeAt(pos)
+			if (code > 127 || this.#isCapitalCode(code)) return raw.toLowerCase()
 		}
-		if (lower.endsWith('ies')) return `${lower.slice(0, -3)}y`
-		if (
-			lower.endsWith('xes') ||
-			lower.endsWith('ches') ||
-			lower.endsWith('shes') ||
-			lower.endsWith('sses')
-		) {
-			return lower.slice(0, -2)
-		}
-		if (lower.endsWith('s')) return lower.slice(0, -1)
-		return lower
-	}
-
-	#own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
-		return Object.hasOwn(table, key) ? table[key] : undefined
+		return raw
 	}
 
 	#execSticky(sticky: RegExp, source: string, index: number): string | undefined {
@@ -1613,29 +1736,51 @@ export class NumberReader implements NumberReaderInterface {
 
 	#isSpaceCode(code: number): boolean {
 		if (code < 128) return code === 32 || (code >= 9 && code <= 13)
-		return /\s/.test(String.fromCharCode(code))
+		return NumberReader.#SPACE_RE.test(String.fromCharCode(code))
 	}
 
-	#canStartCurrency(code: number): boolean {
+	// Whether a currency prefix can open here: a symbol, `us`, `c$`, or `a$` in either case.
+	#opensCurrency(source: string, index: number, code: number): boolean {
+		if (code === 36 || code === 8364 || code === 163 || code === 165) return true
+		if (code === 117 || code === 85) {
+			const next = source.charCodeAt(index + 1)
+			return next === 115 || next === 83
+		}
 		return (
-			code === 36 ||
-			code === 8364 ||
-			code === 163 ||
-			code === 165 ||
-			code === 117 ||
-			code === 85 ||
-			code === 99 ||
-			code === 67 ||
-			code === 97 ||
-			code === 65
+			(code === 99 || code === 67 || code === 97 || code === 65) &&
+			source.charCodeAt(index + 1) === 36
 		)
 	}
 
+	// Where the sentence punctuation closing a run starts, or the run's end without any.
+	#punctuationStart(run: string): number {
+		for (let end = run.length; end > 0; end -= 1) {
+			const code = run.charCodeAt(end - 1)
+			if (code !== 46 && code !== 44 && code !== 33 && code !== 63 && code !== 59 && code !== 58) {
+				return end
+			}
+		}
+		return 0
+	}
+
+	// Where a nonspace run ends, noting on the way whether it holds a digit.
 	#scanRunEnd(source: string, start: number, limit: number): number {
+		this.#runHasDigit = false
 		for (let pos = start; pos < limit; pos += 1) {
-			if (this.#isSpaceCode(source.charCodeAt(pos))) return pos
+			const code = source.charCodeAt(pos)
+			if (code >= 48 && code <= 57) this.#runHasDigit = true
+			else if ((code <= 32 || code > 127) && this.#isSpaceCode(code)) return pos
 		}
 		return limit
+	}
+
+	// Where the whitespace from one place ends, stopping at any newline because it is a mark.
+	#spaceEnd(source: string, start: number): number {
+		for (let pos = start; pos < source.length; pos += 1) {
+			const code = source.charCodeAt(pos)
+			if (code === 10 || !this.#isSpaceCode(code)) return pos
+		}
+		return source.length
 	}
 
 	#hasAsciiDigit(source: string, start: number, end: number): boolean {
@@ -1650,10 +1795,15 @@ export class NumberReader implements NumberReaderInterface {
 		const len = source.length
 		if (index >= len) return undefined
 		const first = source.charCodeAt(index)
-		if (!((first >= 97 && first <= 122) || (first >= 65 && first <= 90))) return undefined
+		if (!this.#isLetterCode(first)) return undefined
+		this.#wordHasUpper = first <= 90
 		for (let pos = index + 1; pos < len; pos += 1) {
 			const c = source.charCodeAt(pos)
-			if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90)) continue
+			if (c >= 97 && c <= 122) continue
+			if (c >= 65 && c <= 90) {
+				this.#wordHasUpper = true
+				continue
+			}
 			if (c === 39 && pos + 1 < len && source.charCodeAt(pos - 1) !== 39) {
 				const next = source.charCodeAt(pos + 1)
 				if ((next >= 97 && next <= 122) || (next >= 65 && next <= 90)) continue
@@ -1663,8 +1813,30 @@ export class NumberReader implements NumberReaderInterface {
 		return source.slice(index, len)
 	}
 
-	#pair(first: string | undefined, second: string | undefined): string {
-		return `${first ?? ''}_${second ?? ''}`
+	#lowerBefore(
+		tokens: readonly ReaderTokenInterface[],
+		index: number,
+		steps: number,
+	): string | undefined {
+		return index >= steps ? tokens[index - steps]?.lower : undefined
+	}
+
+	// Indexes `first_second` pairs by the word at `side`, so a lookup joins no strings.
+	static #indexPairs(
+		pairs: ReadonlySet<string>,
+		side: 0 | 1,
+	): ReadonlyMap<string, ReadonlySet<string>> {
+		const index = new Map<string, Set<string>>()
+		for (const pair of pairs) {
+			const cut = pair.indexOf('_')
+			const first = pair.slice(0, cut)
+			const second = pair.slice(cut + 1)
+			const key = side === 0 ? first : second
+			const others = index.get(key) ?? new Set<string>()
+			others.add(side === 0 ? second : first)
+			index.set(key, others)
+		}
+		return index
 	}
 
 	#endsSentence(token: ReaderTokenInterface): boolean {
@@ -1684,17 +1856,17 @@ export class NumberReader implements NumberReaderInterface {
 		const nl = source.indexOf('\n', markerEnd)
 		const rawTail = source.slice(markerEnd, nl === -1 ? source.length : nl)
 		const tail = rawTail.endsWith('\r') ? rawTail.slice(0, -1) : rawTail
-		const bodyMatch = /^[ \t]+(\S.*)$/.exec(tail)
+		const bodyMatch = NumberReader.#LIST_BODY_RE.exec(tail)
 		if (bodyMatch?.[1] === undefined) return false
-		if (/^[ \t]{2,}[(\d+-]/.test(tail)) return false
-		const firstToken = /^\S+/.exec(bodyMatch[1])?.[0] ?? ''
+		if (NumberReader.#LIST_GAP_RE.test(tail)) return false
+		const firstToken = NumberReader.#FIRST_RUN_RE.exec(bodyMatch[1])?.[0] ?? ''
 		if (firstToken === '--' || firstToken.startsWith('--')) return false
-		if (/^[%$€£¥]/.test(firstToken)) return false
-		const cleaned = firstToken.replace(/[.,;:!?)]+$/, '')
+		if (NumberReader.#AMOUNT_RE.test(firstToken)) return false
+		const cleaned = firstToken.replace(NumberReader.#RUN_TAIL_RE, '')
 		const lower = cleaned.toLowerCase()
 		const canon = this.#canon(cleaned)
 		if (
-			/^(?:usd|eur|gbp|cad|aud|chf|jpy|cny)$/.test(lower) ||
+			NumberReader.#CURRENCY_CODE_RE.test(lower) ||
 			parseQuantityUnit(cleaned) !== undefined ||
 			READER_WORDS.generalUnits.has(canon) ||
 			READER_WORDS.dollars.has(canon) ||
@@ -1707,8 +1879,12 @@ export class NumberReader implements NumberReaderInterface {
 		return true
 	}
 
-	#isLetter(char: string | undefined): boolean {
-		return char !== undefined && /[a-z]/i.test(char)
+	#isCapitalCode(code: number): boolean {
+		return code >= 65 && code <= 90
+	}
+
+	#isLetterCode(code: number): boolean {
+		return this.#isCapitalCode(code) || (code >= 97 && code <= 122)
 	}
 
 	#isTimeWord(token: ReaderTokenInterface | undefined): boolean {
@@ -1719,7 +1895,7 @@ export class NumberReader implements NumberReaderInterface {
 		return (
 			token?.form === 'word' &&
 			READER_WORDS.months.has(token.lower) &&
-			/^[A-Z][a-z]/.test(token.raw)
+			NumberReader.#MONTH_RE.test(token.raw)
 		)
 	}
 }

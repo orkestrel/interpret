@@ -2449,6 +2449,14 @@ describe('scanInlineDeclarations (D3)', () => {
 })
 
 describe('scanDeclarations (D3)', () => {
+	it('skips numberless prose within the text limit and still refuses it past the limit', () => {
+		const prose = 'The committee met. Label: words only'
+		expect(scanDeclarations(prose)).toEqual([])
+		const thrown = captureError(() => {
+			scanDeclarations('a'.repeat(INTERPRET_TEXT_LIMIT + 1))
+		})
+		expect(isInterpretError(thrown) && thrown.code === 'TEXT_LIMIT').toBe(true)
+	})
 	it('binds mixed outlines, sections, tables, cards, rotated pairs, and inline clauses with exact UTF-16 spans', () => {
 		const raw = [
 			'Part I Measurements',

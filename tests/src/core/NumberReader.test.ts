@@ -915,4 +915,26 @@ describe('scanNumbers — declared attached units and signed literals', () => {
 		expect(reader.read('usd 5', { units: ['kg'] })).toMatchObject([{ value: 5, money: true }])
 		expect(reader.read("one's")).toEqual([])
 	})
+
+	it('skips mixed whitespace, stops at each newline, and refuses a number glued to a quote', () => {
+		const reader = new NumberReader()
+		const spaced = reader.read('\t 5 \u00a0\u2003\r\n\v\f 6\n\n 7')
+		expect(spaced.map(({ value, start, sentence }) => [value, start, sentence])).toEqual([
+			[5, 2, 0],
+			[6, 11, 1],
+			[7, 15, 3],
+		])
+		expect(reader.read('"42"')).toMatchObject([{ raw: '"42"', unreadable: 'undeclared' }])
+	})
+
+	it('reads a short text the same after a long one has filled its buffers', () => {
+		const reader = new NumberReader()
+		const short = 'We met. Pay 40 hours a week for 2 weeks. Not 3!'
+		const first = reader.read(short)
+		const long = reader.read('One line. Then 4 units, then 5.\n'.repeat(1500))
+		expect(long).toHaveLength(4500)
+		expect(long.at(-1)?.sentence).toBeGreaterThan(4000)
+		expect(reader.read(short)).toEqual(first)
+		expect(new NumberReader().read(short)).toEqual(first)
+	})
 })
