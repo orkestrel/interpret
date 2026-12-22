@@ -30,6 +30,7 @@ import {
 } from '@orkestrel/markdown'
 import { formatField } from '@orkestrel/reason'
 import {
+	DECLARATION_BINDER_PATTERN,
 	DECLARATION_PERIOD_PATTERN,
 	DECLARATION_PUNCTUATED_PATTERN,
 	DECLARATION_ROTATED_PATTERN,
@@ -537,6 +538,7 @@ export function scanInlineDeclarations(
 			? splitDeclarationClauses(lineText, lineStart)
 			: [{ text: lineBody, start: lineStart + lineLead }]
 		for (const clause of clauses) {
+			if (!DECLARATION_BINDER_PATTERN.test(clause.text)) continue
 			const entries = scanNumbers(clause.text, options)
 			const prev = { offset: 0 }
 			for (let entryIdx = 0; entryIdx < entries.length; entryIdx += 1) {

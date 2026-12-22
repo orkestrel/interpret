@@ -1,3 +1,6 @@
+import type { LayoutDocument } from '@orkestrel/markdown'
+import type { DeclarationForm } from '@src/core'
+import type { ScanLoad } from '../../setup.js'
 import {
 	arrayShape,
 	booleanShape,
@@ -22,7 +25,9 @@ import {
 	isDocumentDeclaration,
 	isInterpretError,
 	isReadbackResult,
+	DECLARATION_BINDER_PATTERN,
 	DECLARATION_PERIOD_PATTERN,
+	DECLARATION_SHAPES,
 	documentDeclarationContract,
 	documentDeclarationsContract,
 	matchesCleanSubject,
@@ -37,8 +42,8 @@ import {
 	scanDeclarations,
 	scanInlineDeclarations,
 	scanNumbers,
+	splitDeclarationClauses,
 } from '@src/core'
-import type { LayoutDocument } from '@orkestrel/markdown'
 import { parseCSVLayout, parseLayoutProvenance } from '@orkestrel/markdown'
 import { describe, expect, it } from 'vitest'
 import {
@@ -48,11 +53,18 @@ import {
 	buildReadbackPolarityMutations,
 	buildReadbackSwapMutations,
 	buildInterpretRecipe,
+	collectScanClauses,
+	computeLineDigest,
+	matchesScanLabel,
 	NEIGHBOR_FORMS,
 	PRECEDING_NEIGHBORS,
 	OPEN_SHAPE,
 	renderInterpretUnit,
+	renderScanValue,
+	requireScanRecord,
 	REVIEWER_LOAN_READINGS,
+	SCAN_OPTIONS,
+	SCAN_TEXTS,
 	UNDECLARED_NEIGHBORS,
 	WHOLE_NUMBER_FORMS,
 } from '../../setup.js'
@@ -2448,7 +2460,208 @@ describe('scanInlineDeclarations (D3)', () => {
 	})
 })
 
+describe('scanInlineDeclarations — clause gate', () => {
+	// The label patterns judge each refused clause, so a form the gate misses names its clause.
+	it.each<
+		readonly [load: Exclude<ScanLoad, 'refusals' | 'scripts'>, refusal: string, admission: string]
+	>([
+		['prose', 'Next came 8 vs', 'Budget: $1.5M'],
+		['tables', '$2662[^1]', 'Rate: 4.53%'],
+		[
+			'figures',
+			'card 4111 1111 1111 9878',
+			'Contact user7716@example.org or +1 (555) 310-9876 about order 515246493',
+		],
+		['code', '/** Computes one bounded variance figure', 'for (let index = 0'],
+		['malformed', '1,2,3 1,234,56 1..2 .5', 'Height: :12 = 5 5 = :'],
+		['whitespace', '5 6  kg 7', 'Weight: 12 kg (net load)'],
+		['vocabulary', 'hr 5 hr', 'of 5 of'],
+		['units', '5a5 aab', '5:5 a:b'],
+	])(
+		'refuses no clause of the %s load that a label can bind in',
+		(load, refusal, admission) => {
+			const clauses = collectScanClauses(SCAN_TEXTS[load]())
+			const refused = clauses.filter((clause) => !DECLARATION_BINDER_PATTERN.test(clause))
+			const admitted = clauses.filter((clause) => DECLARATION_BINDER_PATTERN.test(clause))
+			expect(refused.filter((clause) => matchesScanLabel(clause))).toEqual([])
+			expect(refused).toContain(refusal)
+			expect(admitted).toContain(admission)
+		},
+		30_000,
+	)
+
+	it('refuses no clause at all of the scripts load', () => {
+		const clauses = collectScanClauses(SCAN_TEXTS.scripts())
+		expect(clauses).toContain('Note 1:')
+		expect(clauses.filter((clause) => !DECLARATION_BINDER_PATTERN.test(clause))).toEqual([])
+	})
+
+	it('returns what the scan without a gate was recorded returning for every corpus clause', async () => {
+		const { declared, digested } = requireScanRecord()
+		const clauses = new Set(
+			Object.values(SCAN_TEXTS).flatMap((build) => collectScanClauses(build())),
+		)
+		const recorded = new Set([...declared, ...digested].map((entry) => entry.clause))
+		expect([...recorded].filter((clause) => !clauses.has(clause))).toEqual([])
+		expect(
+			declared.map(({ clause }) => ({
+				clause,
+				declarations: scanInlineDeclarations(clause, SCAN_OPTIONS),
+			})),
+		).toStrictEqual(declared)
+		expect(
+			await Promise.all(
+				digested.map(async ({ clause }) => ({
+					clause,
+					digest: await computeLineDigest([
+						renderScanValue(scanInlineDeclarations(clause, SCAN_OPTIONS)),
+					]),
+				})),
+			),
+		).toStrictEqual(digested)
+		expect(
+			[...clauses].filter(
+				(clause) =>
+					!recorded.has(clause) && scanInlineDeclarations(clause, SCAN_OPTIONS).length > 0,
+			),
+		).toEqual([])
+	}, 30_000)
+
+	it('admits every clause the scan without a gate was recorded declaring in', () => {
+		const { declared, digested } = requireScanRecord()
+		const refused = [...declared, ...digested].filter(
+			(entry) => !DECLARATION_BINDER_PATTERN.test(entry.clause),
+		)
+		expect(refused).toEqual([])
+	})
+
+	it.each<readonly [clause: string, form: DeclarationForm, label: string, value: number]>([
+		['amount:50000', 'inline', 'amount', 50_000],
+		['weight=120', 'inline', 'weight', 120],
+		['Total: ~~90~~ 100', 'inline', 'total', 100],
+		['Weight => 120', 'inline', 'weight', 120],
+		['Weight - 120', 'inline', 'weight', 120],
+		['Weight \u2013 120', 'inline', 'weight', 120],
+		['Weight \u2014 120', 'inline', 'weight', 120],
+		['120 kg :: Net load', 'rotated', 'net load', 120],
+		['120 kg -> Net load', 'rotated', 'net load', 120],
+		['120 kg (net load)', 'rotated', 'net load', 120],
+		["5's weight is 7", 'inline', 'weight', 7],
+		['half-weight=7', 'inline', 'weight', 7],
+		['5kg weight is 7', 'inline', 'weight', 7],
+		['WEIGHT WAS 120', 'inline', 'weight', 120],
+		['Weight is\u00a0120', 'inline', 'weight', 120],
+		['Weight is\t120', 'inline', 'weight', 120],
+		// U+017F and U+212A fold to `s` and `k` under the flags the label patterns carry.
+		['Weight wa\u017f 120', 'inline', 'weight', 120],
+		['Weight mar\u212as 120', 'inline', 'weight', 120],
+		['Weight at 120', 'inline', 'weight', 120],
+		['Weight came to 120', 'inline', 'weight', 120],
+		['Weight recorded as 120', 'inline', 'weight', 120],
+		['Weight of 120', 'inline', 'weight', 120],
+		['Weight is 120', 'inline', 'weight', 120],
+		['Weight are 120', 'inline', 'weight', 120],
+		['Weight was 120', 'inline', 'weight', 120],
+		['Weight were 120', 'inline', 'weight', 120],
+		['Weight read 120', 'inline', 'weight', 120],
+		['Weight reads 120', 'inline', 'weight', 120],
+		['Weight marks 120', 'inline', 'weight', 120],
+		['Weight marked 120', 'inline', 'weight', 120],
+		['Weight shows 120', 'inline', 'weight', 120],
+		['Weight posts 120', 'inline', 'weight', 120],
+		['Weight posted 120', 'inline', 'weight', 120],
+		['Weight totals 120', 'inline', 'weight', 120],
+		['Weight totaled 120', 'inline', 'weight', 120],
+		['Weight reached 120', 'inline', 'weight', 120],
+		['Weight reaches 120', 'inline', 'weight', 120],
+		['Weight measures 120', 'inline', 'weight', 120],
+		['Weight measured 120', 'inline', 'weight', 120],
+		['Weight notes 120', 'inline', 'weight', 120],
+		['Weight noted 120', 'inline', 'weight', 120],
+		['Weight lists 120', 'inline', 'weight', 120],
+		['Weight listed 120', 'inline', 'weight', 120],
+		['Weight sets 120', 'inline', 'weight', 120],
+		['Weight equals 120', 'inline', 'weight', 120],
+	])('declares the label in %s', (clause, form, label, value) => {
+		expect(matchesScanLabel(clause)).toBe(true)
+		expect(DECLARATION_BINDER_PATTERN.test(clause)).toBe(true)
+		expect(
+			scanInlineDeclarations(clause).map((entry) => [entry.form, entry.label, entry.value]),
+		).toEqual([[form, label, value]])
+	})
+
+	it('admits every cue word the scan tests a prefix ending by', () => {
+		const cues = [
+			...DECLARATION_SHAPES.cue.source.matchAll(/(?<=[:|])([a-z]+)(\?)?(?=[|)])/gu),
+		].flatMap(([, cue = '', optional]) =>
+			optional === undefined ? [cue] : [cue.slice(0, -1), cue],
+		)
+		expect(cues).toEqual([
+			'at',
+			'to',
+			'as',
+			'of',
+			'is',
+			'are',
+			'was',
+			'were',
+			'read',
+			'reads',
+			'marks',
+			'marked',
+			'shows',
+			'posts',
+			'posted',
+			'totals',
+			'totaled',
+			'reached',
+			'reaches',
+			'measures',
+			'measured',
+			'notes',
+			'noted',
+			'lists',
+			'listed',
+			'sets',
+			'equals',
+		])
+		expect(cues.filter((cue) => !DECLARATION_BINDER_PATTERN.test(`${cue} `))).toEqual([])
+	})
+
+	it('scans the admitted clauses of a line that also holds refused ones', () => {
+		const text = 'Weight 5 kg; Fee is 7; 9 boxes; 120 kg (net load)'
+		expect(
+			splitDeclarationClauses(text).map((clause) => DECLARATION_BINDER_PATTERN.test(clause.text)),
+		).toEqual([false, true, false, true])
+		expect(
+			scanInlineDeclarations(text).map((entry) => [
+				entry.label,
+				entry.value,
+				text.slice(entry.span.start, entry.span.end),
+			]),
+		).toEqual([
+			['fee', 7, 'Fee is 7'],
+			['net load', 120, '120 kg (net load)'],
+		])
+	})
+})
+
 describe('scanDeclarations (D3)', () => {
+	it('binds a pair whose first value clause the inline scan refuses', () => {
+		expect(DECLARATION_BINDER_PATTERN.test('120 kg')).toBe(false)
+		expect(
+			scanDeclarations('Weight: 120 kg; Fee is 7', { units: ['kg'] }).map((entry) => [
+				entry.form,
+				entry.label,
+				entry.value,
+				entry.unit,
+			]),
+		).toEqual([
+			['inline', 'weight', 120, 'kg'],
+			['inline', 'fee', 7, undefined],
+		])
+	})
+
 	it('skips numberless prose within the text limit and still refuses it past the limit', () => {
 		const prose = 'The committee met. Label: words only'
 		expect(scanDeclarations(prose)).toEqual([])

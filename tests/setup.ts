@@ -12,7 +12,7 @@
 // `@src/core` — the barrel re-exports only local `interprets` modules
 // (`.claude/rules/architecture.md` § Barrel exports).
 
-import type { AuditFault, ContractShape, FieldPath } from '@orkestrel/contract'
+import type { AuditFault, ContractShape, FieldPath, Guard } from '@orkestrel/contract'
 import type { Disposition, ProgramDefinition, ProgramResult, Status } from '@orkestrel/program'
 import type {
 	Eligibility,
@@ -48,6 +48,7 @@ import type {
 	AccountLine,
 	Amendment,
 	ClarifierInterface,
+	DocumentDeclaration,
 	Entity,
 	ExtractorInterface,
 	ExtractResult,
@@ -71,6 +72,7 @@ import type {
 	TextSpan,
 } from '@src/core'
 import {
+	arrayOf,
 	arrayShape,
 	booleanShape,
 	dateShape,
@@ -78,10 +80,12 @@ import {
 	integerShape,
 	isArray,
 	isRecord,
+	isString,
 	jsonShape,
 	literalShape,
 	nullShape,
 	numberShape,
+	objectOf,
 	objectShape,
 	oneOfShape,
 	optionalShape,
@@ -137,14 +141,22 @@ import {
 	MATH_OPERATIONS,
 } from '@orkestrel/reason'
 import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
-import { parseLayout } from '@orkestrel/markdown'
+import { parseLayout, walkLayoutNodes } from '@orkestrel/markdown'
 import {
 	BOUND_CUES,
+	DECLARATION_PUNCTUATED_PATTERN,
+	DECLARATION_ROTATED_PATTERN,
+	DECLARATION_SHAPES,
+	DECLARATION_WORDED_PATTERN,
 	Extractor,
 	Interpret,
 	InterpretContext,
 	INTERPRET_TEXT_LIMIT,
+	isDocumentDeclaration,
 	isInterpretError,
+	maskStrikethrough,
+	maskTableFootnotes,
+	NUMBER_CANDIDATE_PATTERN,
 	QUANTITY_ALIASES,
 	READER_SCALES,
 	READER_WORDS,
@@ -158,6 +170,7 @@ import { buildMatrixSubjects, captureError, invokeUnchecked } from '@orkestrel/t
 import { createContract } from '@orkestrel/contract'
 import { projectValue } from '@orkestrel/reason'
 import * as surface from '@src/core'
+import record from './fixtures/clauses.json' with { type: 'json' }
 
 /** Builds the standing shape/guard table from real interpretation outcomes. */
 export function buildInterpretContractCases() {
@@ -10155,6 +10168,21 @@ export interface ScanCall {
 	readonly args: readonly unknown[]
 }
 
+/**
+ * Holds the declarations an inline scan returned for each corpus clause it declares in.
+ *
+ * @remarks
+ * `declared` holds whole declarations. `digested` holds the `computeLineDigest` of the rendered
+ * declarations instead, for loads that repeat a few templates.
+ */
+export interface ScanRecord {
+	readonly declared: ReadonlyArray<{
+		readonly clause: string
+		readonly declarations: readonly DocumentDeclaration[]
+	}>
+	readonly digested: ReadonlyArray<{ readonly clause: string; readonly digest: string }>
+}
+
 /** Lists the topics the generated scan texts name. */
 export const SCAN_TOPICS = Object.freeze([
 	'algebraic topology',
@@ -10382,6 +10410,104 @@ export function collectScanTexts(documents: readonly string[]): readonly string[
 			}),
 		),
 	]
+}
+
+/**
+ * Collects each distinct clause the inline declaration scan can reach in a list of texts, from the
+ * text itself and from each string `scanDeclarations` hands that scan.
+ *
+ * @remarks
+ * `scanDeclarations` hands over masked paragraphs and entries, each clause of a masked pair value,
+ * and masked table cells; the scan then masks and splits what it receives again. Every cell of
+ * every row counts, under both masks. Lines that hold no number candidate are left out, as the scan
+ * leaves them out. The pieces of a line the scan reads whole, as `value -- label` or
+ * `value | label`, stay in: under the default tab width the list can be too long, never too short.
+ *
+ * @param texts - The texts to take apart
+ * @returns The distinct clauses, in order of first appearance
+ */
+export function collectScanClauses(texts: readonly string[]): readonly string[] {
+	const sources = texts.flatMap((text) => {
+		const handed: string[] = []
+		walkLayoutNodes(parseLayout(text), (node) => {
+			if (node.structure === 'paragraph') handed.push(maskStrikethrough(node.source.text))
+			else if (node.structure === 'entry') handed.push(maskStrikethrough(node.content.text))
+			else if (node.structure === 'pair')
+				handed.push(
+					...splitDeclarationClauses(maskStrikethrough(node.value.text)).map(
+						(clause) => clause.text,
+					),
+				)
+			else if (node.structure === 'table')
+				handed.push(
+					...[node.header, ...node.rows]
+						.flat()
+						.flatMap((cell) => [maskTableFootnotes(cell.text), maskStrikethrough(cell.text)]),
+				)
+		})
+		return [text, ...handed]
+	})
+	return [
+		...new Set(
+			[...new Set(sources)].flatMap((source) =>
+				maskStrikethrough(source)
+					.split('\n')
+					.map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
+					.filter((line) => NUMBER_CANDIDATE_PATTERN.test(line))
+					.flatMap((line) => splitDeclarationClauses(line).map((clause) => clause.text)),
+			),
+		),
+	]
+}
+
+/**
+ * Checks whether a label pattern of the inline scan matches a clause, as a whole
+ * `value -- label` or `value | label` line or beside any of its numbers.
+ *
+ * @remarks
+ * Masks struck text as the scan does, then tests the patterns the scan binds a label through and
+ * nothing it narrows them by: each prefix opens at the start of the previous number, before the
+ * point the scan cuts it, and unreadable numbers count. Where the masked text holds no line break
+ * and `splitDeclarationClauses` leaves it whole, a refusal means that the scan declares nothing in
+ * it, under no options or `SCAN_OPTIONS`.
+ *
+ * @param clause - The clause to read
+ * @returns True when a line pattern, or a prefix or suffix of a number, matches; false otherwise
+ */
+export function matchesScanLabel(clause: string): boolean {
+	const masked = maskStrikethrough(clause)
+	if (DECLARATION_ROTATED_PATTERN.test(masked) || DECLARATION_SHAPES.pipe.test(masked)) return true
+	return [undefined, SCAN_OPTIONS].some((options) =>
+		scanNumbers(masked, options).some((number, index, numbers) => {
+			const prefix = masked.slice(numbers[index - 1]?.start ?? 0, number.start)
+			const suffix = masked.slice(number.end)
+			return (
+				DECLARATION_PUNCTUATED_PATTERN.test(prefix) ||
+				DECLARATION_WORDED_PATTERN.test(prefix) ||
+				DECLARATION_SHAPES.colon.test(suffix) ||
+				DECLARATION_SHAPES.paren.test(suffix)
+			)
+		}),
+	)
+}
+
+/** Narrows an unknown value to {@link ScanRecord}. */
+export const isScanRecord: Guard<ScanRecord> = objectOf({
+	declared: arrayOf(objectOf({ clause: isString, declarations: arrayOf(isDocumentDeclaration) })),
+	digested: arrayOf(objectOf({ clause: isString, digest: isString })),
+})
+
+/**
+ * Returns a parsed value as a {@link ScanRecord}, and refuses any other shape.
+ *
+ * @param value - The parsed value. Default: `tests/fixtures/clauses.json`, recorded under
+ * `SCAN_OPTIONS` from commit 611b902, whose scan holds no clause gate
+ * @returns The same value, narrowed
+ * @throws An error when the value is not a well-formed record
+ */
+export function requireScanRecord(value: unknown = record): ScanRecord {
+	if (!isScanRecord(value)) throw new Error('The value is not a scan record')
+	return value
 }
 
 /**

@@ -198,13 +198,16 @@ import {
 	pickMember,
 	renderInterpretUnit,
 	buildScanLoad,
+	collectScanClauses,
 	collectScanTexts,
 	collectScanWords,
 	computeLineDigest,
 	computeScanDigest,
+	matchesScanLabel,
 	renderScanCall,
 	renderScanCorpus,
 	renderScanValue,
+	requireScanRecord,
 	SCAN_GAPS,
 	SCAN_REFUSALS,
 	SCAN_SPACES,
@@ -2307,6 +2310,90 @@ describe('collectScanTexts', () => {
 			'Fee: 5',
 			'Tax: 6',
 		])
+	})
+})
+
+describe('collectScanClauses', () => {
+	it('splits masked lines, drops numberless ones, and keeps each clause once', () => {
+		expect(
+			collectScanClauses(['Fee: ~~4~~ 5; Tax: 6\r\nNo figure; none\nFee is 7 | Tax: 6']),
+		).toEqual(['Fee:       5', 'Tax: 6', 'Fee is 7', '5', '6'])
+	})
+
+	it('reaches the sources a parsed layout joins or parts from its lines', () => {
+		expect(collectScanClauses(['The net load of the box\nis 7 kg in all'])).toEqual([
+			'is 7 kg in all',
+			'The net load of the box is 7 kg in all',
+		])
+		expect(collectScanClauses(['- Fee is 7'])).toEqual(['- Fee is 7', 'Fee is 7'])
+		expect(collectScanClauses(['Weight: 120 kg'])).toEqual(['Weight: 120 kg', '120 kg'])
+	})
+
+	it('masks the cells of a row that holds several', () => {
+		expect(
+			collectScanClauses(['| Item | Note |\n| --- | --- |\n| Alpha | Fee[^a] is 7 |']),
+		).toContain('Fee     is 7')
+	})
+
+	it('splits a clause of a pair value again, as the scan that receives it splits it', () => {
+		expect(collectScanClauses(['Weight: Fee is 7 ..'])).toEqual(['Weight: Fee is 7 .', 'Fee is 7'])
+	})
+
+	it('strips the carriage return that ends a line before it splits the line', () => {
+		expect(collectScanClauses(['Fee is 7 /\r\ntax is 6'])).toEqual(['Fee is 7 /', 'tax is 6'])
+	})
+})
+
+describe('matchesScanLabel', () => {
+	it.each([
+		'weight=120',
+		'Weight stands at 120',
+		'120 kg :: Net load',
+		'120 kg (net load)',
+		'42 -- Tare weight',
+		'42 | Tare weight',
+		'Total: ~~old~~ 100',
+		'Weight: ~~a~~ 5',
+		'5 kg and a weight of 7',
+	])('matches the label of a number in %s', (clause) => {
+		expect(matchesScanLabel(clause)).toBe(true)
+	})
+
+	it.each(['120 kg', 'Weight 120', 'Weight: none', '(1) item', ''])(
+		'refuses %j, where no label pattern touches a number',
+		(clause) => {
+			expect(matchesScanLabel(clause)).toBe(false)
+		},
+	)
+
+	it('matches every clause the scan without a gate was recorded declaring in', () => {
+		const { declared, digested } = requireScanRecord()
+		const missed = [...declared, ...digested].filter((entry) => !matchesScanLabel(entry.clause))
+		expect(missed).toEqual([])
+	})
+})
+
+describe('requireScanRecord', () => {
+	it('returns each recorded clause once, beside a nonempty declaration list or a hexadecimal digest', () => {
+		const { declared, digested } = requireScanRecord()
+		const clauses = [...declared, ...digested].map((entry) => entry.clause)
+		expect(new Set(clauses).size).toBe(clauses.length)
+		expect(declared).not.toEqual([])
+		expect(digested).not.toEqual([])
+		expect(declared.filter((entry) => entry.declarations.length === 0)).toEqual([])
+		expect(digested.filter((entry) => !/^[0-9a-f]{64}$/u.test(entry.digest))).toEqual([])
+	})
+
+	it.each([
+		['a missing list', { declared: [] }],
+		['a clause without its declarations', { declared: [{ clause: 'Fee is 7' }], digested: [] }],
+		['a digest that is no string', { declared: [], digested: [{ clause: 'Fee is 7', digest: 7 }] }],
+		[
+			'a malformed declaration',
+			{ declared: [{ clause: 'Fee is 7', declarations: [{ label: 'fee' }] }], digested: [] },
+		],
+	])('refuses %s', (_, value) => {
+		expect(() => requireScanRecord(value)).toThrow('not a scan record')
 	})
 })
 

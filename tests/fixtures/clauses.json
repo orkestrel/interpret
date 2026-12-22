@@ -1,0 +1,3294 @@
+{
+	"declared": [
+		{
+			"clause": "Sorry, the weight stands at 120 kg but it used to be 95 kg",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the weight",
+					"value": 120,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 7, "end": 31 },
+					"key": { "start": 7, "end": 17 },
+					"reading": {
+						"raw": "120",
+						"start": 28,
+						"end": 31,
+						"value": 120,
+						"suspect": true,
+						"changed": true,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Budget: $1.5M",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "budget",
+					"value": 1500000,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 13 },
+					"key": { "start": 0, "end": 6 },
+					"reading": {
+						"raw": "$1.5M",
+						"start": 8,
+						"end": 13,
+						"value": 1500000,
+						"money": true,
+						"scaled": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Deposit = 250 usd",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "deposit",
+					"value": 250,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 17 },
+					"key": { "start": 0, "end": 7 },
+					"reading": {
+						"raw": "250 usd",
+						"start": 10,
+						"end": 17,
+						"value": 250,
+						"money": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Rate: 6.5%",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "rate",
+					"value": 6.5,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 10 },
+					"key": { "start": 0, "end": 4 },
+					"reading": {
+						"raw": "6.5%",
+						"start": 6,
+						"end": 10,
+						"value": 6.5,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Term - 30 years",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "term",
+					"value": 30,
+					"unit": "year",
+					"dimension": "duration",
+					"interrupted": false,
+					"span": { "start": 0, "end": 9 },
+					"key": { "start": 0, "end": 4 },
+					"reading": {
+						"raw": "30",
+						"start": 7,
+						"end": 9,
+						"value": 30,
+						"unit": "year",
+						"dimension": "duration",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Growth: +4 -5 points",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "growth",
+					"value": 4,
+					"interrupted": false,
+					"span": { "start": 0, "end": 10 },
+					"key": { "start": 0, "end": 6 },
+					"reading": { "raw": "+4", "start": 8, "end": 10, "value": 4, "sentence": 0, "segment": 1 }
+				}
+			]
+		},
+		{
+			"clause": "42 -- Tare weight",
+			"declarations": [
+				{
+					"form": "rotated",
+					"label": "tare weight",
+					"value": 42,
+					"interrupted": false,
+					"span": { "start": 0, "end": 17 },
+					"key": { "start": 6, "end": 17 },
+					"reading": { "raw": "42", "start": 0, "end": 2, "value": 42, "sentence": 0, "segment": 0 }
+				}
+			]
+		},
+		{
+			"clause": "lossless compression: 87.7 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "lossless compression",
+					"value": 87.7,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 34 },
+					"key": { "start": 0, "end": 20 },
+					"reading": {
+						"raw": "87.7 percent",
+						"start": 22,
+						"end": 34,
+						"value": 87.7,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "strict provenance: 81.4 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "strict provenance",
+					"value": 81.4,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 17 },
+					"reading": {
+						"raw": "81.4 percent",
+						"start": 19,
+						"end": 31,
+						"value": 81.4,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "strict provenance: 66.8 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "strict provenance",
+					"value": 66.8,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 17 },
+					"reading": {
+						"raw": "66.8 percent",
+						"start": 19,
+						"end": 31,
+						"value": 66.8,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "balanced sharding: 74.0 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "balanced sharding",
+					"value": 74,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 17 },
+					"reading": {
+						"raw": "74.0 percent",
+						"start": 19,
+						"end": 31,
+						"value": 74,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "strict provenance: 10.1 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "strict provenance",
+					"value": 10.1,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 17 },
+					"reading": {
+						"raw": "10.1 percent",
+						"start": 19,
+						"end": 31,
+						"value": 10.1,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Rate: 4.53%",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "rate",
+					"value": 4.53,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 11 },
+					"key": { "start": 0, "end": 4 },
+					"reading": {
+						"raw": "4.53%",
+						"start": 6,
+						"end": 11,
+						"value": 4.53,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Term: 19 years",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "term",
+					"value": 19,
+					"unit": "year",
+					"dimension": "duration",
+					"interrupted": false,
+					"span": { "start": 0, "end": 8 },
+					"key": { "start": 0, "end": 4 },
+					"reading": {
+						"raw": "19",
+						"start": 6,
+						"end": 8,
+						"value": 19,
+						"unit": "year",
+						"dimension": "duration",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Fee: $814.03",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "fee",
+					"value": 814.03,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 12 },
+					"key": { "start": 0, "end": 3 },
+					"reading": {
+						"raw": "$814.03",
+						"start": 5,
+						"end": 12,
+						"value": 814.03,
+						"money": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "49 -- Tare weight",
+			"declarations": [
+				{
+					"form": "rotated",
+					"label": "tare weight",
+					"value": 49,
+					"interrupted": false,
+					"span": { "start": 0, "end": 17 },
+					"key": { "start": 6, "end": 17 },
+					"reading": { "raw": "49", "start": 0, "end": 2, "value": 49, "sentence": 0, "segment": 0 }
+				}
+			]
+		},
+		{
+			"clause": "balanced sharding: 93.5 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "balanced sharding",
+					"value": 93.5,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 17 },
+					"reading": {
+						"raw": "93.5 percent",
+						"start": 19,
+						"end": 31,
+						"value": 93.5,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "bounded variance: 67.8 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "bounded variance",
+					"value": 67.8,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 30 },
+					"key": { "start": 0, "end": 16 },
+					"reading": {
+						"raw": "67.8 percent",
+						"start": 18,
+						"end": 30,
+						"value": 67.8,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "bounded variance: 10.2 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "bounded variance",
+					"value": 10.2,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 30 },
+					"key": { "start": 0, "end": 16 },
+					"reading": {
+						"raw": "10.2 percent",
+						"start": 18,
+						"end": 30,
+						"value": 10.2,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "bounded variance: 70.5 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "bounded variance",
+					"value": 70.5,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 30 },
+					"key": { "start": 0, "end": 16 },
+					"reading": {
+						"raw": "70.5 percent",
+						"start": 18,
+						"end": 30,
+						"value": 70.5,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "lossless compression: 87.8 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "lossless compression",
+					"value": 87.8,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 34 },
+					"key": { "start": 0, "end": 20 },
+					"reading": {
+						"raw": "87.8 percent",
+						"start": 22,
+						"end": 34,
+						"value": 87.8,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Rate: 8.94%",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "rate",
+					"value": 8.94,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 11 },
+					"key": { "start": 0, "end": 4 },
+					"reading": {
+						"raw": "8.94%",
+						"start": 6,
+						"end": 11,
+						"value": 8.94,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Term: 29 years",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "term",
+					"value": 29,
+					"unit": "year",
+					"dimension": "duration",
+					"interrupted": false,
+					"span": { "start": 0, "end": 8 },
+					"key": { "start": 0, "end": 4 },
+					"reading": {
+						"raw": "29",
+						"start": 6,
+						"end": 8,
+						"value": 29,
+						"unit": "year",
+						"dimension": "duration",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Fee: $872.81",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "fee",
+					"value": 872.81,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 12 },
+					"key": { "start": 0, "end": 3 },
+					"reading": {
+						"raw": "$872.81",
+						"start": 5,
+						"end": 12,
+						"value": 872.81,
+						"money": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "36 -- Tare weight",
+			"declarations": [
+				{
+					"form": "rotated",
+					"label": "tare weight",
+					"value": 36,
+					"interrupted": false,
+					"span": { "start": 0, "end": 17 },
+					"key": { "start": 6, "end": 17 },
+					"reading": { "raw": "36", "start": 0, "end": 2, "value": 36, "sentence": 0, "segment": 0 }
+				}
+			]
+		},
+		{
+			"clause": "steady throughput: 98.0 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "steady throughput",
+					"value": 98,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 17 },
+					"reading": {
+						"raw": "98.0 percent",
+						"start": 19,
+						"end": 31,
+						"value": 98,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "strict provenance: 27.7 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "strict provenance",
+					"value": 27.7,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 17 },
+					"reading": {
+						"raw": "27.7 percent",
+						"start": 19,
+						"end": 31,
+						"value": 27.7,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "steady throughput: 26.4 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "steady throughput",
+					"value": 26.4,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 17 },
+					"reading": {
+						"raw": "26.4 percent",
+						"start": 19,
+						"end": 31,
+						"value": 26.4,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "strict provenance: 97.8 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "strict provenance",
+					"value": 97.8,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 17 },
+					"reading": {
+						"raw": "97.8 percent",
+						"start": 19,
+						"end": 31,
+						"value": 97.8,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "balanced sharding: 25.6 percent",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "balanced sharding",
+					"value": 25.6,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 17 },
+					"reading": {
+						"raw": "25.6 percent",
+						"start": 19,
+						"end": 31,
+						"value": 25.6,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Rate: 3.63%",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "rate",
+					"value": 3.63,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 11 },
+					"key": { "start": 0, "end": 4 },
+					"reading": {
+						"raw": "3.63%",
+						"start": 6,
+						"end": 11,
+						"value": 3.63,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Term: 6 years",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "term",
+					"value": 6,
+					"unit": "year",
+					"dimension": "duration",
+					"interrupted": false,
+					"span": { "start": 0, "end": 7 },
+					"key": { "start": 0, "end": 4 },
+					"reading": {
+						"raw": "6",
+						"start": 6,
+						"end": 7,
+						"value": 6,
+						"unit": "year",
+						"dimension": "duration",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Fee: $166.10",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "fee",
+					"value": 166.1,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 12 },
+					"key": { "start": 0, "end": 3 },
+					"reading": {
+						"raw": "$166.10",
+						"start": 5,
+						"end": 12,
+						"value": 166.1,
+						"money": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Actually the fee was 1,200",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "actually the fee",
+					"value": 1200,
+					"interrupted": false,
+					"span": { "start": 0, "end": 26 },
+					"key": { "start": 0, "end": 16 },
+					"reading": {
+						"raw": "1,200",
+						"start": 21,
+						"end": 26,
+						"value": 1200,
+						"suspect": true,
+						"changed": true,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Actually the fee was 1,200 dollars",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "actually the fee",
+					"value": 1200,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 34 },
+					"key": { "start": 0, "end": 16 },
+					"reading": {
+						"raw": "1,200 dollars",
+						"start": 21,
+						"end": 34,
+						"value": 1200,
+						"money": true,
+						"suspect": true,
+						"changed": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Actually the fee was 1,200 dollars, not 1",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "actually the fee",
+					"value": 1200,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 34 },
+					"key": { "start": 0, "end": 16 },
+					"reading": {
+						"raw": "1,200 dollars",
+						"start": 21,
+						"end": 34,
+						"value": 1200,
+						"money": true,
+						"suspect": true,
+						"changed": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Actually the fee was 1,200 dollars, not 1,500",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "actually the fee",
+					"value": 1200,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 34 },
+					"key": { "start": 0, "end": 16 },
+					"reading": {
+						"raw": "1,200 dollars",
+						"start": 21,
+						"end": 34,
+						"value": 1200,
+						"money": true,
+						"suspect": true,
+						"changed": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "tually the fee was 1,200 dollars, not 1,500",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "tually the fee",
+					"value": 1200,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 32 },
+					"key": { "start": 0, "end": 14 },
+					"reading": {
+						"raw": "1,200 dollars",
+						"start": 19,
+						"end": 32,
+						"value": 1200,
+						"money": true,
+						"changed": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "the fee was 1,200 dollars, not 1,500",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the fee",
+					"value": 1200,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 25 },
+					"key": { "start": 0, "end": 7 },
+					"reading": {
+						"raw": "1,200 dollars",
+						"start": 12,
+						"end": 25,
+						"value": 1200,
+						"money": true,
+						"changed": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Sorry, the weight stands at 120 kg",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the weight",
+					"value": 120,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 7, "end": 31 },
+					"key": { "start": 7, "end": 17 },
+					"reading": {
+						"raw": "120",
+						"start": 28,
+						"end": 31,
+						"value": 120,
+						"suspect": true,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Sorry, the weight stands at 120 kg but it",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the weight",
+					"value": 120,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 7, "end": 31 },
+					"key": { "start": 7, "end": 17 },
+					"reading": {
+						"raw": "120",
+						"start": 28,
+						"end": 31,
+						"value": 120,
+						"suspect": true,
+						"changed": true,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Sorry, the weight stands at 120 kg but it used t",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the weight",
+					"value": 120,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 7, "end": 31 },
+					"key": { "start": 7, "end": 17 },
+					"reading": {
+						"raw": "120",
+						"start": 28,
+						"end": 31,
+						"value": 120,
+						"suspect": true,
+						"changed": true,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Sorry, the weight stands at 120 kg but it used to be 95",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the weight",
+					"value": 120,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 7, "end": 31 },
+					"key": { "start": 7, "end": 17 },
+					"reading": {
+						"raw": "120",
+						"start": 28,
+						"end": 31,
+						"value": 120,
+						"suspect": true,
+						"changed": true,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "rry, the weight stands at 120 kg but it used to be 95 kg",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the weight",
+					"value": 120,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 5, "end": 29 },
+					"key": { "start": 5, "end": 15 },
+					"reading": {
+						"raw": "120",
+						"start": 26,
+						"end": 29,
+						"value": 120,
+						"suspect": true,
+						"changed": true,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "e weight stands at 120 kg but it used to be 95 kg",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "e weight",
+					"value": 120,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 0, "end": 22 },
+					"key": { "start": 0, "end": 8 },
+					"reading": {
+						"raw": "120",
+						"start": 19,
+						"end": 22,
+						"value": 120,
+						"suspect": true,
+						"changed": true,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "t stands at 120 kg but it used to be 95 kg",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "t",
+					"value": 120,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 0, "end": 15 },
+					"key": { "start": 0, "end": 1 },
+					"reading": {
+						"raw": "120",
+						"start": 12,
+						"end": 15,
+						"value": 120,
+						"suspect": true,
+						"changed": true,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "s at 120 kg but it used to be 95 kg",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "s",
+					"value": 120,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 0, "end": 8 },
+					"key": { "start": 0, "end": 1 },
+					"reading": {
+						"raw": "120",
+						"start": 5,
+						"end": 8,
+						"value": 120,
+						"suspect": true,
+						"changed": true,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "e is 34 and he turned 60, while the 5 year old slept",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "e",
+					"value": 34,
+					"interrupted": false,
+					"span": { "start": 0, "end": 7 },
+					"key": { "start": 0, "end": 1 },
+					"reading": {
+						"raw": "34",
+						"start": 5,
+						"end": 7,
+						"value": 34,
+						"changed": true,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Deposit = 250",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "deposit",
+					"value": 250,
+					"interrupted": false,
+					"span": { "start": 0, "end": 13 },
+					"key": { "start": 0, "end": 7 },
+					"reading": {
+						"raw": "250",
+						"start": 10,
+						"end": 13,
+						"value": 250,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Deposit = 250 usd /",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "deposit",
+					"value": 250,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 17 },
+					"key": { "start": 0, "end": 7 },
+					"reading": {
+						"raw": "250 usd",
+						"start": 10,
+						"end": 17,
+						"value": 250,
+						"money": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Rate: 6",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "rate",
+					"value": 6,
+					"interrupted": false,
+					"span": { "start": 0, "end": 7 },
+					"key": { "start": 0, "end": 4 },
+					"reading": { "raw": "6", "start": 6, "end": 7, "value": 6, "sentence": 0, "segment": 1 }
+				}
+			]
+		},
+		{
+			"clause": "Term - 3",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "term",
+					"value": 3,
+					"interrupted": false,
+					"span": { "start": 0, "end": 8 },
+					"key": { "start": 0, "end": 4 },
+					"reading": { "raw": "3", "start": 7, "end": 8, "value": 3, "sentence": 0, "segment": 0 }
+				}
+			]
+		},
+		{
+			"clause": "get: $1.5M",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "get",
+					"value": 1500000,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 10 },
+					"key": { "start": 0, "end": 3 },
+					"reading": {
+						"raw": "$1.5M",
+						"start": 5,
+						"end": 10,
+						"value": 1500000,
+						"money": true,
+						"scaled": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "posit = 250 usd",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "posit",
+					"value": 250,
+					"dimension": "currency",
+					"interrupted": false,
+					"span": { "start": 0, "end": 15 },
+					"key": { "start": 0, "end": 5 },
+					"reading": {
+						"raw": "250 usd",
+						"start": 8,
+						"end": 15,
+						"value": 250,
+						"money": true,
+						"dimension": "currency",
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "e: 6.5%",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "e",
+					"value": 6.5,
+					"dimension": "ratio",
+					"interrupted": false,
+					"span": { "start": 0, "end": 7 },
+					"key": { "start": 0, "end": 1 },
+					"reading": {
+						"raw": "6.5%",
+						"start": 3,
+						"end": 7,
+						"value": 6.5,
+						"percent": true,
+						"dimension": "ratio",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "percent of one hundred and five is twenty six point two five",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "percent",
+					"value": 105,
+					"interrupted": false,
+					"span": { "start": 0, "end": 31 },
+					"key": { "start": 0, "end": 7 },
+					"reading": {
+						"raw": "one hundred and five",
+						"start": 11,
+						"end": 31,
+						"value": 105,
+						"scaled": true,
+						"word": true,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Revenue reached 12",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "revenue",
+					"value": 12,
+					"interrupted": false,
+					"span": { "start": 0, "end": 18 },
+					"key": { "start": 0, "end": 7 },
+					"reading": {
+						"raw": "12",
+						"start": 16,
+						"end": 18,
+						"value": 12,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "ive is twenty six point two five",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "ive",
+					"value": 26.25,
+					"interrupted": false,
+					"span": { "start": 0, "end": 32 },
+					"key": { "start": 0, "end": 3 },
+					"reading": {
+						"raw": "twenty six point two five",
+						"start": 7,
+						"end": 32,
+						"value": 26.25,
+						"word": true,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Revenue reached 12 million",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "revenue",
+					"value": 12000000,
+					"interrupted": false,
+					"span": { "start": 0, "end": 26 },
+					"key": { "start": 0, "end": 7 },
+					"reading": {
+						"raw": "12 million",
+						"start": 16,
+						"end": 26,
+						"value": 12000000,
+						"scaled": true,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "Growth: +4 -5",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "growth",
+					"value": 4,
+					"interrupted": false,
+					"span": { "start": 0, "end": 10 },
+					"key": { "start": 0, "end": 6 },
+					"reading": { "raw": "+4", "start": 8, "end": 10, "value": 4, "sentence": 0, "segment": 1 }
+				}
+			]
+		},
+		{
+			"clause": "owth: +4 -5 points",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "owth",
+					"value": 4,
+					"interrupted": false,
+					"span": { "start": 0, "end": 8 },
+					"key": { "start": 0, "end": 4 },
+					"reading": { "raw": "+4", "start": 6, "end": 8, "value": 4, "sentence": 0, "segment": 1 }
+				}
+			]
+		},
+		{
+			"clause": "The deposit is 5",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the deposit",
+					"value": 5,
+					"interrupted": false,
+					"span": { "start": 0, "end": 16 },
+					"key": { "start": 0, "end": 11 },
+					"reading": { "raw": "5", "start": 15, "end": 16, "value": 5, "sentence": 0, "segment": 0 }
+				}
+			]
+		},
+		{
+			"clause": "The deposit is 500 (sec",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the deposit",
+					"value": 500,
+					"interrupted": false,
+					"span": { "start": 0, "end": 18 },
+					"key": { "start": 0, "end": 11 },
+					"reading": {
+						"raw": "500",
+						"start": 15,
+						"end": 18,
+						"value": 500,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "The deposit is 500 (security d",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the deposit",
+					"value": 500,
+					"interrupted": false,
+					"span": { "start": 0, "end": 18 },
+					"key": { "start": 0, "end": 11 },
+					"reading": {
+						"raw": "500",
+						"start": 15,
+						"end": 18,
+						"value": 500,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "The deposit is 500 (security deposit)",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the deposit",
+					"value": 500,
+					"interrupted": false,
+					"span": { "start": 0, "end": 18 },
+					"key": { "start": 0, "end": 11 },
+					"reading": {
+						"raw": "500",
+						"start": 15,
+						"end": 18,
+						"value": 500,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "The deposit is 500 (security deposit), 42 --",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the deposit",
+					"value": 500,
+					"interrupted": false,
+					"span": { "start": 0, "end": 18 },
+					"key": { "start": 0, "end": 11 },
+					"reading": {
+						"raw": "500",
+						"start": 15,
+						"end": 18,
+						"value": 500,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "The deposit is 500 (security deposit), 42 -- Tare w",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the deposit",
+					"value": 500,
+					"interrupted": false,
+					"span": { "start": 0, "end": 18 },
+					"key": { "start": 0, "end": 11 },
+					"reading": {
+						"raw": "500",
+						"start": 15,
+						"end": 18,
+						"value": 500,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "The deposit is 500 (security deposit), 42",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the deposit",
+					"value": 500,
+					"interrupted": false,
+					"span": { "start": 0, "end": 18 },
+					"key": { "start": 0, "end": 11 },
+					"reading": {
+						"raw": "500",
+						"start": 15,
+						"end": 18,
+						"value": 500,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "The deposit is 500 (security deposit), 42 -- Tare weight,",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "the deposit",
+					"value": 500,
+					"interrupted": false,
+					"span": { "start": 0, "end": 18 },
+					"key": { "start": 0, "end": 11 },
+					"reading": {
+						"raw": "500",
+						"start": 15,
+						"end": 18,
+						"value": 500,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "eposit is 500 (security deposit), 42 -- Tare weight, 18 kg :",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "eposit",
+					"value": 500,
+					"interrupted": false,
+					"span": { "start": 0, "end": 13 },
+					"key": { "start": 0, "end": 6 },
+					"reading": {
+						"raw": "500",
+						"start": 10,
+						"end": 13,
+						"value": 500,
+						"sentence": 0,
+						"segment": 0
+					}
+				}
+			]
+		},
+		{
+			"clause": "is 500 (security deposit), 42 -- Tare weight, 18 kg :: Net l",
+			"declarations": [
+				{
+					"form": "rotated",
+					"label": "net l",
+					"value": 18,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 46, "end": 60 },
+					"key": { "start": 55, "end": 60 },
+					"reading": {
+						"raw": "18",
+						"start": 46,
+						"end": 48,
+						"value": 18,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 4
+					}
+				}
+			]
+		},
+		{
+			"clause": "(security deposit), 42 -- Tare weight, 18 kg :: Net load",
+			"declarations": [
+				{
+					"form": "rotated",
+					"label": "net load",
+					"value": 18,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 39, "end": 56 },
+					"key": { "start": 48, "end": 56 },
+					"reading": {
+						"raw": "18",
+						"start": 39,
+						"end": 41,
+						"value": 18,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 4
+					}
+				}
+			]
+		},
+		{
+			"clause": "ty deposit), 42 -- Tare weight, 18 kg :: Net load",
+			"declarations": [
+				{
+					"form": "rotated",
+					"label": "net load",
+					"value": 18,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 32, "end": 49 },
+					"key": { "start": 41, "end": 49 },
+					"reading": {
+						"raw": "18",
+						"start": 32,
+						"end": 34,
+						"value": 18,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 3
+					}
+				}
+			]
+		},
+		{
+			"clause": "sit), 42 -- Tare weight, 18 kg :: Net load",
+			"declarations": [
+				{
+					"form": "rotated",
+					"label": "net load",
+					"value": 18,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 25, "end": 42 },
+					"key": { "start": 34, "end": 42 },
+					"reading": {
+						"raw": "18",
+						"start": 25,
+						"end": 27,
+						"value": 18,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 3
+					}
+				}
+			]
+		},
+		{
+			"clause": "2 -- Tare weight, 18 kg :: Net load",
+			"declarations": [
+				{
+					"form": "rotated",
+					"label": "net load",
+					"value": 18,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 18, "end": 35 },
+					"key": { "start": 27, "end": 35 },
+					"reading": {
+						"raw": "18",
+						"start": 18,
+						"end": 20,
+						"value": 18,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "re weight, 18 kg :: Net load",
+			"declarations": [
+				{
+					"form": "rotated",
+					"label": "net load",
+					"value": 18,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 11, "end": 28 },
+					"key": { "start": 20, "end": 28 },
+					"reading": {
+						"raw": "18",
+						"start": 11,
+						"end": 13,
+						"value": 18,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "ht, 18 kg :: Net load",
+			"declarations": [
+				{
+					"form": "rotated",
+					"label": "net load",
+					"value": 18,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 4, "end": 21 },
+					"key": { "start": 13, "end": 21 },
+					"reading": {
+						"raw": "18",
+						"start": 4,
+						"end": 6,
+						"value": 18,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		},
+		{
+			"clause": "Weight: 5 kg",
+			"declarations": [
+				{
+					"form": "inline",
+					"label": "weight",
+					"value": 5,
+					"unit": "kg",
+					"dimension": "mass",
+					"interrupted": false,
+					"span": { "start": 0, "end": 9 },
+					"key": { "start": 0, "end": 6 },
+					"reading": {
+						"raw": "5",
+						"start": 8,
+						"end": 9,
+						"value": 5,
+						"unit": "kg",
+						"dimension": "mass",
+						"sentence": 0,
+						"segment": 1
+					}
+				}
+			]
+		}
+	],
+	"digested": [
+		{
+			"clause": "In fiscal 2024, revenue of $7332.51 million rose 14.9% while margin held at 15.3 percent and headcount reached 33198 across 28 regions, a ratio of 3:4 at 3.5e1 units and 46.433 kg per 7 h",
+			"digest": "9390a10dcc90f7655142fd331de9a835b99073f5fbd1be080cb5c9bc55370d41"
+		},
+		{
+			"clause": "In fiscal 2012, revenue of $6097.50 million rose 20.8% while margin held at 6.8 percent and headcount reached 84995 across 2 regions, a ratio of 5:6 at 3.5e2 units and 39.270 kg per 9 h",
+			"digest": "ce1468861b92dfb642a144b875460457ab3148ba08e37298c285f4185be4558f"
+		},
+		{
+			"clause": "In fiscal 2011, revenue of $8688.32 million rose 11.6% while margin held at 9.0 percent and headcount reached 68420 across 21 regions, a ratio of 1:1 at 3.5e3 units and 71.234 kg per 9 h",
+			"digest": "bde5dd3d5a1e2f9876ad918d9f48028b71ebaba90bc757f10e0b9624f6f3d15f"
+		},
+		{
+			"clause": "In fiscal 2025, revenue of $5774.28 million rose 17.1% while margin held at 7.3 percent and headcount reached 44881 across 39 regions, a ratio of 9:2 at 3.5e0 units and 17.077 kg per 11 h",
+			"digest": "8ce93c407238f9dc013edc93ff3bd0b090e642a49a07733cb60c08423df7ae71"
+		},
+		{
+			"clause": "In fiscal 2021, revenue of $4259.35 million rose 38.3% while margin held at 24.3 percent and headcount reached 87503 across 5 regions, a ratio of 5:4 at 3.5e3 units and 72.092 kg per 8 h",
+			"digest": "1c0b1e9bc0cf1e4f07f89ec219d47f08822f5cb82ebec682d154ac50e8556bbf"
+		},
+		{
+			"clause": "In fiscal 2016, revenue of $8291.52 million rose 24.4% while margin held at 27.4 percent and headcount reached 89950 across 8 regions, a ratio of 6:8 at 3.5e3 units and 26.200 kg per 10 h",
+			"digest": "856c03f068175a3a6f527a6a1e97c7f938f7677b8ec1f658b99b4186509a8ae1"
+		},
+		{
+			"clause": "In fiscal 2009, revenue of $6925.09 million rose 28.1% while margin held at 26.5 percent and headcount reached 6354 across 40 regions, a ratio of 5:1 at 3.5e1 units and 18.472 kg per 8 h",
+			"digest": "0914c77739d8b1936c2361e7cef3f02c4fe9ecdc9d3df3d7e3aab05d6b3ae39c"
+		},
+		{
+			"clause": "In fiscal 2000, revenue of $6961.00 million rose 38.9% while margin held at 11.6 percent and headcount reached 37076 across 31 regions, a ratio of 3:7 at 3.5e5 units and 97.681 kg per 6 h",
+			"digest": "2a82a007e5636ffc849637c10983fdf6674776c5669928488c29e2757df30332"
+		},
+		{
+			"clause": "In fiscal 2022, revenue of $8326.22 million rose 31.9% while margin held at 16.3 percent and headcount reached 57227 across 23 regions, a ratio of 4:4 at 3.5e2 units and 79.535 kg per 10 h",
+			"digest": "51cdec68ef09a48d05cefdb2adaf1b93e11349e2004586eaef2878f12014e4e6"
+		},
+		{
+			"clause": "In fiscal 2004, revenue of $4152.50 million rose 32.1% while margin held at 20.8 percent and headcount reached 72298 across 33 regions, a ratio of 2:4 at 3.5e0 units and 5.894 kg per 7 h",
+			"digest": "3ea2f0ee3b54213c00ae294008001bf0f91af45e7442ec9bb70c42792dc536a5"
+		},
+		{
+			"clause": "In fiscal 2003, revenue of $5744.91 million rose 31.5% while margin held at 5.1 percent and headcount reached 80274 across 24 regions, a ratio of 8:7 at 3.5e0 units and 84.675 kg per 9 h",
+			"digest": "d8546124970af08360e68b9cad83722f3b20d0b8ef5e6ed4f18ad21dac86ec64"
+		},
+		{
+			"clause": "In fiscal 2006, revenue of $8010.68 million rose 28.3% while margin held at 17.5 percent and headcount reached 34082 across 5 regions, a ratio of 3:9 at 3.5e3 units and 99.612 kg per 12 h",
+			"digest": "e9a377a8643de3d43098e48448d9555da97f67decac3f68c9c21dcaf5486297f"
+		},
+		{
+			"clause": "In fiscal 2020, revenue of $8767.87 million rose 15.5% while margin held at 21.0 percent and headcount reached 36111 across 23 regions, a ratio of 6:9 at 3.5e5 units and 36.069 kg per 12 h",
+			"digest": "966cbffba45e19c860fc7e7349e99472bc42c8a34a5edc989beacfd20e80508d"
+		},
+		{
+			"clause": "In fiscal 2020, revenue of $1779.66 million rose 27.1% while margin held at 17.0 percent and headcount reached 67861 across 41 regions, a ratio of 1:2 at 3.5e1 units and 72.636 kg per 7 h",
+			"digest": "56b0b878319b562ec9ab2405d1541644a0a814b50790dfcedcbdd5c0fb09c3a8"
+		},
+		{
+			"clause": "In fiscal 2024, revenue of $7981.74 million rose 22.4% while margin held at 7.9 percent and headcount reached 24575 across 16 regions, a ratio of 6:6 at 3.5e1 units and 89.071 kg per 6 h",
+			"digest": "05ff48baa4d13e995b1ab53f9388f44a38e3b4067837d929fd88983d5e445dfb"
+		},
+		{
+			"clause": "In fiscal 2017, revenue of $8980.20 million rose 34.7% while margin held at 27.4 percent and headcount reached 71300 across 4 regions, a ratio of 9:4 at 3.5e2 units and 23.766 kg per 5 h",
+			"digest": "d97ca49fcc50010dd288bb258e7e375f9712df7a32efc6b52de497ab7e24dd64"
+		},
+		{
+			"clause": "In fiscal 2025, revenue of $2993.11 million rose 12.7% while margin held at 29.9 percent and headcount reached 1372 across 22 regions, a ratio of 6:2 at 3.5e1 units and 0.016 kg per 9 h",
+			"digest": "f33aefa0846f9aa25af14b301169a9f595fe34a940b35a3fac709fcdd745200f"
+		},
+		{
+			"clause": "In fiscal 2017, revenue of $3754.37 million rose 20.6% while margin held at 24.3 percent and headcount reached 75117 across 23 regions, a ratio of 6:6 at 3.5e5 units and 82.803 kg per 10 h",
+			"digest": "2c531833889c5bfce2d3ca12852a146db05a30ba9376b6809939914309adff84"
+		},
+		{
+			"clause": "In fiscal 2004, revenue of $4042.31 million rose 27.0% while margin held at 19.4 percent and headcount reached 58335 across 7 regions, a ratio of 2:3 at 3.5e5 units and 63.709 kg per 11 h",
+			"digest": "a5dee232bba26e591a362374d5203757e111b6731bf477aecedbc661e6510757"
+		},
+		{
+			"clause": "In fiscal 2018, revenue of $4346.53 million rose 15.6% while margin held at 7.2 percent and headcount reached 36712 across 25 regions, a ratio of 1:2 at 3.5e1 units and 48.195 kg per 2 h",
+			"digest": "96b72c4cb3f0d34aa38430890702a9a61f4e0bffacd7039e71e232f1ff6b913b"
+		},
+		{
+			"clause": "In fiscal 2017, revenue of $5223.99 million rose 39.4% while margin held at 23.6 percent and headcount reached 69535 across 8 regions, a ratio of 2:5 at 3.5e1 units and 13.363 kg per 5 h",
+			"digest": "445cc13fec4e93ccad9faf0b1e537e930eb149f18e6a6ca9ebe741d071717ac4"
+		},
+		{
+			"clause": "In fiscal 2011, revenue of $3011.60 million rose 26.0% while margin held at 5.6 percent and headcount reached 9758 across 18 regions, a ratio of 5:3 at 3.5e5 units and 33.097 kg per 6 h",
+			"digest": "1e092d168402da08310b838085a24063a0352cf0c74f4703552316735767830d"
+		},
+		{
+			"clause": "In fiscal 2003, revenue of $6632.41 million rose 3.9% while margin held at 27.8 percent and headcount reached 7670 across 4 regions, a ratio of 2:8 at 3.5e0 units and 72.085 kg per 10 h",
+			"digest": "6c169e0ea5814c9dc402d64ce44a4b3990582c034060a6806ef5a8360f1d609c"
+		},
+		{
+			"clause": "In fiscal 2025, revenue of $8038.71 million rose 6.2% while margin held at 9.8 percent and headcount reached 53380 across 34 regions, a ratio of 1:4 at 3.5e0 units and 23.522 kg per 3 h",
+			"digest": "f5bf6261061e0ced28f4d49c0156fea3a51fe6f055ce8ee312b5da9eb8338b1c"
+		},
+		{
+			"clause": "export function scanItem0x0(input: readonly number[], scale = 81): number {",
+			"digest": "7aaba133d46e296f4bb28f8d477cb31f262b822735f67b06ceb0fe14d1df55d2"
+		},
+		{
+			"clause": "for (let index = 0",
+			"digest": "1d549a1e2416125d729c33b9001f5088bc7ea96eb4b754f040ec7a1d2a6afe7c"
+		},
+		{
+			"clause": "return { width: 49, 'max-height': '62px', ratio: total",
+			"digest": "4fedbf46529818a0e70a4c7c2f0667f4500b3ec42573917645ba564b9834826c"
+		},
+		{
+			"clause": "export function scanItem0x1(input: readonly number[], scale = 24): number {",
+			"digest": "f2a251e8942fb630c6bc628af0b08755e6c87601b733903a4b8817b9d557daee"
+		},
+		{
+			"clause": "return { width: 1, 'max-height': '81px', ratio: total",
+			"digest": "71e1ba57c453ed5237b7989443426f15df81fdb3613632fd609ad095376b2c6c"
+		},
+		{
+			"clause": "export function scanItem0x2(input: readonly number[], scale = 70): number {",
+			"digest": "666a532f5edd18d12b66248a1874a80665b75a9b9ced6f6808674c5278e9d8e6"
+		},
+		{
+			"clause": "return { width: 64, 'max-height': '74px', ratio: total",
+			"digest": "a7ab2126bce41426aef6f8129e2a006cd1dca33373436140598b5bbc5aa67073"
+		},
+		{
+			"clause": "export function scanItem0x3(input: readonly number[], scale = 53): number {",
+			"digest": "dafa5a925dc314f2a1736e6193dd0f62144f87dae55315df9913fbcfb326fba5"
+		},
+		{
+			"clause": "return { width: 47, 'max-height': '89px', ratio: total",
+			"digest": "903e69e2533e256979264b45a3139fe825c9a820c00bcb3c14f301245c03aa93"
+		},
+		{
+			"clause": "export function scanItem0x4(input: readonly number[], scale = 73): number {",
+			"digest": "a20c703133bdd734ffb92b72aacdd28ae90c123d44f37f49764cdd3de0e44462"
+		},
+		{
+			"clause": "return { width: 64, 'max-height': '13px', ratio: total",
+			"digest": "a7ab2126bce41426aef6f8129e2a006cd1dca33373436140598b5bbc5aa67073"
+		},
+		{
+			"clause": "*/ export function scanItem0x0(input: readonly number[], scale = 81): number { for (let index = 0",
+			"digest": "ac0f035f1520728165d10c38b0f349cce64446d807909a32bed87c1bdaf0071e"
+		},
+		{
+			"clause": "index++) { total += (input[index] ?? 0) * scale + 146 // algebraic topology } return { width: 49, 'max-height': '62px', ratio: total",
+			"digest": "8a8fa5994d0f97c2366a8f0e71112697ec6c0ac38c85b46bc9b865997112bdc3"
+		},
+		{
+			"clause": "*/ export function scanItem0x1(input: readonly number[], scale = 24): number { for (let index = 0",
+			"digest": "9f2f6974592bec2a1a1b7e9f4bd61a09719efce5e218b7b539a87547ff074e41"
+		},
+		{
+			"clause": "index++) { total += (input[index] ?? 0) * scale + 285 // the crew's own ledger } return { width: 1, 'max-height': '81px', ratio: total",
+			"digest": "8fd0f85b4148275425aa2888803d9e57ef0c8f4a5edfb850fd588265f59365f6"
+		},
+		{
+			"clause": "*/ export function scanItem0x2(input: readonly number[], scale = 70): number { for (let index = 0",
+			"digest": "a0881d6f1396e3340f83d12a71be03ebb65e253558aa42e76ac45dbb73b7ded0"
+		},
+		{
+			"clause": "index++) { total += (input[index] ?? 0) * scale + 734 // maritime logistics } return { width: 64, 'max-height': '74px', ratio: total",
+			"digest": "31f73462e8bef0b6d4cb014f72bee429982ed29d4c83c9ad51efdb9a4f8b32f4"
+		},
+		{
+			"clause": "*/ export function scanItem0x3(input: readonly number[], scale = 53): number { for (let index = 0",
+			"digest": "bbf99fbee21d6790f73617bc7ea6a9f21e6b62c28772e6b6d924dcd2b50c4a25"
+		},
+		{
+			"clause": "index++) { total += (input[index] ?? 0) * scale + 308 // financial auditing } return { width: 47, 'max-height': '89px', ratio: total",
+			"digest": "a18f464a7e12ab1b9c6a62a541e605d7f0133b9e83e8dbd5f3bc71596a01ee0e"
+		},
+		{
+			"clause": "*/ export function scanItem0x4(input: readonly number[], scale = 73): number { for (let index = 0",
+			"digest": "1baf2cf3de0184cb62a0366e35b637c49bab3215c4e2689276f7b85d158f68f1"
+		},
+		{
+			"clause": "index++) { total += (input[index] ?? 0) * scale + 251 // hydrology modeling } return { width: 64, 'max-height': '13px', ratio: total",
+			"digest": "31f73462e8bef0b6d4cb014f72bee429982ed29d4c83c9ad51efdb9a4f8b32f4"
+		},
+		{
+			"clause": "export function scanItem1x0(input: readonly number[], scale = 30): number {",
+			"digest": "0c439da2dc70dc0da80cccaa0365f294a206b002856b9b4f11e16415cdc3c5f6"
+		},
+		{
+			"clause": "return { width: 42, 'max-height': '39px', ratio: total",
+			"digest": "81f3b3e4036107e19d2a6dfd3e00bdf5f52424a9c5dc9627da770d619c797a73"
+		},
+		{
+			"clause": "export function scanItem1x1(input: readonly number[], scale = 66): number {",
+			"digest": "1363290e3458225297b1b0796944d154c09d2a035e598946d3ccab7b08635ad1"
+		},
+		{
+			"clause": "return { width: 46, 'max-height': '88px', ratio: total",
+			"digest": "66e2d8c70db61cfc319270454a777bcf849d509c96fe628471e0f0eedb9cf646"
+		},
+		{
+			"clause": "export function scanItem1x2(input: readonly number[], scale = 53): number {",
+			"digest": "dafa5a925dc314f2a1736e6193dd0f62144f87dae55315df9913fbcfb326fba5"
+		},
+		{
+			"clause": "return { width: 48, 'max-height': '91px', ratio: total",
+			"digest": "ac023ff5d66192c26758aa1f8d5d712e9cea71f98f3de34e20a09aa37ec7b67b"
+		},
+		{
+			"clause": "export function scanItem1x3(input: readonly number[], scale = 36): number {",
+			"digest": "6a4da6ddee5bdcee978a5795042954fdd7b532b8ee6cd3dd41eca86943f86870"
+		},
+		{
+			"clause": "return { width: 79, 'max-height': '79px', ratio: total",
+			"digest": "8d2ce4da5d731d0f15da675dfb8e3cc5790252b93208d5ddbb30dfd9f1251930"
+		},
+		{
+			"clause": "export function scanItem1x4(input: readonly number[], scale = 14): number {",
+			"digest": "693fc4fcc571da9ddc201a0c27054effb1cfab7acae6091eae6fb67b1187767f"
+		},
+		{
+			"clause": "return { width: 96, 'max-height': '45px', ratio: total",
+			"digest": "6ef1a4a8fdb40b1c68a24280a42f0eea6864e78892a2708862b2391a08589cab"
+		},
+		{
+			"clause": "*/ export function scanItem1x0(input: readonly number[], scale = 30): number { for (let index = 0",
+			"digest": "480011cb74594e31e29cf00544c56f7b139da6517d8d6117dc069228efb7b9ea"
+		},
+		{
+			"clause": "index++) { total += (input[index] ?? 0) * scale + 978 // thermodynamic cycles } return { width: 42, 'max-height': '39px', ratio: total",
+			"digest": "2b5c90483b9923cd9fca40eb8bab482f0a3c92d16e2d6831a19a1ba8a5fea9f8"
+		},
+		{
+			"clause": "*/ export function scanItem1x1(input: readonly number[], scale = 66): number { for (let index = 0",
+			"digest": "0b710c2aebcb5ef38c6a5c1c73987cdd2718dd2c86c6e4ae61a7d9686170d496"
+		},
+		{
+			"clause": "index++) { total += (input[index] ?? 0) * scale + 641 // financial auditing } return { width: 46, 'max-height': '88px', ratio: total",
+			"digest": "10ce0281bb752a9e3968729f81a6b9b06cb4a0dfd3467e75d4747d6757c432f5"
+		},
+		{
+			"clause": "*/ export function scanItem1x2(input: readonly number[], scale = 53): number { for (let index = 0",
+			"digest": "bbf99fbee21d6790f73617bc7ea6a9f21e6b62c28772e6b6d924dcd2b50c4a25"
+		},
+		{
+			"clause": "index++) { total += (input[index] ?? 0) * scale + 65 // hydrology modeling } return { width: 48, 'max-height': '91px', ratio: total",
+			"digest": "0556dfd3eeda19978ab0862b0133069151892bb91804c95c4ebc37a3897bddec"
+		},
+		{
+			"clause": "*/ export function scanItem1x3(input: readonly number[], scale = 36): number { for (let index = 0",
+			"digest": "a6982e91cfa12b6ab5dc5537e4739d2100a70824dc09f37ec1952b3e8a9d8c44"
+		},
+		{
+			"clause": "index++) { total += (input[index] ?? 0) * scale + 908 // the crew's own ledger } return { width: 79, 'max-height': '79px', ratio: total",
+			"digest": "e54312bd406e8bb51ca61d6ab458952117aed5e77e5b4fb6f6553cc6c133fb8f"
+		},
+		{
+			"clause": "*/ export function scanItem1x4(input: readonly number[], scale = 14): number { for (let index = 0",
+			"digest": "4f8303ea79957fac71f1e11dae2fcb04225804363a4605aabbfa4e5bb84b4c6f"
+		},
+		{
+			"clause": "index++) { total += (input[index] ?? 0) * scale + 12 // hydrology modeling } return { width: 96, 'max-height': '45px', ratio: total",
+			"digest": "9102760cdbd58436ff5264c48892032662a11953d2bc6b18b10eb21ffca81a27"
+		},
+		{
+			"clause": "Weight:\t12\tkg\t(net\tload)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight:\u000b12\u000bkg\u000b(net\u000bload)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight:\f12\fkg\f(net\fload)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight:\r12\rkg\r(net\rload)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "12 kg (net load)",
+			"digest": "f5f078dc6b8915e1fe32bdba4906caf112fc88dcaa3884f47d5d23732a746222"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight: 12 kg (net load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight:　12　kg　(net　load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "Weight:﻿12﻿kg﻿(net﻿load)",
+			"digest": "a1f8cff4de051520efbd5e992f28aec8fce063e8c14d770dfa568cc18c1f3225"
+		},
+		{
+			"clause": "1.234, a_9 need rev an, aprrate=4",
+			"digest": "f55fcbdefc42f41a79feb06f500579cc774683411b5237a8d820968b9df61598"
+		},
+		{
+			"clause": "rate=4",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "mobileany update two, 1.234: # went's chapter+4 rate=4",
+			"digest": "f5ab6fcc116bc0e8802a57babedfe5d48e6010a79ee693503bdf43b90b5970fe"
+		},
+		{
+			"clause": "kmputting dev BATCH-rate=4 12",
+			"digest": "68e7702450ce31128643ee5b6c2a64e3f43dcf89d3e1a76596717f18d0dcdfcd"
+		},
+		{
+			"clause": "rate=4 1.234",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "rate=4 1.234 suite hoping, 12 /",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "our: $75k terrace bedroom",
+			"digest": "db68aceea273ebb559901169b57e608cb6526dbde1569d116d6dc613c628f3eb"
+		},
+		{
+			"clause": "little over: €40 curr, no less: kilometers: two",
+			"digest": "f13b609125b10ac5be5746bafd115b0294b975ef91f3fa28eb28eb92737553e8"
+		},
+		{
+			"clause": "ish or less court: ms, -0 rate=4",
+			"digest": "3c1a940eb586b866890619cf7215b06621ad61058e9c6f0910203918d93266b5"
+		},
+		{
+			"clause": "though $75k rate=4",
+			"digest": "a42bbbaad7a50d3fc677e6b2ef4e8ee332ed1715f0e2eead0443b1a3a43f6305"
+		},
+		{
+			"clause": "decades: ninety",
+			"digest": "bbbb5586c813cfbddecdccee221168cdc50d3cab9f1ea1c6b4d0faaceaf295bc"
+		},
+		{
+			"clause": "these ='s rate=4, a hundred, a_9's november's give or no more than",
+			"digest": "51b44bae73da07cd4ba64cd53006c38b1ca9b9ed49c5b1bbb881ca6ae0dcf68b"
+		},
+		{
+			"clause": "yenjust: two-something like",
+			"digest": "3a8519f81babefbc00defb67aeb7266a9814ecd4f7c6f140ba7e45d505cb5f5b"
+		},
+		{
+			"clause": ".5trying-mkt PUTS MEANT yenjust: two-something like",
+			"digest": "92be41411714b5705f10392f54dad5350af570858982b71d98a654b379fec2b4"
+		},
+		{
+			"clause": "a hundred-figuring: a hundred gets",
+			"digest": "3c9351003d84866fba2307f4da3d5a46e76d3edc470945734c2c94570511979c"
+		},
+		{
+			"clause": "I MEAN 12kg-little over: might be: milliliter: 2019: changed",
+			"digest": "47aa521ab984219b8b99db2c547ca70cc4656b0f92b03f1b8d48f44e759c4d99"
+		},
+		{
+			"clause": "or less: nineteen aug",
+			"digest": "6c6ac633bdd2f466d76c2c4d5136e4ded83b4b5b8a9e4daecc241f6492fae3aa"
+		},
+		{
+			"clause": "adj went5's are: -0.8 us$9: FRACTION .5 2019: 1.234",
+			"digest": "1c2cb8a76c66440ca3d8ca09226857e13b91b1e5b183285e5e59295fb3604b7c"
+		},
+		{
+			"clause": "lbs percentage twenty's 1.234, .5's half, rate=4",
+			"digest": "e724e77e9d355b59284f67c39c74c51c44599765067c9d1fba7f847841da30bd"
+		},
+		{
+			"clause": "centimetres december original lbs percentage twenty's 1.234, .5's half, rate=4",
+			"digest": "362388331a6c138ef2d45b9438142e8133809b72ca4bb86b6cd33d397aded6c6"
+		},
+		{
+			"clause": "onehas per: 2019: RATHER, she's, secs",
+			"digest": "9d71871389b02843a95322b1c589c72cb28731d1c24d03b888932a8a7c3bc1dd"
+		},
+		{
+			"clause": "1,200 half, takes ppl: $75k's rate=4 rate=4 wondering, €40: GETS",
+			"digest": "f8c25956fa45e7472d155a0e0813576c90b88f572c4d1e54c90a7c8494e762ab"
+		},
+		{
+			"clause": "rate=4 mid's avenue",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "bedroom: $75k till °f ., 6%: might be working,",
+			"digest": "d3b1b107bc6d1e65e6d2fedcfea1c7fb192f0fb4e2328649d213670689e1177e"
+		},
+		{
+			"clause": "autumn rate=4",
+			"digest": "3d3ec862f649bee151d723390dd1e186ca2ff266500bcf62934d38c0883229e3"
+		},
+		{
+			"clause": "make pin rate=4",
+			"digest": "ba254adcf38c68188226f2cb170cd4001a0c573870f1541535b885365f573a7a"
+		},
+		{
+			"clause": "make pin rate=4 dr a hundred 5 mil i'm",
+			"digest": "ba254adcf38c68188226f2cb170cd4001a0c573870f1541535b885365f573a7a"
+		},
+		{
+			"clause": "during: 12kg",
+			"digest": "51e1d71dcdd3e420ff6f14a716ecacc1158bc4b2f91348ca6e84609fd45f7874"
+		},
+		{
+			"clause": "gram: 12",
+			"digest": "c7f6aa30db990224220974e2e20297fd0b860a0c6a0526a0f832b3f3f98d476f"
+		},
+		{
+			"clause": "gram: 12 shall",
+			"digest": "c7f6aa30db990224220974e2e20297fd0b860a0c6a0526a0f832b3f3f98d476f"
+		},
+		{
+			"clause": "a hundred-1.234, $75k, MORE ref: decreased: rate=4",
+			"digest": "ee3301adf7313bda47d182a5c0b0adeb084de8aa1e05dd6a1fa4ecd08d20ae9f"
+		},
+		{
+			"clause": "5two's ltd kilometres: 6% metres: millimeter",
+			"digest": "87a6c6816c70b61a2f3e88d82236a8e06041461c15da638368143a39effd93a8"
+		},
+		{
+			"clause": "back through: -0.8 6%-two",
+			"digest": "b80998b669f29dbfeb99453d390219dc0c265d313f4f4429efcb3be3a38459d8"
+		},
+		{
+			"clause": "rate=4 they'll",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "rate=4 they'll /",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "hour-years rate=4, updated-1.234 were's $75K",
+			"digest": "7efce0078faef717236d79416c84911dac17f25186831c2ec8a6504211786a33"
+		},
+		{
+			"clause": "hour-years rate=4, updated-1.234 were's $75K OCTOBER (1)",
+			"digest": "7efce0078faef717236d79416c84911dac17f25186831c2ec8a6504211786a33"
+		},
+		{
+			"clause": "bdrm give or rate=4",
+			"digest": "bab96a3c3c7e453c956244704d3bbbc6e39c6d9f8c3d379a51f7f309a37381d2"
+		},
+		{
+			"clause": "pays rate=4",
+			"digest": "8f07c9a1570ceaf681499584b917f792be81c8206081145fe21cd10a0d621244"
+		},
+		{
+			"clause": "X: a hundred",
+			"digest": "26adfa3f3e784b3551ee5eda3f1349280c77071311c4fa1d746a9f8e775abd68"
+		},
+		{
+			"clause": "5 5-incl's beforetwenty: 1,200",
+			"digest": "497216b15f94b80ad95e1b0cbdd700bb7e95f66315fa3bb3304d40c0ec09fd23"
+		},
+		{
+			"clause": "our: 60901234 level i mean",
+			"digest": "543f27c63a99801882fa92b52474e7814b422ba2a084ae98ba3100b58ad77883"
+		},
+		{
+			"clause": "or so onetheserate=4, last i 7-kg",
+			"digest": "6ecc53bc8e29fac8aa01fb3bebee9d631869ba362ca730b027a4dea60ae1f2ef"
+		},
+		{
+			"clause": "rate=4 GATE",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "fewer than rate=4 GATE",
+			"digest": "f50baa2645cfd90a30c4faa6e3c37e4e493ab3311db595a3c57c292c0a2acd64"
+		},
+		{
+			"clause": "rate=4 up 5's march: inc change-+4 invoice",
+			"digest": "3426d2196f9454ff7afec450ae65ced4019c27950d9e3e73ab43982c7dedffaa"
+		},
+		{
+			"clause": "MODEL RATE=4 fall min's person 60901234 10001 gbp",
+			"digest": "4c11d4da96c33d47332890bf4147f336ab27f2c4b94b4177d7fe196c9a2db835"
+		},
+		{
+			"clause": "with €40, cent: $10001",
+			"digest": "f52097f65fd90cdfe004c0658d017036d0b2da3875d6e01e1ff77cc38da60989"
+		},
+		{
+			"clause": "mths: -0 a hundred",
+			"digest": "605c3aef5694893d90b0bcd562d73e4c6ff6d2c6d5ceea6781ca392be159a960"
+		},
+		{
+			"clause": "sep, so's gallons change-todaysomewhere ?, taking's est mths: -0 a hundred",
+			"digest": "4528907a5d3b6a6cfdf95b6fb2049b6b91387f49e4689360e87bd106df17cba6"
+		},
+		{
+			"clause": "hr: .5 7-kg-phone",
+			"digest": "fd8eab4462829a1568489fb45063c3b6e235214a1b897cc4f7f0d9bfce0aeb32"
+		},
+		{
+			"clause": "estimate: 12kg",
+			"digest": "26f47c6396f421f3eb7797c7d8189b8ab7ba32bb936fedff755a2e21a7725328"
+		},
+		{
+			"clause": "do US rate=4 one",
+			"digest": "b0905081c2410fdab26088a9054e40e40bb6ce6813905f912293e1f78ce23cbc"
+		},
+		{
+			"clause": "do US rate=4 one 6% make that's 1.234 yrs odd, early one, extension fourteen $75K €40",
+			"digest": "b0905081c2410fdab26088a9054e40e40bb6ce6813905f912293e1f78ce23cbc"
+		},
+		{
+			"clause": "hang on: a hundred",
+			"digest": "0d720832cc8dc95c186f4938221519476551d59a2e677b48578b5970fe510d63"
+		},
+		{
+			"clause": "back kilograms, meant: $75k",
+			"digest": "0a0c4a5805e28a1e69bd3cb59bfa1cb215a504f69229baa0c64c7d0ac3521e9a"
+		},
+		{
+			"clause": "grams-ish mo natl back kilograms, meant: $75k",
+			"digest": "db367b99ddd9660c104538583d722461597d9065463a079c22834ccf41ba9532"
+		},
+		{
+			"clause": "seventeen fewer than: twenty",
+			"digest": "c1efd1c5e92e8d633c60bca41818dd0aa23cd5238d35601ad54665276cebf35d"
+		},
+		{
+			"clause": "gallon there PAID: 5: misc, 12kg, seventeen",
+			"digest": "c4d207a5f8ea3656a6ad13e93b49989d7aa6bd21028eae2378e49537f4732fba"
+		},
+		{
+			"clause": "turning's rate=4 6%i'm",
+			"digest": "8ae6367d367ee3bcd33391212b11f9616026d4b09de27ef6cbe78e01eae4fa03"
+		},
+		{
+			"clause": "€40 wantshighwaytab: +4: worked former mm turned",
+			"digest": "81d3150cf61d938d23c55588491b1423dd9a5e2f032e177c3c68d4dd42b0524e"
+		},
+		{
+			"clause": "drive-sep, us$9's twenty's fed its: ONE",
+			"digest": "34b7c10a388d5bccf4d7dc22f0007a7f527424974a0d8590ba3a8e9fa63d828d"
+		},
+		{
+			"clause": "is: celsius: a hundred-ave, kilos-phase",
+			"digest": "9ce4ce0a02117c368ee4fff5b6adc49102c2cbd52792a778b90509cf8b21149d"
+		},
+		{
+			"clause": "prev rate=4 60901234",
+			"digest": "c89bdccbc0a27f396d321860279eda30a986d65ca224721b762ec2fcd44140ad"
+		},
+		{
+			"clause": "prev rate=4 60901234 halfwhen",
+			"digest": "c89bdccbc0a27f396d321860279eda30a986d65ca224721b762ec2fcd44140ad"
+		},
+		{
+			"clause": "IN: $75k place blvd decreased",
+			"digest": "b18e6ceffb8b7d405eb7d70e71ef1220631f7bea8b54daab2e26f4e93f5bdb69"
+		},
+		{
+			"clause": "CLASS, ACCOUNT IN: $75k place blvd decreased",
+			"digest": "cc492a1fedfa450dcb8cba25efa7e5e0312e0cc276a7945d3e7f9337b969a4c5"
+		},
+		{
+			"clause": "-0 rate=4",
+			"digest": "3db22d508ae692a95af4871b2aefc7a7c2d191c4a3115c680d7fffe12ca96db5"
+		},
+		{
+			"clause": "week, RATE=4 a hundred: GREATER THAN 60901234",
+			"digest": "21f17170efcb34182ae6d39b7f26d7870e2f9c552cce26616fe4987f8e42d3fc"
+		},
+		{
+			"clause": "!kgsmuch 5 above: raised rate=4",
+			"digest": "95a1a2c7fb620ff2e880fec4d78d039d0bfd988571d15dd33119d95627cc9ff5"
+		},
+		{
+			"clause": "12kg: 1,200, thousand 10001-12kg60901234 60901234 not more than too: twenty: one 3m rate=4 eight could be",
+			"digest": "268556739f4496e96c2ae621eba213f605e44c5d0876cb0fc91ef8f807e6c7aa"
+		},
+		{
+			"clause": "1,200, thousand 10001-12kg60901234 60901234 not more than too: twenty: one 3m rate=4 eight could be",
+			"digest": "6c90fff4b59eda5bcd8fdbadb4501851b0e3d0f74a23be3a8ef955a43788ccf5"
+		},
+		{
+			"clause": "6% 2019 SEPTEMBER takes: 5 millisecond",
+			"digest": "f334b807ea36ad699649126ebe1eb1ca6521e18b37a6d55fa1680bf982feea10"
+		},
+		{
+			"clause": "each paragraph: 3m twelve-kelvin: 7-kg",
+			"digest": "a550d61cfb81b643c6832e49057f4da3f609a9d51e0fe2aae3fa21d149d490f4"
+		},
+		{
+			"clause": "twentyLOT: 6% something like: badge",
+			"digest": "e29e1f641562ebd74c9118cefce9fafb9f9d99620c58f8c66c63626b319953ee"
+		},
+		{
+			"clause": "thanks's 1.234's rate=4",
+			"digest": "afb3fa051c8102e6fb89af60514c11ffdc97d445fdab6d92a188aba9e3f59b54"
+		},
+		{
+			"clause": "dept: thirty",
+			"digest": "3f7e4a32797f8f22f02fb2e697d65bab25cccd5b0fea5818a520047f85f8a191"
+		},
+		{
+			"clause": "eleven's rate=4",
+			"digest": "d8c4d0911da42e08e1e7485e9515d9797b2a2291482a42ced694a63c19fa2241"
+		},
+		{
+			"clause": "each's rate=4's +4 rate=4, year",
+			"digest": "2d28ec2f1680632d36ce33ac6778cd8b0e5b914c5bd3363a4037d09d1b503e16"
+		},
+		{
+			"clause": "eleven 60901234-3m GET: twenty HAVE half millimeters, out a hundred sq",
+			"digest": "ac8a4896b851ce0145b06517b64660457397d85cac3bb27c0e5b752eb3818dbd"
+		},
+		{
+			"clause": "euro-rate=4",
+			"digest": "05d532b4ea184c6ddd126e7123b866ab371952e8da913558d37872229fed74ab"
+		},
+		{
+			"clause": "euro-rate=4 1,200 ftus$9,",
+			"digest": "05d532b4ea184c6ddd126e7123b866ab371952e8da913558d37872229fed74ab"
+		},
+		{
+			"clause": "PAIR's rate=4",
+			"digest": "1b127a8bd00b8f84ec1716d9ae4bf273dea6c33c1cae2f761981af771c59e92f"
+		},
+		{
+			"clause": "PAIR's rate=4 pair",
+			"digest": "1b127a8bd00b8f84ec1716d9ae4bf273dea6c33c1cae2f761981af771c59e92f"
+		},
+		{
+			"clause": "however-by got: seven",
+			"digest": "ea43fef92a626a96e30385122615b0805f5ac2d66ec9f1f092a020526b61c99b"
+		},
+		{
+			"clause": "however-by got: seven zip 12KG",
+			"digest": "ea43fef92a626a96e30385122615b0805f5ac2d66ec9f1f092a020526b61c99b"
+		},
+		{
+			"clause": "days, ) payingwhile+4 a_9 use: thirteen 3m 12",
+			"digest": "60d268aea4c82f165615fe0dbae12a1a4e2662d407872bba7806acc651873264"
+		},
+		{
+			"clause": "those: 60901234, 6%TWO3m pt 7-KG's cost, 7-kg's eighteen seventy",
+			"digest": "cb069e6ca8436f485cf1c5382a43b96ee4a93a75288bd885f12289568ced928f"
+		},
+		{
+			"clause": "do's 1,200 gonna have RATE=4",
+			"digest": "0fecb4158443393eeafce4f485af559f5093611fd0b9271b656e225bb53998d3"
+		},
+		{
+			"clause": "CHANGEhalf-twelve do's 1,200 gonna have RATE=4",
+			"digest": "8f4fa86b8fc54ebd1ad852592c344f9f9ddbd0337adb7cd6c3e218c60097880f"
+		},
+		{
+			"clause": "room 5 10001's ! 2019yesterday gals: k seventy-gaterate=4",
+			"digest": "088307bcb2b3b8edbce81201a02da586a7f3ac2ce405d375680dc4f6cc9198d1"
+		},
+		{
+			"clause": "rate=4, used to",
+			"digest": "d9b1f2cf3a0cdb8d44b1700eb45a8adb21425a33e6987e8d5de1bd6b667731e0"
+		},
+		{
+			"clause": "rate=4, used to /",
+			"digest": "d9b1f2cf3a0cdb8d44b1700eb45a8adb21425a33e6987e8d5de1bd6b667731e0"
+		},
+		{
+			"clause": "tier: 2019 us$9's or thereabouts ONE inch anformerly",
+			"digest": "cdd781e6928dcf42df16b2c750b1c518424917ae898b4435f8e82e334a8f3d9b"
+		},
+		{
+			"clause": "kilogramme: 3m $75k-kilos-ish -0, roughly (1)",
+			"digest": "93e5efd1d5a243e1d76eecb6fd88f550c60136c6d9183873d8a5864bf124855e"
+		},
+		{
+			"clause": "minute, half, RATE=4, extra",
+			"digest": "44fdb15bcb2d53706bf4b775effac7f5852cab023682a37eeedf8c9dc00df9e0"
+		},
+		{
+			"clause": "minute, half, RATE=4, extra sqft 10001",
+			"digest": "44fdb15bcb2d53706bf4b775effac7f5852cab023682a37eeedf8c9dc00df9e0"
+		},
+		{
+			"clause": "model: 3m: what",
+			"digest": "6c681963b9a8453488e1d430ece4b6db7a7e73179a6c9ca5e843bbb470fe2149"
+		},
+		{
+			"clause": "litre, prev co-one: 6%, more than, rate=4 -0.8 buildinggoing",
+			"digest": "186a8fb022bfe7e436f66c0fc91fd91115a8965d65fd2a311cb6a40d62355d8a"
+		},
+		{
+			"clause": "6%, more than, rate=4 -0.8 buildinggoing",
+			"digest": "7a531c9f1049d7d42f83c21458d8abe6f4283262be32a2d3e55be5eb1b1ba8a3"
+		},
+		{
+			"clause": "be: 12kg",
+			"digest": "3cf1bae457f955e2c2d5764ad2b9b9e09be9f7ab51fc3a1d1c79694c9af68054"
+		},
+		{
+			"clause": "millisecond, us$9 ml: MTHS: 5",
+			"digest": "1dcd1a64fab95be631334b94ecae47f6b26524269ac9c517ea63f11e80dd1383"
+		},
+		{
+			"clause": "sepRATE=4",
+			"digest": "d84e0de32f401b9f8cb97a4090bd3fb62e1fc37a5551fa603df9459b97faf572"
+		},
+		{
+			"clause": "hoping route: twenty mi",
+			"digest": "fb04d4bb79e5b60055c29c1791d066bf9d76f2392a5b383367eb745ef447372f"
+		},
+		{
+			"clause": "60901234, mobile RATE=4",
+			"digest": "524c141b9d9f881e06756d72d15ddf2508ca70c73e0e4ca04b8e0b71283df5e1"
+		},
+		{
+			"clause": "60901234, mobile RATE=4 a hundred: roughly a_9PAYS's few 12: SEVEN-at most 12",
+			"digest": "524c141b9d9f881e06756d72d15ddf2508ca70c73e0e4ca04b8e0b71283df5e1"
+		},
+		{
+			"clause": "fewer than NOV rate=4 -0.8, march BY",
+			"digest": "c9f589bc787d0abe4c72ecd39e0df6431b3371c6eb9ad839f9aa02f227b52550"
+		},
+		{
+			"clause": "correction just under 10001 DIV: us$9",
+			"digest": "16bdf1addc0df59f4e14cafeb37cdbe1cddb82a3de1adf800055c72b32822045"
+		},
+		{
+			"clause": "each yrs or more: 5",
+			"digest": "ee310f08a88a9e8e3521577245114b7a8a4ec139435f86192dcc09425e698e02"
+		},
+		{
+			"clause": "eighty, zipcode: 6% 5",
+			"digest": "8fad1f13d1f7629142c476ffe6c2820fb7af355f7a78862c3de995a0d15a99af"
+		},
+		{
+			"clause": "sq, regular €40-$75k chapter: 5",
+			"digest": "e917779e94a6b8b5091c632b35350e5c465f36c526fc136593a99f490faca1ac"
+		},
+		{
+			"clause": "update-rate=4",
+			"digest": "1e1f0e9e2b3c8dda49b97ec808f247526fc70e2f0f8902fa006d9345e48548e1"
+		},
+		{
+			"clause": "nineteen-been-dropped update-rate=4",
+			"digest": "4f465f249959dfbeda82e78a26ab1d90455d4e4d657d61a34f1f5174268596f3"
+		},
+		{
+			"clause": "getting, actually's rate=4, percentageliter, octone twenty, 1,200, much's",
+			"digest": "221a3164c082f5dbbc2bca4b0e8b8cc4f16cc385ea1433bc9e37311df2a63820"
+		},
+		{
+			"clause": "+4: turning-rate=4 $75k .5 ln three you, 6%",
+			"digest": "a42bbbaad7a50d3fc677e6b2ef4e8ee332ed1715f0e2eead0443b1a3a43f6305"
+		},
+		{
+			"clause": "TWO €40 avg CHARGES 1,200 one WANTS rate=4",
+			"digest": "7420865aba867d73e9857d4b880dc2573161560f1e48c6e06d6846cfd7047901"
+		},
+		{
+			"clause": "7-kg TWO €40 avg CHARGES 1,200 one WANTS rate=4",
+			"digest": "0d17eb96cc3ab8a09e5d42efe629a66218083e9202ae3c38568f67dbc76707ed"
+		},
+		{
+			"clause": "august april: ten",
+			"digest": "fb1a6c675ad1211e3f8af5db5167733ae7ac9fc2bf05150be9ccfe515a045ca1"
+		},
+		{
+			"clause": "meant: flat: twenty: ton TO twenty",
+			"digest": "a5e436d80bac1e99c06724ff19799ea9dbd4ddfe1065338a7f7434d34e920095"
+		},
+		{
+			"clause": "want meant: flat: twenty: ton TO twenty",
+			"digest": "873ebf2e38902df045ada352064c673e3ec4bba7ae142bd4e2b3254c99776b4e"
+		},
+		{
+			"clause": "rate=4 2019, I BELIEVE metres",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "mistake: .5",
+			"digest": "f020ecb770c462a497dc791ba10d53fb5318b61238f04e61dac561f5c10e83fa"
+		},
+		{
+			"clause": "flat 3m°f regular: +4",
+			"digest": "a218cfadf10b308838269cf6c5ac18768d873f97c0e6b93cf46243ed595cdf68"
+		},
+		{
+			"clause": "respectively $75k-.5 rate=4 i mean",
+			"digest": "55910d7dd49fc6371d87be52824490ca0282209ac163ed8a355bf5563d671d20"
+		},
+		{
+			"clause": "respectively $75k-.5 rate=4 i mean ml kilogrammes",
+			"digest": "55910d7dd49fc6371d87be52824490ca0282209ac163ed8a355bf5563d671d20"
+		},
+		{
+			"clause": "6%'s at least: she's: 1,200",
+			"digest": "3a19c77414209557025e9886261b7654dded62fa638c4c591fdaba9807adb511"
+		},
+		{
+			"clause": "eight's we rate=4",
+			"digest": "6bb90cf799951a4d6f863c8fa8ff1853c0b37cea607207788968d19087cfdaed"
+		},
+		{
+			"clause": "triple 2019: RATE=4",
+			"digest": "e85e7ab24bfd9d419f77cbb3ac3658181a7faebe18b1a4f66e2a1131fbe9f0a9"
+		},
+		{
+			"clause": "med litres: 7-kg, 1.234 €40worked",
+			"digest": "0d9debd5a7191b3b4f5cb103084bfb86c26cbbccd3c70700b26b14378422ed58"
+		},
+		{
+			"clause": "step: $75K: you",
+			"digest": "18bbc77b26239c4358fdfec948bbd0fe81dfc50b7d881a5cdb0f14d0dd85728d"
+		},
+		{
+			"clause": "hour rate=4",
+			"digest": "37bf26b3d4339f96e137e94ec901f68040675e594279a09d6a4b60af1f223fb0"
+		},
+		{
+			"clause": "hour rate=4 -0.8",
+			"digest": "37bf26b3d4339f96e137e94ec901f68040675e594279a09d6a4b60af1f223fb0"
+		},
+		{
+			"clause": "$75k square-inchrate=4, two",
+			"digest": "bbd45279cbfecd65d05e1e454836e31a2dbf0a79573677c095da7987fac7912d"
+		},
+		{
+			"clause": "A_9 OR MOREone: 6% 6%-1,200 month not less than",
+			"digest": "ce8c5fb542639deea3996e264ce3f1f7b73ccc7acca0122b4590de02e919a3bf"
+		},
+		{
+			"clause": "A_9 OR MOREone: 6% 6%-1,200 month not less than form 12 half twenty decreased",
+			"digest": "f04430294df7fb18bf64e282eb521436bbcfbc577cace9121f58c6f7236b8374"
+		},
+		{
+			"clause": "€40 way, 3m, THROUGH: 12kg wk-co",
+			"digest": "a56ce4fbbf437c0cc7e4bd05ec208a5a5376aea628e5170147fed87dc1ac7ffe"
+		},
+		{
+			"clause": "aged well over: -0 going",
+			"digest": "37e5c3c9138f6fc480f7e155cd8e80a57eb1b1155dec047fb14de93d9650c40c"
+		},
+		{
+			"clause": "one telephone tops's rate=4",
+			"digest": "c2ebd3e31acc12eb8efd114d3188691376ffd835b99ecc892888b7a4fb34f425"
+		},
+		{
+			"clause": "past: twenty",
+			"digest": "7c337675efc0ee31cda144c39f1af111ab82018407c083558c0a767b689fd05e"
+		},
+		{
+			"clause": "5 +4gram no more than: TWO, 12",
+			"digest": "d7e3e2a5ec17ca5b815e6a237b0f4e9147781bfeeeddb3c6ff2b6565292e6112"
+		},
+		{
+			"clause": "MILL's 7-kg's zipcode: ninety",
+			"digest": "94e9dcacdd4b528c081ac6371e1cc4bdeca7167b3afc341d7f8273ef53940a65"
+		},
+		{
+			"clause": "yards: nineteen",
+			"digest": "4dfeccb06f2c977a2342ba5ec5139196fc7e61653a45ffaf7123a4af976be221"
+		},
+		{
+			"clause": "june: .5: till",
+			"digest": "2efa042429941bd256b3acf6672c7640936ea909d05009fb2ad6332c425655f1"
+		},
+		{
+			"clause": "june: .5: till please",
+			"digest": "2efa042429941bd256b3acf6672c7640936ea909d05009fb2ad6332c425655f1"
+		},
+		{
+			"clause": "ms, compute mn: 5",
+			"digest": "5524523eb00ce0057a4b2df2481fb07c7462295b189887844905fe97b6670133"
+		},
+		{
+			"clause": "my: .5: dozens KELVIN's november",
+			"digest": "051a99e464d94c59186f7238d42f42e088bb83c943b23e0fcdbdcc52ea2f12e0"
+		},
+		{
+			"clause": "make .5, millilitre: 5, /-jan-ESTIMATED, (1)",
+			"digest": "7fbb11a427ecb530a4e5c66617adabab488b8515bd545293c49e52bfe60895a1"
+		},
+		{
+			"clause": "make .5, millilitre: 5, /-jan-ESTIMATED, (1) twenty -0.8 6%jul, 2019 seas millimeters",
+			"digest": "7fbb11a427ecb530a4e5c66617adabab488b8515bd545293c49e52bfe60895a1"
+		},
+		{
+			"clause": "rate=4 A_9 aug took",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "rate=4 A_9 aug took 6%-when's 6% little over-marchminimum one's fahrenheit's A_9 vol badge's -0.8 his",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "kilogramme: a_9 rate=4",
+			"digest": "dc96e2a95ceeab0e15a255a340d8680d679fb704570d6b3d383afe9f6cec7dd4"
+		},
+		{
+			"clause": "gallons kilogramme: a_9 rate=4",
+			"digest": "5990ffc4f92e23e56faaad55b5d1bf3d70326ec3bd53238d78066071bcb81a6a"
+		},
+		{
+			"clause": "minimum rate=4 rate=4",
+			"digest": "f8fdf2027aef158db68ea67addfed1586e7e2c7e8f3d21d9256eef2c634162bf"
+		},
+		{
+			"clause": "ish: invoice: -0.8",
+			"digest": "79924a6f5455724bc317b608da854d1b42738567b8089afdae8a771e8219b26d"
+		},
+		{
+			"clause": "°k minimum rate=4 rate=4",
+			"digest": "6828f2e3d8ad22810e100a7916c379deacf8ab4ee9c6b4ee13bee56799ce831b"
+		},
+		{
+			"clause": "rate=4 12KG",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "most 7-kg rate=4",
+			"digest": "5d2c6b0dd7e5db2a669ebefc7a23c7db2cb58be7b81e31ef192b0d433265ae59"
+		},
+		{
+			"clause": "feet: yards age: 6%: 10001employee-¥ two two us$9 -0.8 2019",
+			"digest": "717b5946bfb80ceb2e202cf4600aa1a70e68651a0827a93ae1370110570c3d09"
+		},
+		{
+			"clause": "rate=4, charging-",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "60901234 .5 ms-rate=4",
+			"digest": "f93396c70e36f142585e815c8f9eb2b44de0004f2293d56698d444180c4e06cc"
+		},
+		{
+			"clause": "ave: -0.8: govt, km-fig",
+			"digest": "53a2242b9f529c4a894cc57ebcdafe9f6f6e5063cbee1194d667fc1d61245a41"
+		},
+		{
+			"clause": "meant-gms ave: -0.8: govt, km-fig after 6%-",
+			"digest": "d668b71c7686d056f1ebc2f5a727ae319bd17c6669cf28e7c4c68327853c690f"
+		},
+		{
+			"clause": "ms, what-they'll VERYa hundred.5-3m rate=4, minutes, up, half, spend: francs",
+			"digest": "532d2d936c4184edf70ec459e7a391224078801376d1dafe4e0e5f07e500740e"
+		},
+		{
+			"clause": "ms, what-they'll VERYa hundred.5-3m rate=4, minutes, up, half, spend: francs YEARS",
+			"digest": "532d2d936c4184edf70ec459e7a391224078801376d1dafe4e0e5f07e500740e"
+		},
+		{
+			"clause": "goingabout: us$9",
+			"digest": "2ddfbbd962129c5242a56e839b0bcbc1e28d09a2aceba5a5bd84caa87cfcbff9"
+		},
+		{
+			"clause": "gets-$ millimeters-street sterling: 10001",
+			"digest": "87c2f9202e94efcddb727c7e8c505e0c94adb6d04af3d98fd7f95ea8911319a9"
+		},
+		{
+			"clause": "gets-$ millimeters-street sterling: 10001 centimeter -0 5",
+			"digest": "566fd1d01bb5e1edd507c595743cd14f80472e79588ee946d5b1e002078edb6b"
+		},
+		{
+			"clause": "did 60901234 zipcode's IM in: twenty",
+			"digest": "8c78f500573283af3c2c7d250cc901ef91f3dcca9d72d60c876de2bcabf421c6"
+		},
+		{
+			"clause": "+4not less than rate=4 percentfor",
+			"digest": "33d244555545c47c02d37f8e61bd7831c7765629ab7c65e2b666589318c2f0b9"
+		},
+		{
+			"clause": "rate=4, appendix 7-kg",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "1,200's did: us$9",
+			"digest": "a2bbe8ab28dc1aa0b8feabf26121986f8707430080d2f51e1f31884c24c6f4d7"
+		},
+		{
+			"clause": "rate=4, appendix 7-kg centimeter-boulevard's extra",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "UNITwithout prev thousand: +4 centimetersdozens",
+			"digest": "31c54ef6782d377b51ea275744bc9fbdb976f12290b91bbb2ec5b285b22b5b0b"
+		},
+		{
+			"clause": "our something like's rate=4",
+			"digest": "5bbce14b6062be7d9e71a15dea32614155c499efaf429a42bf224609d0c7983a"
+		},
+		{
+			"clause": "our something like's rate=4 question",
+			"digest": "5bbce14b6062be7d9e71a15dea32614155c499efaf429a42bf224609d0c7983a"
+		},
+		{
+			"clause": "gramme rate=4 order RESPECTIVELY's fraction's to1.234 €40",
+			"digest": "b35fd2fb00acf3402ca5623a3cd0eae8a317c3c784a124c8a8178e231c73ffda"
+		},
+		{
+			"clause": "gramme rate=4 order RESPECTIVELY's fraction's to1.234 €40 need's i think",
+			"digest": "b35fd2fb00acf3402ca5623a3cd0eae8a317c3c784a124c8a8178e231c73ffda"
+		},
+		{
+			"clause": "3m's id us$9, just over, hour: .5",
+			"digest": "831fec647378587eb1c2a33d19e6ad381ade8d00ad6195ecdd97ae50773c22de"
+		},
+		{
+			"clause": "minute: of: thirty",
+			"digest": "63c853956814f217d83ea244eb62eca33b9ac0c02e138153b8f2a9667d5087b7"
+		},
+		{
+			"clause": "spring percent's manyFAX gms, rate=4, 60901234",
+			"digest": "dac4274047046b05e5aeb3882a3e164f134cbc50e181ad54169c51459cfda537"
+		},
+		{
+			"clause": "rate=410001",
+			"digest": "8722ab52a38f132aad230cda45d83ae69c5aa295a4bcc5232a7b380bfa6fa320"
+		},
+		{
+			"clause": "RATE=4-us$9's rate=4",
+			"digest": "69f5f09d81347d395f52ef562af8b6cc0ed0d64be5a16619258a1955e5c6252f"
+		},
+		{
+			"clause": "mil rate=4 a_9 +4 1,200",
+			"digest": "63d6c1956a448c7a1535900d784ce0ca5488c73948bbdfb53f5dcc6f988bf259"
+		},
+		{
+			"clause": "(1)as today div +4rev rate=4 our",
+			"digest": "6826351d6b1c4c4837e32871c1c2972ab3004ba6feb505d2d366c29a693ebf5c"
+		},
+		{
+			"clause": "ONE: us$9's rate=4",
+			"digest": "a42bbbaad7a50d3fc677e6b2ef4e8ee332ed1715f0e2eead0443b1a3a43f6305"
+		},
+		{
+			"clause": "us$9's rate=4",
+			"digest": "1e1f0e9e2b3c8dda49b97ec808f247526fc70e2f0f8902fa006d9345e48548e1"
+		},
+		{
+			"clause": "oz work: 2019",
+			"digest": "b813a64352903a6665423542ea69b950e93f3fd8e3c6afd276a316409641cfec"
+		},
+		{
+			"clause": "twenty's turning, used RATE=4",
+			"digest": "e04bdd49e4ed585b8ee51343b6276c8bc8414db80f60d009612a23f57d1b3b92"
+		},
+		{
+			"clause": "half: (1): half: 7-kg",
+			"digest": "5dc09c69ceed952ca27f956a2af0a5736c200706ce0e6e940cfc148de1081371"
+		},
+		{
+			"clause": "ml-rate=4",
+			"digest": "3db22d508ae692a95af4871b2aefc7a7c2d191c4a3115c680d7fffe12ca96db5"
+		},
+		{
+			"clause": "working: €40 ml-rate=4",
+			"digest": "dc96e2a95ceeab0e15a255a340d8680d679fb704570d6b3d383afe9f6cec7dd4"
+		},
+		{
+			"clause": "rate=4, 10001's handful",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "hi: us$9, running: tot-+4 litres-jul",
+			"digest": "0ee4615262c42e3028ab3992d0029fe0e597ee67f3c2c4f5816803b50a132713"
+		},
+		{
+			"clause": "std rate=4",
+			"digest": "cf2a43bf4dde1a439d722cc8797528ecde69dc54f02f01289a9bc9f028573e44"
+		},
+		{
+			"clause": "make logged, us$9 hi: us$9, running: tot-+4 litres-jul",
+			"digest": "e2a19f95a2541445e01494f40a31c61a66a661b360d4e8be0a7d93a49e079786"
+		},
+		{
+			"clause": "run: A HUNDRED where",
+			"digest": "2bce2aea96b3a613df7e246826e949a55ea863e49f7f66a2e73eddd79dfb98b2"
+		},
+		{
+			"clause": "run: A HUNDRED where wk additional HALF,",
+			"digest": "2bce2aea96b3a613df7e246826e949a55ea863e49f7f66a2e73eddd79dfb98b2"
+		},
+		{
+			"clause": "po$75k hr rate=4",
+			"digest": "5d2c6b0dd7e5db2a669ebefc7a23c7db2cb58be7b81e31ef192b0d433265ae59"
+		},
+		{
+			"clause": "°c-back sixty: rate=4 the",
+			"digest": "e54cfe09412f44055f75154f2266a626a15df9c10be4f20548c140c7a728cd38"
+		},
+		{
+			"clause": "a hundred did: seventeen",
+			"digest": "8cbb8afde0ef91da1b07dfc525fe77d180a4eaa4ec7939ca0466dcb8cc2a7fa8"
+		},
+		{
+			"clause": "what's weeks percentage, 10001's until: +4, 12kg-early:",
+			"digest": "cf075dcb5c03148b6e10704099e82e08ad87579d7c1bcdf977a7e87dafb863bd"
+		},
+		{
+			"clause": "something like: 12kg eighty-2019 rd ext",
+			"digest": "4ed6397633f243d68d17fa54f23b07af6546b8f52b9681b32464fd35c6ab52de"
+		},
+		{
+			"clause": "CORP: nineteen-spring",
+			"digest": "43def43270b3883d9ff69bddaaffe296a5a87219c2404c255c7ffd741b174d42"
+		},
+		{
+			"clause": "RATE=4 drive lot 5",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "RATE=4 ONE",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "RATE=4 ONE a_9",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "SEC: i guess-AGO rate=4",
+			"digest": "68a3b0fb49a77f3d4e5df29bc02080c68b885e7e36b2672c4aff4b27cd199617"
+		},
+		{
+			"clause": "i guess-AGO rate=4",
+			"digest": "ef38a5c9a74acb685c7ed28deef287fb25bc79bb36809cc6bf9541c48460b180"
+		},
+		{
+			"clause": "fy: five",
+			"digest": "3f94e4b25fcfa58cdcc95421b1fb81ba58eebc11554117c1c3acf3c68a6fa3ef"
+		},
+		{
+			"clause": "place-inch€40 NOT EXCEEDING kilograms rate=4",
+			"digest": "83a4ae516090d2ab40c2eefdc5bd7c7d83705fbd8271e2cef736c7712a8ba36b"
+		},
+		{
+			"clause": "took's out: cell's is: 60901234 us$9-a_9",
+			"digest": "480e2733096582f778485027267b562b4471195fe1be4228311bdba6774d38ff"
+		},
+		{
+			"clause": "cell's is: 60901234 us$9-a_9",
+			"digest": "9f185bea427fcc5b726fe8f8d3e4f5166906b31ab5313216782588bfcd5d2ecc"
+		},
+		{
+			"clause": "secondsmy: 60901234 BECAUSE summer, -0original's off-0.8, ) seas secs, 3M, DECEMBER's step-0.8",
+			"digest": "9dbfb68a3e8afa7010ad94826bdcecf53da3dd060d5f714432303b027d164800"
+		},
+		{
+			"clause": "it'll: nine",
+			"digest": "3c4bbed7000915ae206cf62626f8e20b8ee4c386f7f3330e566e950b80da4ddb"
+		},
+		{
+			"clause": "i guess its at most it'll €40: group: kelvinsoctober rate=4",
+			"digest": "ec5e6035e59ee4cad6459d923b8e77fd802f21c65ab7c1391591cd49589e0204"
+		},
+		{
+			"clause": "group: kelvinsoctober rate=4",
+			"digest": "7605ece8a52db5e88611645df271e6fe357d35394990d59fde6cce03e152ff6b"
+		},
+		{
+			"clause": "2019 rate=4 nov several: liter 1,200: (1)",
+			"digest": "05d532b4ea184c6ddd126e7123b866ab371952e8da913558d37872229fed74ab"
+		},
+		{
+			"clause": "rate=4 grammes 7-kg",
+			"digest": "5456c60a01b81ba048e08a0050af4aac7620f03dd398d8a656a9b66f4017926a"
+		},
+		{
+			"clause": "need-yds: us$9 yard $75k",
+			"digest": "05f7d46949ba5dec8ac1e6f8e8b2a5552efd513aa59081b1006981e21a3bb930"
+		},
+		{
+			"clause": "RATE=4-two: OUR I-60901234-make that: two",
+			"digest": "4e4c226d7990892bc4dd9b29350f3760525ca624b74a7890f06f11546ad6075c"
+		},
+		{
+			"clause": "6% charging: fiscal-12 should: 10001 feb",
+			"digest": "f5589c22040bcf5c0928a73e33ad1cf04848b725ca9827cabcaadc2327391d7a"
+		},
+		{
+			"clause": "fiscal-12 should: 10001 feb",
+			"digest": "82237ec12d34264f782e88f1d627f8b5f2198934d367b01b2e0a1dd7d5e9b099"
+		},
+		{
+			"clause": "twenty WILLrate=4 a hundred's mistaken our-apr",
+			"digest": "09d22b9f4ba8c0db02c0a8d221cccfb73447df8ae483d6d3b532bbf6dafd59cc"
+		},
+		{
+			"clause": "twenty WILLrate=4 a hundred's mistaken our-apr 10001 he's 60901234-court",
+			"digest": "09d22b9f4ba8c0db02c0a8d221cccfb73447df8ae483d6d3b532bbf6dafd59cc"
+		},
+		{
+			"clause": "dept, rate=4",
+			"digest": "21f17170efcb34182ae6d39b7f26d7870e2f9c552cce26616fe4987f8e42d3fc"
+		},
+		{
+			"clause": "inc: US$9",
+			"digest": "1f883ae0e0d2db310475a9edb579f8b8cdbe31cfe323c4ae81190ac90bf94429"
+		},
+		{
+			"clause": "also during from yes-approx dept, rate=4",
+			"digest": "17813d2a0837e666f8e82b37785b304e15e4bb3e1adc086b8fb26514d28e5ef4"
+		},
+		{
+			"clause": "or fewer inc: US$9",
+			"digest": "4303314309051091cf0a7951952aae9dc35517d206a1502a441e2819d7be3b3e"
+		},
+		{
+			"clause": "rate=4 foot",
+			"digest": "552f6b979abdde0b562a37573ef44bd82c70a89e84c76fc14fb91c5de4251e80"
+		},
+		{
+			"clause": "rate=4 foot 1.234 °k",
+			"digest": "552f6b979abdde0b562a37573ef44bd82c70a89e84c76fc14fb91c5de4251e80"
+		},
+		{
+			"clause": "twenty's 1.234 rate=4",
+			"digest": "f93396c70e36f142585e815c8f9eb2b44de0004f2293d56698d444180c4e06cc"
+		},
+		{
+			"clause": "a hundred charges: 12kg, mkt",
+			"digest": "15026971349c1b2d3dba4cb6af590e5b8beb6c401db46bb1ce2bb8899d4e6a81"
+		},
+		{
+			"clause": "rate=4 days",
+			"digest": "7399c2a19c5d6461836f070a82164664be752a44abdab284cf592929c223448f"
+		},
+		{
+			"clause": "US$9 millilitres's more than, rate=4 seventy's ROUTE's i believe",
+			"digest": "dac4274047046b05e5aeb3882a3e164f134cbc50e181ad54169c51459cfda537"
+		},
+		{
+			"clause": "minimum-hundred US$9 millilitres's more than, rate=4 seventy's ROUTE's i believe",
+			"digest": "f62cc007dec0e0de7ecec3f053b18c8f6801036f113ee949946de1233819c85e"
+		},
+		{
+			"clause": "bdrms: -0: decades's respectively-",
+			"digest": "912f0076d687d5b9e8eefef0a64a58ecb51ce6df4884eee33bebc72884faf541"
+		},
+		{
+			"clause": "MED his: 10001 1.234-0.8 midtwenty something5",
+			"digest": "dfb4be812e664a1dae694c39599f7882440a18ab06621f449c60352144c0a449"
+		},
+		{
+			"clause": "3m pin-rate=4",
+			"digest": "1e1f0e9e2b3c8dda49b97ec808f247526fc70e2f0f8902fa006d9345e48548e1"
+		},
+		{
+			"clause": "rate=4 mkt",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "costs rate=4 mkt",
+			"digest": "d0de866b7955dfe66c4ea8e4e996798374492a5f07205ca9e02aa3e1de233d10"
+		},
+		{
+			"clause": "REF place KILOGRAMME 1.234 them's pair, -0, WITHrate=4 which's four",
+			"digest": "c9ab781e9e23a7d3d29594f0011b991197561c4120e23b74a4406f61b5211bad"
+		},
+		{
+			"clause": "au$ road's septemberrate=4 FORMERLY 6% mm to's a 1,200 option",
+			"digest": "aad7c2e8b039ae35630d9fd9b93c59205bd6e0d9bf7b72db25261c1e20de145f"
+		},
+		{
+			"clause": ".5 rate=4",
+			"digest": "3db22d508ae692a95af4871b2aefc7a7c2d191c4a3115c680d7fffe12ca96db5"
+		},
+		{
+			"clause": "rate=4 twenty, €40",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "raised-rate=4",
+			"digest": "1e1f0e9e2b3c8dda49b97ec808f247526fc70e2f0f8902fa006d9345e48548e1"
+		},
+		{
+			"clause": "5 it people: milliliter: one5 SEVENTY-KILOGRAM rate=4",
+			"digest": "3e8e0dcd95c83fb97c1640cad8da10ded9d7a643608431b967ed187b2d927f13"
+		},
+		{
+			"clause": "°k, twenty's there 2019 .5 PUTS: RATE=4, gal",
+			"digest": "f461a6cb0960007f71cc25f225c6b395890b815164c0028fe717365ed4c37dfe"
+		},
+		{
+			"clause": "RATE=4, gal",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "one-maybe rate=4 halfsqft's 12kg",
+			"digest": "00306fe525cf659adc338ce8934d6c32b875003fb11b12655583bd48cfada146"
+		},
+		{
+			"clause": "he's: -0",
+			"digest": "1ec93d77101242351073578632ad20531fd7912be816603210079056e292bb99"
+		},
+		{
+			"clause": "ea: .5 (1) one, KILOGRAMS my po",
+			"digest": "0248d9b86d0b0a5fb282e829fd6eb372785490850fdecf2e5614f7df219bb079"
+		},
+		{
+			"clause": "charge: .5",
+			"digest": "f020efbbd0bcf4e7954c67c9136521f66d058b033572b6d630b001d940b7e754"
+		},
+		{
+			"clause": "logged: twenty each too less than-60901234 seconds",
+			"digest": "92fa8e699cdb719ce763db5bcc373c25b9962d3dff4baf15b4b765170b9aa61a"
+		},
+		{
+			"clause": "jan-PRIOR logged: twenty each too less than-60901234 seconds",
+			"digest": "218c77160ae8f59242b0e8bf1a3a604b54b2f1874eccd2ed2da71ce1749b741b"
+		},
+		{
+			"clause": "STD posterling: rate=4",
+			"digest": "dc96e2a95ceeab0e15a255a340d8680d679fb704570d6b3d383afe9f6cec7dd4"
+		},
+		{
+			"clause": "= us$9 ms rate=4, -0.8",
+			"digest": "5d2c6b0dd7e5db2a669ebefc7a23c7db2cb58be7b81e31ef192b0d433265ae59"
+		},
+		{
+			"clause": "or so: a hundred: AT LEAST",
+			"digest": "931db53d1efdafce48220b92ef5d26163b5454ffe517239746068ec12cd14978"
+		},
+		{
+			"clause": "or so: a hundred: AT LEAST /",
+			"digest": "931db53d1efdafce48220b92ef5d26163b5454ffe517239746068ec12cd14978"
+		},
+		{
+			"clause": ".5 rate=4 12-about, FED-apt (1) person-two",
+			"digest": "3db22d508ae692a95af4871b2aefc7a7c2d191c4a3115c680d7fffe12ca96db5"
+		},
+		{
+			"clause": "an although change's its: 2019 FIGURE ishbedroom us$9 two febORIGINAL",
+			"digest": "84de186cdb730474cc8aa9e161c8f62f7c426a2d284cfbd6fa315f171d16a7b1"
+		},
+		{
+			"clause": "an although change's its: 2019 FIGURE ishbedroom us$9 two febORIGINAL /",
+			"digest": "84de186cdb730474cc8aa9e161c8f62f7c426a2d284cfbd6fa315f171d16a7b1"
+		},
+		{
+			"clause": "ver: $75k",
+			"digest": "9b1b95b4de7bc131199bd33f68aae803e7152bc1e74d130f055c29a469b7f4d1"
+		},
+		{
+			"clause": "being a_9's werePOSSIBLY rate=4",
+			"digest": "af9e3d2a7ede4a916c414bd948ffdc8326f7d29ab4371079b7ea0f3c91967615"
+		},
+		{
+			"clause": "belowat least-rate=4",
+			"digest": "69f5f09d81347d395f52ef562af8b6cc0ed0d64be5a16619258a1955e5c6252f"
+		},
+		{
+			"clause": "road: 2019 metres-LOWERED-3m",
+			"digest": "9bfa3714281195d0250ae54021c3f5e489823243d8da3144be06929676bd561c"
+		},
+		{
+			"clause": "rate=4 -0.8",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "rate=4 -0.8 max kilogram",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "1,200 12kgversion's one blvd-WILL actually versionfiscal: SEVEN summer",
+			"digest": "9be7327da59599e91aac13c46d93e8bbd40ca2a2b25be931a57ce1c78564f8ec"
+		},
+		{
+			"clause": "ish, RATE=4",
+			"digest": "8a3c22c76e32ee8273b29450c6f34516c9128bf270ee90cf18022e7c1f83fe7a"
+		},
+		{
+			"clause": "ish, RATE=4 grammes",
+			"digest": "dbc499b37dcbb3fbec1e2a9987a15eccfe5001b4ed58c60dfdaa26812e180a7e"
+		},
+		{
+			"clause": "hello: 3m, 5, logged, 60901234-every",
+			"digest": "f0d5c25e465344ce9e3cb2e1d4da25b242c6800886d9d9fab0efc41565dc7068"
+		},
+		{
+			"clause": "regular box: -0.8",
+			"digest": "47b0867c4395588262a79ee5b5d12503f1cacb30a3b4fbff24de9a437c499266"
+		},
+		{
+			"clause": "12's rate=4, they",
+			"digest": "05d532b4ea184c6ddd126e7123b866ab371952e8da913558d37872229fed74ab"
+		},
+		{
+			"clause": "12's rate=4, they /",
+			"digest": "05d532b4ea184c6ddd126e7123b866ab371952e8da913558d37872229fed74ab"
+		},
+		{
+			"clause": "6% year: or fewer: 3m: employee's november's kilometres",
+			"digest": "56b7e4dc047f9d668895f27ad1ec218fcff2f6c00cf1f1b3bfd8999ca0e58be1"
+		},
+		{
+			"clause": "may-2019 or fewer, new he's: figuring: 60901234",
+			"digest": "a7dca2801c9d85983250891713f72a41034ee4271a85d5921ecff93fb4c849b4"
+		},
+		{
+			"clause": "12kg's our rate=4",
+			"digest": "cc968ae932938a74174e853d0701e206091af9d3f2835b422adc28fba2bf1627"
+		},
+		{
+			"clause": "rate=4 $75k text's 12",
+			"digest": "79528e71f21d3c47f24f9b75f498ee8162de749c9f44b760e657f77a7f0adab1"
+		},
+		{
+			"clause": "avg: under, #-figurebecause: -0.8, twice",
+			"digest": "1b26e32bbecf742805d9ca41ca294d5ae65e959db4ffb3c9a54ab1fd686fbb5c"
+		},
+		{
+			"clause": "avg: under, #-figurebecause: -0.8, twice gramme",
+			"digest": "1b26e32bbecf742805d9ca41ca294d5ae65e959db4ffb3c9a54ab1fd686fbb5c"
+		},
+		{
+			"clause": "mistaken: AGE: 60901234 mrs",
+			"digest": "6d31f9b3d7c2948a7a305f691d1f53952da3c0d7144c00559f24035fa805071c"
+		},
+		{
+			"clause": "RD-half: .5: janthey",
+			"digest": "e34fb5a2f63747f3c9c46e1ef22f97de34fd8d3b149996ca02ba889cb5eca549"
+		},
+		{
+			"clause": "before: .5 cost",
+			"digest": "09c1899b32d8c640763803a89bb086ddd5fea1502c0fc51f431cce9a2f3196b1"
+		},
+		{
+			"clause": "/-5's NOT LESS THAN-0's 2019-1.234 hour her DURING: one ave twelve's 3m need.5 trying-litre's gallon: 2019 5 ×",
+			"digest": "6a5f809015b43b060a92b57323e8d0e52a6928d23f08face6406bbc39a982e89"
+		}
+	]
+}
