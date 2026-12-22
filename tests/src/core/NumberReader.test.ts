@@ -943,6 +943,28 @@ describe('scanNumbers — declared attached units and signed literals', () => {
 		expect(reader.read(short)).toEqual(first)
 		expect(new NumberReader().read(short)).toEqual(first)
 	})
+
+	it('reads with proxy options whose isExtensible trap throws', () => {
+		const options = new Proxy(
+			{ signed: true },
+			{
+				isExtensible() {
+					throw new Error('trap')
+				},
+			},
+		)
+		expect(new NumberReader().read('-5', options).map((number) => number.value)).toEqual([-5])
+	})
+
+	it('never reads a units field that frozen proxy options do not own', () => {
+		const options = new Proxy(Object.freeze({ signed: true }), {
+			get(target, key) {
+				if (key === 'units') throw new Error('trap')
+				return Reflect.get(target, key)
+			},
+		})
+		expect(new NumberReader().read('-5', options).map((number) => number.value)).toEqual([-5])
+	})
 })
 
 describe('NumberReader — whitespace code units', () => {

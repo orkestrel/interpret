@@ -2169,6 +2169,18 @@ describe('document structure guards (D3)', () => {
 		expect(isDeclarationScanOptions(value)).toBe(expected)
 	})
 
+	it('refuses proxy options whose get trap throws', () => {
+		const options = new Proxy(
+			{ signed: true },
+			{
+				get() {
+					throw new Error('x')
+				},
+			},
+		)
+		expect(isDeclarationScanOptions(options)).toBe(false)
+	})
+
 	it('validates DocumentDeclaration and returns false on hostile values', () => {
 		const valid = {
 			form: 'inline' as const,

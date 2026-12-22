@@ -2614,7 +2614,8 @@ export function resolveDeclarationScanOptions(options?: DeclarationScanOptions):
 			const field = Object.getOwnPropertyDescriptor(options, key)
 			if (field === undefined) return false
 			if (!('value' in field)) return undefined
-			return field.value === undefined ? false : field.value
+			const value: unknown = Reflect.get(options, key)
+			return value === undefined ? false : value
 		})
 		return values.every(isBoolean) ? values.join(' ') : undefined
 	})

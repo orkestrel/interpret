@@ -2457,6 +2457,25 @@ describe('scanDeclarations (D3)', () => {
 		})
 		expect(isInterpretError(thrown) && thrown.code === 'TEXT_LIMIT').toBe(true)
 	})
+	it('takes a switch from the get trap of a proxy options object', () => {
+		const options = new Proxy({ signed: false }, { get: () => true })
+		expect(
+			scanDeclarations('Drift: -5', options).map((item) => [item.form, item.label, item.value]),
+		).toEqual([['inline', 'drift', -5]])
+	})
+	it('refuses proxy options whose get trap throws', () => {
+		const options = new Proxy(
+			{ signed: true },
+			{
+				get() {
+					throw new Error('x')
+				},
+			},
+		)
+		const thrown = captureError(() => scanDeclarations('Drift: -5', options))
+		expect(isInterpretError(thrown) && thrown.code === 'OPTIONS').toBe(true)
+		expect(String(thrown)).toContain('signed cannot be read')
+	})
 	it('binds mixed outlines, sections, tables, cards, rotated pairs, and inline clauses with exact UTF-16 spans', () => {
 		const raw = [
 			'Part I Measurements',

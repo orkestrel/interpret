@@ -5759,6 +5759,15 @@ describe('layout option resolvers and declaration helpers (D3)', () => {
 			resolveDeclarationScanOptions(switches),
 		)
 		expect(resolveDeclarationScanOptions({})).toBe(resolveDeclarationScanOptions())
+		const bare: { signed?: boolean } = Object.create(null)
+		bare.signed = true
+		for (const options of [{ signed: true }, bare]) {
+			expect(resolveDeclarationScanOptions(options)).toEqual({
+				numbers: { signed: true },
+				tab: undefined,
+				interrupted: false,
+			})
+		}
 		for (const options of [
 			{ signed: 1 },
 			{ interrupted: 'yes' },

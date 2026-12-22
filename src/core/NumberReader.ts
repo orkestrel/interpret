@@ -9,6 +9,7 @@ import type {
 	ReadNumber,
 	WordNumberResult,
 } from './types.js'
+import { attempt, isSuccess } from '@orkestrel/contract'
 import {
 	BOUND_CUES,
 	INTERPRET_TEXT_LIMIT,
@@ -208,7 +209,8 @@ export class NumberReader implements NumberReaderInterface {
 		const known = NumberReader.#RESOLVED.get(options)
 		if (known !== undefined) return known
 		const resolved = resolveNumberScanOptions(options)
-		if (this.#isSettled(options)) NumberReader.#RESOLVED.set(options, resolved)
+		const settled = attempt(() => this.#isSettled(options))
+		if (isSuccess(settled) && settled.value) NumberReader.#RESOLVED.set(options, resolved)
 		return resolved
 	}
 
