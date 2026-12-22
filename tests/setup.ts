@@ -3875,22 +3875,27 @@ export const FAMILY_GLOSSARY: {
 }
 
 /**
- * Qualifies every depth 1, 2, and 3 expression tree against every assignment of its three fields,
- * each tree as a one-ruling qualification whose ruling is a restriction on the tree's one rule.
+ * Qualifies every depth 1, 2, and 3 expression tree against each subject, each tree as a one-ruling
+ * qualification whose ruling is a restriction on the tree's one rule. Each definition is frozen, so
+ * the qualifier validates it one time however many subjects it meets.
  *
- * @returns Per tree and subject, the tree, the subject, and the qualifier's own finding
+ * @param subjects - The subjects to qualify, every assignment of the trees' three fields when omitted
+ * @returns Per tree and subject, the frozen tree, the subject, and the qualifier's own finding
  */
-export function collectFamilyFindings(): ReadonlyArray<{
+export function collectFamilyFindings(
+	subjects: readonly Subject[] = collectTreeSubjects(),
+): ReadonlyArray<{
 	readonly tree: LogicalDefinition
 	readonly subject: Subject
 	readonly finding: Finding
 }> {
 	const qualifier = createQualifier()
-	const subjects = collectTreeSubjects()
 	const findings = buildExpressionTrees().flatMap((tree) => {
-		const definition = createQualificationDefinition(`qualify-${tree.id}`, tree.name, [tree], {
-			rulings: [createRuling('ruling', tree.id, 'rule', 'restriction')],
-		})
+		const definition = freezeFixture(
+			createQualificationDefinition(`qualify-${tree.id}`, tree.name, [tree], {
+				rulings: [createRuling('ruling', tree.id, 'rule', 'restriction')],
+			}),
+		)
 		return subjects.flatMap((subject) => {
 			const [finding] = qualifier.qualify(subject, definition).findings
 			return finding === undefined ? [] : [{ tree, subject, finding }]

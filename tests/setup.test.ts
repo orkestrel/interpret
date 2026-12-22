@@ -1996,12 +1996,27 @@ describe('collectFamilyFindings', () => {
 	const started = performance.now()
 	const found = collectFamilyFindings()
 	const elapsed = performance.now() - started
+	const subjects = collectTreeSubjects()
 	const trees = buildExpressionTrees()
+	const singles = Array.from({ length: 3 }, () => {
+		const opened = performance.now()
+		const { length } = collectFamilyFindings(subjects.slice(0, 1))
+		return { length, elapsed: performance.now() - opened }
+	})
 
-	it('pairs every tree with the finding for each of the twenty-seven subjects, in under ten seconds', () => {
-		expect(found).toHaveLength(trees.length * collectTreeSubjects().length)
-		expect(elapsed).toBeLessThan(10_000)
+	it('pairs every tree with the finding for each of the twenty-seven subjects', () => {
+		expect(found).toHaveLength(trees.length * subjects.length)
 		expect(new Set(found.map((entry) => entry.tree.id)).size).toBe(trees.length)
+	})
+
+	it('spends less than a third of what qualifying each subject on its own costs', () => {
+		const middle = requireValue(
+			singles.map((single) => single.elapsed).toSorted((a, b) => a - b)[1],
+		)
+
+		expect(singles.map((single) => single.length)).toEqual(singles.map(() => trees.length))
+		// Load slows both readings alike; validating per subject brings the full run near the whole cost.
+		expect(elapsed).toBeLessThan((middle * subjects.length) / 3)
 	})
 
 	it('cites one ruling on the tree rule, as a restriction', () => {
