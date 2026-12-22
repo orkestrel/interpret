@@ -4675,7 +4675,7 @@ export class Narrator implements NarratorInterface {
 		].toSorted((left, right) => right.length - left.length)
 	}
 
-	static #filterOuterSpans<TSpan extends TextSpan>(spans: readonly TSpan[]): readonly TSpan[] {
+	#filterOuterSpans<TSpan extends TextSpan>(spans: readonly TSpan[]): readonly TSpan[] {
 		if (spans.length <= 1) return spans
 		const sorted = spans.toSorted((left, right) => left.start - right.start || right.end - left.end)
 		let prevMaxEnd = -1
@@ -5184,7 +5184,7 @@ export class Narrator implements NarratorInterface {
 							)
 							.map((span) => ({ start: span.start, end: span.end, family: candidate.family })),
 					)
-				const kept = Narrator.#filterOuterSpans(rawHits)
+				const kept = this.#filterOuterSpans(rawHits)
 				if (kept.length === 0) return false
 				const scopeNumbers = numbers.filter(
 					(entry) => entry.value !== undefined && ownerOf[entry.start] === ownerIndex,
@@ -5747,7 +5747,7 @@ export class Narrator implements NarratorInterface {
 					end: span.end,
 				})),
 		)
-		const kept = Narrator.#filterOuterSpans(hits)
+		const kept = this.#filterOuterSpans(hits)
 		return kept.map((hit) => {
 			if (flipBucket === undefined || !hasNegationBefore(clauseText, hit.start)) {
 				return hit.bucket

@@ -22,7 +22,7 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -783,6 +783,91 @@ describe('distribution', () => {
 				nestedCommonJS: true,
 				esm: false,
 			})
+		})
+	})
+
+	describe('built entry under the module compile cache', () => {
+		// `Narrator` and `NumberReader` fail from a filled cache when a static private method returns; `EntityCompiler` has 71 private names, under the failing size, so the case only runs it.
+		it('answers the same from a cold cache and from a filled one', { timeout: 90_000 }, () => {
+			const root = join(SCRATCH, 'compiled')
+			const cache = join(root, 'cache')
+			const driver = join(root, 'drive.mjs')
+			const entry = pathToFileURL(join(ROOT, 'dist/src/core/index.js')).href
+			// The dependencies load before the cache is on, so only this package's entry is cached:
+			// the installed contract fails to load from the cache on its own classes.
+			const dependencies = ['contract', 'reason', 'emitter', 'markdown', 'template'].map(
+				(name) =>
+					pathToFileURL(join(ROOT, 'node_modules/@orkestrel', name, 'dist/src/core/index.js')).href,
+			)
+			writeFile(
+				driver,
+				`import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { enableCompileCache } from 'node:module'
+const [contract, reason] = await Promise.all(${JSON.stringify(dependencies)}.map((url) => import(url)))
+enableCompileCache(process.argv[2])
+const { EntityCompiler, Narrator, NumberReader, renderAccount } = await import(${JSON.stringify(entry)})
+const { numberShape, objectShape } = contract
+const { createAtom, createLogicalDefinition, createLogicalReasoner, createReason, createRule } = reason
+const reader = new NumberReader()
+const text = 'age 25, or make that 30'
+const mappings = [{ entity: 'age', aliases: [], field: 'age' }]
+const shape = objectShape({ age: numberShape() })
+const compiled = new EntityCompiler().execute(reader.read('age 25'), mappings, 'age 25', shape)
+const definition = createLogicalDefinition('berth', 'Berth request', [
+	createRule(
+		'known',
+		[createAtom('crew', 'any', ['sailor', 'captain'])],
+		createAtom('known', 'equals', true),
+		{ name: 'Known member' },
+	),
+])
+const subject = { crew: 'sailor' }
+const engine = createReason({ reasoners: [createLogicalReasoner()] })
+const result = engine.reason(subject, definition)
+const narrator = new Narrator({ glossary: { labels: { crew: 'crew rank' } } })
+const written = renderAccount(narrator.narrate(definition, result))
+const reversed = written.replace('is one of', 'is not one of')
+const reading = reader.read(text)
+const verified = narrator.verify(written, definition, result, { subject })
+const contradicted = narrator.verify(reversed, definition, result, { subject })
+assert.equal(reading[1]?.value, 30, 'the reading of "make that 30" lost its value')
+assert.equal(reading[1]?.suspect, true, 'the reading of "make that 30" is not suspect')
+assert.equal(verified.passed, true, 'the written account did not pass')
+assert.deepEqual(contradicted.comparisons, ['crew'], 'the reversed account lost its finding')
+assert.equal(contradicted.passed, false, 'the reversed account passed')
+const answers = [reading, compiled, written, verified, contradicted]
+process.stdout.write(createHash('sha256').update(JSON.stringify(answers)).digest('hex'))
+`,
+			)
+			// An inherited cache setting would cache the dependencies too.
+			const options = {
+				cwd: root,
+				encoding: 'utf8',
+				env: { ...process.env, NODE_COMPILE_CACHE: undefined },
+				// Three children fit inside the case timeout; a child that runs out reports a signal.
+				timeout: 25_000,
+				windowsHide: true,
+			} as const
+			const first = spawnSync(process.execPath, [driver, cache], options)
+			const filled = readdirSync(cache, { recursive: true, withFileTypes: true }).filter((found) =>
+				found.isFile(),
+			).length
+			const runs = [
+				first,
+				spawnSync(process.execPath, [driver, cache], options),
+				spawnSync(process.execPath, [driver, cache], options),
+			]
+			expect(
+				runs.map((child) => ({
+					status: child.status,
+					signal: child.signal,
+					error: child.stderr,
+				})),
+			).toStrictEqual(runs.map(() => ({ status: 0, signal: null, error: '' })))
+			expect(filled).toBeGreaterThan(0)
+			expect(runs.map((child) => child.stdout)).toStrictEqual(runs.map(() => first.stdout))
+			expect(first.stdout).toMatch(/^[0-9a-f]{64}$/u)
 		})
 	})
 

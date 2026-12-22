@@ -72,6 +72,7 @@ import {
 	assertRecipe,
 	assignEntities,
 	BOUND_RELATIONS,
+	buildPairIndex,
 	collectActiveCues,
 	collectActiveLinks,
 	collectAccountClaims,
@@ -321,6 +322,25 @@ import {
 // (same inputs → same outputs, `.claude/rules/tests.md` § Test contract), so
 // most tests double-invoke to
 // pin run-twice determinism directly.
+
+describe('buildPairIndex', () => {
+	it('keys each pair by the word at the given side and collects the other words', () => {
+		const pairs = new Set(['make_that', 'scratch_that', 'make_it'])
+		expect(buildPairIndex(pairs, 0)).toEqual(
+			new Map([
+				['make', new Set(['that', 'it'])],
+				['scratch', new Set(['that'])],
+			]),
+		)
+		expect(buildPairIndex(pairs, 1)).toEqual(
+			new Map([
+				['that', new Set(['make', 'scratch'])],
+				['it', new Set(['make'])],
+			]),
+		)
+		expect(buildPairIndex(new Set(), 0)).toEqual(new Map())
+	})
+})
 
 describe('applyReplacements / collapseWhitespace / tokenize', () => {
 	it('`findSpanOffset` locates ordered starts and ends including equal edges', () => {

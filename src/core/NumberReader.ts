@@ -20,7 +20,7 @@ import {
 	READER_WORDS,
 } from './constants.js'
 import { InterpretError } from './errors.js'
-import { computeScaledDecimal, resolveNumberScanOptions } from './helpers.js'
+import { buildPairIndex, computeScaledDecimal, resolveNumberScanOptions } from './helpers.js'
 import { parseQuantityUnit } from './parsers.js'
 import { ReaderToken } from './ReaderToken.js'
 
@@ -122,10 +122,11 @@ export class NumberReader implements NumberReaderInterface {
 	static readonly #AMOUNT_RE = /^[%$€£¥]/
 	static readonly #RUN_TAIL_RE = /[.,;:!?)]+$/
 	static readonly #CURRENCY_CODE_RE = /^(?:usd|eur|gbp|cad|aud|chf|jpy|cny)$/
-	static readonly #CORRECTION_LEADS = NumberReader.#indexPairs(READER_WORDS.correctionPairs, 1)
-	static readonly #HEDGE_LEADS = NumberReader.#indexPairs(READER_WORDS.hedgePairs, 1)
-	static readonly #DOUBT_LEADS = NumberReader.#indexPairs(READER_WORDS.doubtPairs, 1)
-	static readonly #HEDGE_FOLLOWS = NumberReader.#indexPairs(READER_WORDS.hedgeAfterPairs, 0)
+	// Each pair index lets a lookup join no strings.
+	static readonly #CORRECTION_LEADS = buildPairIndex(READER_WORDS.correctionPairs, 1)
+	static readonly #HEDGE_LEADS = buildPairIndex(READER_WORDS.hedgePairs, 1)
+	static readonly #DOUBT_LEADS = buildPairIndex(READER_WORDS.doubtPairs, 1)
+	static readonly #HEDGE_FOLLOWS = buildPairIndex(READER_WORDS.hedgeAfterPairs, 0)
 	// The word lists `#ROLES` folds together, so `#annotate` classifies a token in one lookup.
 	static readonly #ENDS: ReadonlySet<string> = new Set(['\n', ...READER_WORDS.sentenceEnds])
 	static readonly #CUES: ReadonlySet<string> = new Set([
@@ -1846,24 +1847,6 @@ export class NumberReader implements NumberReaderInterface {
 		steps: number,
 	): string | undefined {
 		return index >= steps ? tokens[index - steps]?.lower : undefined
-	}
-
-	// Indexes `first_second` pairs by the word at `side`, so a lookup joins no strings.
-	static #indexPairs(
-		pairs: ReadonlySet<string>,
-		side: 0 | 1,
-	): ReadonlyMap<string, ReadonlySet<string>> {
-		const index = new Map<string, Set<string>>()
-		for (const pair of pairs) {
-			const cut = pair.indexOf('_')
-			const first = pair.slice(0, cut)
-			const second = pair.slice(cut + 1)
-			const key = side === 0 ? first : second
-			const others = index.get(key) ?? new Set<string>()
-			others.add(side === 0 ? second : first)
-			index.set(key, others)
-		}
-		return index
 	}
 
 	#opensLine(source: string, index: number): boolean {

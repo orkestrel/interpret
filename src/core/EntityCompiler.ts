@@ -237,12 +237,12 @@ export class EntityCompiler implements EntityCompilerInterface {
 		const size = textLength + 1
 		// The call that owns the scratch views exactly [0, size) of it, so no read passes the text's
 		// end; a nested call gets fresh zeroed buffers and leaves the shared scratch untouched.
-		const { badPrefix, articlePrefix, nextNonSpace } = EntityCompiler.#borrow(owned, size)
+		const { badPrefix, articlePrefix, nextNonSpace } = this.#borrow(owned, size)
 		// Marks sit at pos + 1 until the single forward pass folds them into running counts.
 		badPrefix.fill(0)
 		for (let pos = 0; pos < textLength; pos += 1) {
 			const code = text.charCodeAt(pos)
-			if (code === 61 || code === 58 || EntityCompiler.#isWhitespaceAt(text, pos, code)) {
+			if (code === 61 || code === 58 || this.#isWhitespaceAt(text, pos, code)) {
 				badPrefix[pos + 1] = 1
 			}
 		}
@@ -265,7 +265,7 @@ export class EntityCompiler implements EntityCompilerInterface {
 		this.#articlePrefix = articlePrefix
 		nextNonSpace[textLength] = textLength
 		for (let pos = textLength - 1; pos >= 0; pos -= 1) {
-			nextNonSpace[pos] = EntityCompiler.#isWhitespaceAt(text, pos, text.charCodeAt(pos))
+			nextNonSpace[pos] = this.#isWhitespaceAt(text, pos, text.charCodeAt(pos))
 				? (nextNonSpace[pos + 1] ?? textLength)
 				: pos
 		}
@@ -1147,7 +1147,7 @@ export class EntityCompiler implements EntityCompilerInterface {
 	}
 
 	// Hands out `size` entries of each buffer: views of the grown shared scratch for its owner, else fresh ones.
-	static #borrow(
+	#borrow(
 		owned: boolean,
 		size: number,
 	): { badPrefix: Int32Array; articlePrefix: Int32Array; nextNonSpace: Int32Array } {
@@ -1158,15 +1158,9 @@ export class EntityCompiler implements EntityCompilerInterface {
 				nextNonSpace: new Int32Array(size),
 			}
 		}
-		EntityCompiler.#badPrefixScratch = EntityCompiler.#grow(EntityCompiler.#badPrefixScratch, size)
-		EntityCompiler.#articlePrefixScratch = EntityCompiler.#grow(
-			EntityCompiler.#articlePrefixScratch,
-			size,
-		)
-		EntityCompiler.#nextNonSpaceScratch = EntityCompiler.#grow(
-			EntityCompiler.#nextNonSpaceScratch,
-			size,
-		)
+		EntityCompiler.#badPrefixScratch = this.#grow(EntityCompiler.#badPrefixScratch, size)
+		EntityCompiler.#articlePrefixScratch = this.#grow(EntityCompiler.#articlePrefixScratch, size)
+		EntityCompiler.#nextNonSpaceScratch = this.#grow(EntityCompiler.#nextNonSpaceScratch, size)
 		return {
 			badPrefix: EntityCompiler.#badPrefixScratch.subarray(0, size),
 			articlePrefix: EntityCompiler.#articlePrefixScratch.subarray(0, size),
@@ -1175,12 +1169,12 @@ export class EntityCompiler implements EntityCompilerInterface {
 	}
 
 	// Returns the buffer when it holds `size` entries, else a larger zeroed one; contents are never trusted.
-	static #grow(buffer: Int32Array, size: number): Int32Array {
+	#grow(buffer: Int32Array, size: number): Int32Array {
 		return buffer.length >= size ? buffer : new Int32Array(size)
 	}
 
 	// Space test by UTF-16 unit: ASCII by code, every other unit by the `\s` class.
-	static #isWhitespaceAt(text: string, pos: number, code: number): boolean {
+	#isWhitespaceAt(text: string, pos: number, code: number): boolean {
 		if (code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12) {
 			return true
 		}

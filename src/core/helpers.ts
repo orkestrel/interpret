@@ -336,6 +336,37 @@ export function applyReplacements(text: string, map: Readonly<Record<string, str
 }
 
 /**
+ * Builds an index of `first_second` pairs keyed by the word at one side, holding the other words.
+ *
+ * @param pairs - The pairs, each two words joined by `_`
+ * @param side - The word that keys the index: `0` for the first, `1` for the second
+ * @returns The words paired with each key
+ *
+ * @example
+ * ```ts
+ * import { buildPairIndex } from '@orkestrel/interpret'
+ *
+ * buildPairIndex(new Set(['make_that']), 1).get('that') // Set { 'make' }
+ * ```
+ */
+export function buildPairIndex(
+	pairs: ReadonlySet<string>,
+	side: 0 | 1,
+): ReadonlyMap<string, ReadonlySet<string>> {
+	const index = new Map<string, Set<string>>()
+	for (const pair of pairs) {
+		const cut = pair.indexOf('_')
+		const first = pair.slice(0, cut)
+		const second = pair.slice(cut + 1)
+		const key = side === 0 ? first : second
+		const others = index.get(key) ?? new Set<string>()
+		others.add(side === 0 ? second : first)
+		index.set(key, others)
+	}
+	return index
+}
+
+/**
  * Collapses every run of whitespace to a single space and trims the ends.
  *
  * @param text - The text to collapse
