@@ -13,6 +13,7 @@ import {
 	BOUND_CUES,
 	INTERPRET_TEXT_LIMIT,
 	NUMBER_CANDIDATE_PATTERN,
+	QUANTITY_ALIASES,
 	READER_SCALES,
 	READER_SHAPES,
 	READER_WORDS,
@@ -95,7 +96,6 @@ export class NumberReader implements NumberReaderInterface {
 	static readonly #DASHES_RE = /[\u2010-\u2015\u2212]/g
 	static readonly #NBSP_RE = /\u00a0/g
 	static readonly #COMMAS_RE = /,/g
-	static readonly #SPACE_RE = /\s/
 	static readonly #BRACKET_RE = /[([)\]]/
 	static readonly #ROUND_LIST_RE = /^\(([1-9]\d{0,2})\)$/
 	static readonly #SQUARE_LIST_RE = /^\[([1-9]\d{0,2})\]$/
@@ -125,12 +125,8 @@ export class NumberReader implements NumberReaderInterface {
 	static readonly #HEDGE_LEADS = NumberReader.#indexPairs(READER_WORDS.hedgePairs, 1)
 	static readonly #DOUBT_LEADS = NumberReader.#indexPairs(READER_WORDS.doubtPairs, 1)
 	static readonly #HEDGE_FOLLOWS = NumberReader.#indexPairs(READER_WORDS.hedgeAfterPairs, 0)
-	// Each gate unions the lists its pass checks, so a word in none of them costs one lookup.
-	static readonly #BREAKS: ReadonlySet<string> = new Set([
-		'\n',
-		...READER_WORDS.sentenceEnds,
-		...READER_WORDS.segmentMarks,
-	])
+	// The word lists `#ROLES` folds together, so `#annotate` classifies a token in one lookup.
+	static readonly #ENDS: ReadonlySet<string> = new Set(['\n', ...READER_WORDS.sentenceEnds])
 	static readonly #CUES: ReadonlySet<string> = new Set([
 		'sorry',
 		...READER_WORDS.corrections,
@@ -138,6 +134,15 @@ export class NumberReader implements NumberReaderInterface {
 		...READER_WORDS.changes,
 		...READER_WORDS.compositeCues,
 	])
+	// What a token says of the text around it: 1 breaks a segment, 2 ends a sentence, 4 is a cue.
+	static readonly #ROLES: ReadonlyMap<string, number> = new Map(
+		[...NumberReader.#ENDS, ...READER_WORDS.segmentMarks, ...NumberReader.#CUES].map((word) => [
+			word,
+			(NumberReader.#ENDS.has(word) ? 3 : READER_WORDS.segmentMarks.has(word) ? 1 : 0) |
+				(NumberReader.#CUES.has(word) ? 4 : 0),
+		]),
+	)
+	// Each gate unions the lists its pass checks, so a word in none of them costs one lookup.
 	static readonly #BOUND_LEAD_ENDS: ReadonlySet<string> = new Set(
 		[...BOUND_CUES.above, ...BOUND_CUES.below, ...BOUND_CUES.from, ...BOUND_CUES.to].map((cue) =>
 			cue.slice(cue.lastIndexOf(' ') + 1),
@@ -179,11 +184,8 @@ export class NumberReader implements NumberReaderInterface {
 			throw new InterpretError('TEXT_LIMIT', `Text exceeds ${INTERPRET_TEXT_LIMIT} UTF-16 units`)
 		try {
 			if (!NUMBER_CANDIDATE_PATTERN.test(text)) return []
-			const tokens = this.#mergeNumbers(this.#scan(text))
 			const numbers: number[] = []
-			for (let index = 0; index < tokens.length; index += 1) {
-				if (tokens[index]?.form === 'number') numbers.push(index)
-			}
+			const tokens = this.#mergeNumbers(this.#scan(text), numbers)
 			if (numbers.length === 0) return []
 			this.#markPairs(tokens, numbers)
 			return this.#annotate(tokens, numbers, text)
@@ -314,6 +316,8 @@ export class NumberReader implements NumberReaderInterface {
 			return index + 1
 		}
 		if (this.#isSpaceCode(code)) return this.#spaceEnd(source, index + 1)
+		const opensCurrency = this.#opensCurrency(source, index, code)
+		const word = opensCurrency ? undefined : this.#scanWordAt(source, index)
 		if (index >= this.#boundary) {
 			if (this.#close === 0 && (code === 40 || code === 91) && this.#opensLine(source, index)) {
 				const enclosedEnd = this.#scanRunEnd(source, index, source.length)
@@ -367,9 +371,9 @@ export class NumberReader implements NumberReaderInterface {
 				)
 				return index + 1
 			}
-			const rawRunEnd = this.#scanRunEnd(source, index, source.length)
+			// A word holds only letters and apostrophes, so the run's walk goes on from its end.
+			const rawRunEnd = this.#scanRunEnd(source, index + (word?.length ?? 0), source.length)
 			const rawHasDigit = this.#runHasDigit
-			const opensCurrency = this.#opensCurrency(source, index, code)
 			if (
 				!rawHasDigit &&
 				(this.#close === 0 ? code !== 42 && code !== 96 : true) &&
@@ -497,9 +501,10 @@ export class NumberReader implements NumberReaderInterface {
 				}
 			}
 		}
+		if (word !== undefined) return this.#scanWord(source, index, word, tokens)
 		if (code === 39 || code === 34) return index + 1
 		if (
-			this.#opensCurrency(source, index, code) ||
+			opensCurrency ||
 			(code >= 48 && code <= 57) ||
 			code === 46 ||
 			(this.#signed && (code === 45 || code === 43))
@@ -511,8 +516,9 @@ export class NumberReader implements NumberReaderInterface {
 				return literal.marks.end
 			}
 		}
-		const word = this.#scanWordAt(source, index)
-		if (word !== undefined) return this.#scanWord(source, index, word, tokens)
+		// A currency letter that opens no literal, such as the `us` of `usage`, starts a word.
+		const lettered = opensCurrency ? this.#scanWordAt(source, index) : undefined
+		if (lettered !== undefined) return this.#scanWord(source, index, lettered, tokens)
 		if (code === 45) return this.#scanHyphen(source, index, tokens)
 		const char = source.charAt(index)
 		const reading = code === 64 ? 'at' : char
@@ -1109,10 +1115,14 @@ export class NumberReader implements NumberReaderInterface {
 		return true
 	}
 
-	#mergeNumbers(raw: readonly ReaderTokenInterface[]): readonly ReaderTokenInterface[] {
+	// Merges every token, and logs the merged index of each number.
+	#mergeNumbers(
+		raw: readonly ReaderTokenInterface[],
+		numbers: number[],
+	): readonly ReaderTokenInterface[] {
 		const merged: ReaderTokenInterface[] = []
 		this.#at = 0
-		while (this.#at < raw.length) this.#at = this.#mergeAt(raw, this.#at, merged)
+		while (this.#at < raw.length) this.#at = this.#mergeAt(raw, this.#at, merged, numbers)
 		return merged
 	}
 
@@ -1121,22 +1131,23 @@ export class NumberReader implements NumberReaderInterface {
 		raw: readonly ReaderTokenInterface[],
 		index: number,
 		merged: ReaderTokenInterface[],
+		numbers: number[],
 	): number {
 		const token = raw[index]
 		if (token === undefined) return raw.length
 		if (token.form === 'word') {
 			const parsed = this.#readWordNumber(raw, index)
 			if (parsed !== undefined) {
+				numbers.push(merged.length)
 				merged.push(parsed.token)
 				return this.#absorbUnits(raw, parsed.next - 1, parsed.token)
 			}
 		}
-		if (token.form === 'number' && token.marks.foreign === undefined) {
-			merged.push(token)
-			return this.#absorbUnits(raw, index, token)
-		}
+		if (token.form === 'number') numbers.push(merged.length)
 		merged.push(token)
-		return index + 1
+		return token.form === 'number' && token.marks.foreign === undefined
+			? this.#absorbUnits(raw, index, token)
+			: index + 1
 	}
 
 	// Pairs of numbers that together state no single value: ranges, alternatives, and dimensions.
@@ -1217,25 +1228,28 @@ export class NumberReader implements NumberReaderInterface {
 		let sentenceAt = 0
 		let segmentAt = 0
 		let seen = 0
+		let role = 0
 		for (let index = 0; index < tokens.length; index += 1) {
 			const token = tokens[index]
-			const before = index > 0 ? tokens[index - 1] : undefined
-			if (before !== undefined && NumberReader.#BREAKS.has(before.lower)) {
+			// The role still held is the token's before this one.
+			if ((role & 1) !== 0) {
 				segmentAt += 1
-				if (this.#endsSentence(before)) {
+				if ((role & 2) !== 0) {
 					sentenceAt += 1
 					cues.push(0)
 				}
 			}
 			sentences[index] = sentenceAt
+			role = token === undefined ? 0 : (NumberReader.#ROLES.get(token.lower) ?? 0)
 			if (token === undefined) continue
 			if (token.form === 'number') {
 				segments[seen] = segmentAt
 				seen += 1
 				continue
 			}
+			if ((role & 4) === 0) continue
 			const { lower } = token
-			if (!NumberReader.#CUES.has(lower)) continue
+			const before = index > 0 ? tokens[index - 1] : undefined
 			const after = tokens[index + 1]?.lower
 			const corrected =
 				(READER_WORDS.corrections.has(lower) && !(lower === 'old' && this.#isTimeWord(before))) ||
@@ -1636,6 +1650,7 @@ export class NumberReader implements NumberReaderInterface {
 		const resolvedUnit =
 			marks.unit ??
 			(unit !== undefined && READER_WORDS.generalUnits.has(unit.canon) ? unit.canon : undefined)
+		// A word token holds no space or dot, so its lowercase text is already a whole alias key.
 		const unitDimension: QuantityDimension | undefined =
 			marks.money === true
 				? 'currency'
@@ -1644,13 +1659,13 @@ export class NumberReader implements NumberReaderInterface {
 					: marks.unit !== undefined
 						? parseQuantityUnit(marks.unit)?.dimension
 						: unit?.form === 'word'
-							? parseQuantityUnit(unit.raw)?.dimension
+							? QUANTITY_ALIASES[unit.lower]?.dimension
 							: pairUpper?.marks.money === true
 								? 'currency'
 								: pairUpper?.marks.percent === true
 									? 'ratio'
 									: pairUnit?.form === 'word'
-										? parseQuantityUnit(pairUnit.raw)?.dimension
+										? QUANTITY_ALIASES[pairUnit.lower]?.dimension
 										: undefined
 		// A value past what a number holds exactly is not read, whatever its digits say.
 		const { value } = marks
@@ -1734,9 +1749,19 @@ export class NumberReader implements NumberReaderInterface {
 		return sticky.exec(source)
 	}
 
+	// Whether `\s` matches a code unit, compared by number because every character asks.
 	#isSpaceCode(code: number): boolean {
-		if (code < 128) return code === 32 || (code >= 9 && code <= 13)
-		return NumberReader.#SPACE_RE.test(String.fromCharCode(code))
+		if (code < 0x1680) return code === 32 || (code >= 9 && code <= 13) || code === 0xa0
+		if (code > 0x3000) return code === 0xfeff
+		return (
+			code === 0x1680 ||
+			(code >= 0x2000 && code <= 0x200a) ||
+			code === 0x2028 ||
+			code === 0x2029 ||
+			code === 0x202f ||
+			code === 0x205f ||
+			code === 0x3000
+		)
 	}
 
 	// Whether a currency prefix can open here: a symbol, `us`, `c$`, or `a$` in either case.
@@ -1837,10 +1862,6 @@ export class NumberReader implements NumberReaderInterface {
 			index.set(key, others)
 		}
 		return index
-	}
-
-	#endsSentence(token: ReaderTokenInterface): boolean {
-		return token.lower === '\n' || READER_WORDS.sentenceEnds.has(token.lower)
 	}
 
 	#opensLine(source: string, index: number): boolean {

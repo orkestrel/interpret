@@ -197,6 +197,18 @@ import {
 	listOperandTuples,
 	pickMember,
 	renderInterpretUnit,
+	buildScanLoad,
+	collectScanTexts,
+	collectScanWords,
+	computeLineDigest,
+	computeScanDigest,
+	renderScanCall,
+	renderScanCorpus,
+	renderScanValue,
+	SCAN_GAPS,
+	SCAN_REFUSALS,
+	SCAN_SPACES,
+	SCAN_TEXTS,
 } from './setup.js'
 
 describe('expectSymbolic', () => {
@@ -2178,5 +2190,132 @@ describe('buildReadbackLabelMutations', () => {
 		expect(mutations.length).toBeGreaterThanOrEqual(300)
 		expect(mutations.some((entry) => entry.dropped === 'fee')).toBe(true)
 		expect(mutations.every((entry) => entry.text !== entry.base)).toBe(true)
+	})
+})
+
+describe('computeLineDigest', () => {
+	it('matches the published SHA-256 vectors for no text and for one line', async () => {
+		expect(await computeLineDigest([])).toBe(
+			'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+		)
+		expect(await computeLineDigest(['abc'])).toBe(
+			'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+		)
+	})
+})
+
+describe('renderScanCorpus', () => {
+	it('renders one escaped line per text of a generated load', () => {
+		const lines = renderScanCorpus('malformed')
+		expect(lines).toHaveLength(SCAN_TEXTS.malformed().length)
+		expect(lines).toContain('"*a5*"')
+		expect(lines.some((line) => line.includes('\n') || !line.isWellFormed())).toBe(false)
+	})
+
+	it('renders the door, input, and options of each refused call', () => {
+		const lines = renderScanCorpus('refusals')
+		expect(lines).toHaveLength(SCAN_REFUSALS.length)
+		expect(lines[0]).toBe('open{door:"numbers",args:open["Weight: 5 kg",open{units:"kg"}]}')
+	})
+})
+
+describe('computeScanDigest', () => {
+	it('digests the rendered calls with SHA-256', async () => {
+		expect(await computeScanDigest([])).toBe(
+			'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+		)
+		expect(await computeScanDigest([{ door: 'numbers', args: ['5'] }])).toBe(
+			await computeLineDigest([renderScanCall({ door: 'numbers', args: ['5'] })]),
+		)
+	})
+
+	it('changes with one reading and with the order of the calls', async () => {
+		const [first, second, third] = await Promise.all([
+			computeScanDigest([
+				{ door: 'numbers', args: ['5'] },
+				{ door: 'numbers', args: ['6'] },
+			]),
+			computeScanDigest([
+				{ door: 'numbers', args: ['6'] },
+				{ door: 'numbers', args: ['5'] },
+			]),
+			computeScanDigest([
+				{ door: 'numbers', args: ['5'] },
+				{ door: 'numbers', args: ['7'] },
+			]),
+		])
+		expect(new Set([first, second, third]).size).toBe(3)
+	})
+})
+
+describe('renderScanValue', () => {
+	it('separates key order, own undefined, negative zero, strings, and frozen state', () => {
+		expect(renderScanValue({ a: 1, b: undefined })).toBe('open{a:1,b:undefined}')
+		expect(renderScanValue({ b: undefined, a: 1 })).toBe('open{b:undefined,a:1}')
+		expect(renderScanValue({ a: 1 })).toBe('open{a:1}')
+		expect(renderScanValue(Object.freeze([0, -0, '0', '\ud800\n', null, Number.NaN]))).toBe(
+			'frozen[0,-0,"0","\\ud800\\n",null,NaN]',
+		)
+	})
+})
+
+describe('renderScanCall', () => {
+	it('names the door beside its reading or its refusal code', () => {
+		expect(renderScanCall({ door: 'numbers', args: ['no figures'] })).toBe('numbers open[]')
+		expect(renderScanCall({ door: 'inline', args: ['no figures'] })).toBe('inline frozen[]')
+		expect(renderScanCall({ door: 'declarations', args: [123] })).toBe(
+			'declarations throws OPTIONS',
+		)
+	})
+
+	it('rethrows an error no scan function declares', () => {
+		expect(() => renderScanCall({ door: 'layout', args: [Symbol('text')] })).toThrow(TypeError)
+	})
+})
+
+describe('buildScanLoad', () => {
+	it('builds the same calls again for every load', () => {
+		expect(buildScanLoad('vocabulary')).toEqual(buildScanLoad('vocabulary'))
+		expect(buildScanLoad('malformed')).toEqual(buildScanLoad('malformed'))
+		expect(buildScanLoad('refusals')).toBe(SCAN_REFUSALS)
+	})
+
+	it('reads each generated text through every door', () => {
+		const doors = buildScanLoad('prose').map((call) => call.door)
+		expect(new Set(doors)).toEqual(new Set(['numbers', 'inline', 'declarations', 'layout']))
+		expect(doors).toHaveLength(SCAN_TEXTS.prose().length * 7)
+		expect(SCAN_REFUSALS.every((call) => renderScanCall(call).includes(' throws '))).toBe(true)
+	})
+
+	it('covers digit-free prose, every code unit, and every whitespace character', () => {
+		expect(SCAN_TEXTS.prose().some((text) => text.length > 40 && !/\d/.test(text))).toBe(true)
+		const units = new Set(SCAN_TEXTS.units().flatMap((text) => text.split('')))
+		expect(units.size).toBe(0x10000)
+		const spaces = Array.from(Array(0x10000).keys()).filter((code) =>
+			/\s/.test(String.fromCharCode(code)),
+		)
+		expect(SCAN_SPACES).toEqual(spaces)
+		expect(SCAN_GAPS.filter((code) => spaces.includes(code))).toEqual([])
+	})
+})
+
+describe('collectScanTexts', () => {
+	it('keeps each document, line, and clause once', () => {
+		expect(collectScanTexts(['Fee: 5; Tax: 6\nFee: 5', 'Fee: 5'])).toEqual([
+			'Fee: 5; Tax: 6\nFee: 5',
+			'Fee: 5; Tax: 6',
+			'Fee: 5',
+			'Tax: 6',
+		])
+	})
+})
+
+describe('collectScanWords', () => {
+	it('reaches word sets, spelling maps, scales, cue phrases, and unit aliases', () => {
+		const words = collectScanWords()
+		expect(new Set(words).size).toBeGreaterThan(500)
+		expect(words).toEqual(
+			expect.arrayContaining(['but', 'kilogrammes', 'eleven', 'no less than', 'close to', 'sqft']),
+		)
 	})
 })

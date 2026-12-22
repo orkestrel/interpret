@@ -9,8 +9,14 @@ import {
 } from '@src/core'
 import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
+import type { ScanLoad } from '../../setup.js'
 import {
 	ADMITTED_NUMBERS,
+	buildScanLoad,
+	computeLineDigest,
+	computeScanDigest,
+	renderScanCorpus,
+	SCAN_SPACES,
 	STICKY_READINGS,
 	UNDECLARED_TOKENS,
 	WHOLE_NUMBER_FORMS,
@@ -937,4 +943,66 @@ describe('scanNumbers — declared attached units and signed literals', () => {
 		expect(reader.read(short)).toEqual(first)
 		expect(new NumberReader().read(short)).toEqual(first)
 	})
+})
+
+describe('NumberReader — whitespace code units', () => {
+	it('parts a number from a letter at exactly the code units `\\s` matches', () => {
+		const reader = new NumberReader()
+		const codes = Array.from(Array(0x10000).keys())
+		const parted = codes.filter(
+			(code) => reader.read(`5${String.fromCharCode(code)}a`)[0]?.unreadable === undefined,
+		)
+		expect(parted).toEqual(codes.filter((code) => /\s/.test(String.fromCharCode(code))))
+		expect(parted).toEqual(SCAN_SPACES)
+	})
+
+	it('starts a number after a leading code unit at exactly the code units `\\s` matches', () => {
+		const reader = new NumberReader()
+		const codes = Array.from(Array(0x10000).keys())
+		const skipped = codes.filter(
+			(code) => reader.read(`a ${String.fromCharCode(code)}5`)[0]?.start === 3,
+		)
+		expect(skipped).toEqual(codes.filter((code) => /\s/.test(String.fromCharCode(code))))
+		expect(skipped).toEqual(SCAN_SPACES)
+	})
+})
+
+describe('NumberReader — pinned readings', () => {
+	// Each digest covers the inputs of its load, unread, so a changed one is a changed corpus.
+	it.each<readonly [load: ScanLoad, digest: string]>([
+		['prose', 'ab15df2fbc86aa0dcbf6b2a7bc963ade0f335dea562f5ef32583c3ebf3d80c50'],
+		['tables', '0efb59aa9689305cf158c876637e295fcfcf9b41d1bfd38edc3c72dbb6c7093c'],
+		['figures', '166789296d9f038dd4bbec4fe000f0da66794ed5e6ea7e593967da310f8fab2d'],
+		['code', 'daed5b6f84d826d42e607e57aaadb0effafd07fd9ca721674e135d6ff9ee198d'],
+		['scripts', '86d0fe1400b3253e97b2a2ddbd432d63c7b6ddc7bfdb82c58f8bb03e4c44e6f3'],
+		['malformed', 'b564bf2814e62707522d3e2b83b2033499f08497f1d7a2fc3f363850368bd3ba'],
+		['whitespace', '7dfacfb1b757d6442b3afc61ff3faa58d4c50023c40a7d7fbc153a08985c3768'],
+		['vocabulary', '478f94b91f11390d1a3a6bba8ed1c5f365f08ff5a59798c90c7c7697c0f42281'],
+		['units', 'e79dc85ee0959ffa9ac584d4ffe3f49c79500223ad538369a7d37b08d8f5e5a4'],
+		['refusals', 'c4574bab9ceaa58fe467ccd3d4e6934be2bf4d6b3cda1ed634579860156e0d2f'],
+	])('builds the pinned corpus for the %s load', async (load, digest) => {
+		expect(await computeLineDigest(renderScanCorpus(load))).toBe(digest)
+	})
+
+	// Each digest covers the readings of its load, taken at commit b455501. A changed digest is a
+	// changed return value of a scan door or a changed corpus: the corpus pin of the same load is
+	// green for the first and red for the second.
+	it.each<readonly [load: ScanLoad, digest: string]>([
+		['prose', '9de87a00568b6b573cd82565cedf35d45a57e1b3262468ad771fb0d3b897a94f'],
+		['tables', 'c804d4b852b003ce610c721ac681c236d314b0d665a25a55dfb52c547b0c9098'],
+		['figures', '979cfc47c857e1deecf5b2cdd6ca92227bbe906905c74e89fba34202c619d130'],
+		['code', '08ff3d8c480d32c32a8e98a59bfa7e3dfcb22ffe57a12c9916e4b855af22e825'],
+		['scripts', 'dd458ee68244a655e736e9d593eb43056ddf9f47cfd2aeba6a657bb4d50ed773'],
+		['malformed', '9dd0306817682f8a126c522a2c5ad2b853ab2a81fcf316fe63437d10428e9ecb'],
+		['whitespace', 'f7e3e08f6d30e086c4ab355d9d66d019f6363780d04293f242709efa852add8c'],
+		['vocabulary', 'e47b8823372fe3be4c050711df0702f12311761a23581686a202e7671c432cc5'],
+		['units', 'af0b35cd4afac93e774f0ead469da1138e7943caeca7b2bb9716163b950b946d'],
+		['refusals', '7768272aa0e004695b4828fd6797cb45acdf02f56631b00ce364c61a435959fd'],
+	])(
+		'returns the pinned readings for the %s load',
+		async (load, digest) => {
+			expect(await computeScanDigest(buildScanLoad(load))).toBe(digest)
+		},
+		30_000,
+	)
 })

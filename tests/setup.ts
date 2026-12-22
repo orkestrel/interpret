@@ -137,7 +137,23 @@ import {
 	MATH_OPERATIONS,
 } from '@orkestrel/reason'
 import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
-import { Extractor, Interpret, InterpretContext, RecordManager } from '@src/core'
+import { parseLayout } from '@orkestrel/markdown'
+import {
+	BOUND_CUES,
+	Extractor,
+	Interpret,
+	InterpretContext,
+	INTERPRET_TEXT_LIMIT,
+	isInterpretError,
+	QUANTITY_ALIASES,
+	READER_SCALES,
+	READER_WORDS,
+	RecordManager,
+	scanDeclarations,
+	scanInlineDeclarations,
+	scanNumbers,
+	splitDeclarationClauses,
+} from '@src/core'
 import { buildMatrixSubjects, captureError, invokeUnchecked } from '@orkestrel/test'
 import { createContract } from '@orkestrel/contract'
 import { projectValue } from '@orkestrel/reason'
@@ -10113,4 +10129,549 @@ export function buildVerifyCases(): readonly MatrixCase[] {
 			},
 		}
 	})
+}
+
+// ── Scan oracle ───────────────────────────────────────────────────────────────
+
+/** Names each scan function the oracle reads a text through. */
+export type ScanDoor = 'numbers' | 'inline' | 'declarations' | 'layout'
+
+/** Names each kind of input the oracle pins one digest for. */
+export type ScanLoad =
+	| 'prose'
+	| 'tables'
+	| 'figures'
+	| 'code'
+	| 'scripts'
+	| 'malformed'
+	| 'whitespace'
+	| 'vocabulary'
+	| 'units'
+	| 'refusals'
+
+/** Holds one unchecked call of a scan function. */
+export interface ScanCall {
+	readonly door: ScanDoor
+	readonly args: readonly unknown[]
+}
+
+/** Lists the topics the generated scan texts name. */
+export const SCAN_TOPICS = Object.freeze([
+	'algebraic topology',
+	'financial auditing',
+	'hydrology modeling',
+	'maritime logistics',
+	'thermodynamic cycles',
+	"the crew's own ledger",
+] as const)
+
+/** Lists the outcomes the generated scan texts name. */
+export const SCAN_OUTCOMES = Object.freeze([
+	'steady throughput',
+	'bounded variance',
+	'lossless compression',
+	'strict provenance',
+	'balanced sharding',
+] as const)
+
+/** Lists sentences whose words flag, scale, pair, or label the numbers beside them. */
+export const SCAN_STATEMENTS = Object.freeze([
+	'We met on March 5 at 3 pm and paid 40 hours a week for 2 weeks.',
+	'Actually the fee was 1,200 dollars, not 1,500; make that 1,250 bucks.',
+	'Sorry, the weight stands at 120 kg but it used to be 95 kg.',
+	'Sorry for the delay, sorry to say it is about 12 miles, maybe 14.',
+	'She is 34 and he turned 60, while the 5 year old slept.',
+	'Call me at 5550142 or 555-0142 about order 77120 and invoice # 9.',
+	'Twice a week we ran three and a half miles, half a million steps in all.',
+	'Budget: $1.5M; Deposit = 250 usd / Rate: 6.5% | Term - 30 years.',
+	'It costs at least $75k, up to 90 thousand, or more than 2 hundred and 5 grand.',
+	'Between 5 and 10 people came, 3 to 4 kg each, in a 12 x 14 foot room.',
+	'We moved to 1600 Pennsylvania Avenue, Springfield IL 62704 in 1998.',
+	'Doc no. 12 shows approx. 7 sq. ft. per tile. Next came 8 vs. 9.',
+	'I think we worked out 45 minutes ago, then worked 6 hours, five of them alone.',
+	'The balance reads 1.234 or 1 234 567, a couple of dozen short, six figures at most.',
+	'Twenty-five percent of one hundred and five is twenty six point two five.',
+	'Revenue reached 12 million and 4, up from 9 last month, 3 weeks ago, or so.',
+	'Growth: +4 -5 points; drift -0.8 m and -0 kg, 10% off, 5 per cent on $3%.',
+	'The deposit is 500 (security deposit), 42 -- Tare weight, 18 kg :: Net load.',
+	'**12** units, `7.5` kg, *3* boxes, [4] and (5): see page 6.',
+	'The set lists none of them, and nothing here states a figure.',
+] as const)
+
+/** Lists the texts whose number words and marks the vocabulary draws set between words. */
+export const SCAN_NUMERALS = Object.freeze([
+	'5',
+	'12',
+	'2019',
+	'10001',
+	'60901234',
+	'1,200',
+	'1.234',
+	'.5',
+	'-0.8',
+	'+4',
+	'-0',
+	'6%',
+	'$75k',
+	'€40',
+	'us$9',
+	'3m',
+	'12kg',
+	'7-kg',
+	'(1)',
+	'a_9',
+	'rate=4',
+	'one',
+	'two',
+	'twenty',
+	'half',
+	'a hundred',
+] as const)
+
+/** Lists the texts the vocabulary draws join their words with. */
+export const SCAN_JOINTS = Object.freeze([
+	' ',
+	' ',
+	' ',
+	' ',
+	', ',
+	'. ',
+	'; ',
+	': ',
+	'\n',
+	'-',
+	' / ',
+	"'s ",
+	'',
+] as const)
+
+/** Lists the characters the malformed draws are built from. */
+export const SCAN_MARKS = Object.freeze([
+	'0',
+	...'155aZks()[]**``.,;:=-+$€%\'"/|~#@ \n\t',
+	'\r',
+	'\u00a0',
+	'\u202f',
+	'\u2013',
+	'\u2019',
+	'\u00e9',
+	'\u65e5',
+	'\ud83d',
+	'\udc00',
+	' ',
+	' ',
+] as const)
+
+/** Lists texts with unpaired brackets, wrappers, signs, or line ends, and wrapped words with digits. */
+export const SCAN_DAMAGE = Object.freeze([
+	'((5 (6)) [7) (8] )9( [10]]',
+	'(1) item\r\n(2) item\r\n  [3] item\r\n(4)   12 kg\r\n1. first\r\n2) second',
+	"**12 *13** `14 ``15`` **it's 16** *don't* `a'b 17` **(18)** (**19**) *20*.",
+	'*$21*, `22%`; **23kg**) `24`] *25 26* ***27*** **28-kg**',
+	'\ud800 5 \udc005\ud800 kg5\udc00 a\ud83db 6',
+	'$$5 $ 6 $.7 us$ 8 usage 9 c$10 a$ 11 C$a€12 £1,23 ¥5.',
+	'1,2,3 1,234,56 1..2 .5. 5.. 1.2.3 5e10 0x1f 1/2 3:4 5% % 6%% 7 %8',
+	"5' 6\" '7' \"8\" ''9'' it's' 10's o'clock 11 o'clock '' ' 12",
+	'- 5 -- 6 --7 8- 9 -10- a-11 12-b +-13 1-2-3 five-six seven-8',
+	'| 5 | | 6\n| --- |\n|7|8|\n||9|',
+	'Weight\n\n120\nkg\n---\nHeight:\n:12\n= 5\n5 =\n: ',
+	'~~100~~ 120 ~~5 6~~ ~7~ Target: ~~8~~',
+	'*a5*',
+	'`k9`',
+	'**a5kg**',
+	"(*b7*), **it's5** `x2`.",
+	'',
+	' ',
+	'\n',
+	'5',
+] as const)
+
+/** Lists every code point `\s` matches, written out so no pattern under test states them. */
+export const SCAN_SPACES: readonly number[] = Object.freeze([
+	0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
+	0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+])
+
+/** Lists code points beside the `\s` set that `\s` does not match. */
+export const SCAN_GAPS: readonly number[] = Object.freeze([
+	0x08, 0x0e, 0x1c, 0x1f, 0x7f, 0x85, 0x9f, 0xa1, 0x167f, 0x1681, 0x180e, 0x1fff, 0x200b, 0x2027,
+	0x202a, 0x2030, 0x205e, 0x2060, 0x2fff, 0x3001, 0xfefe, 0xff00,
+])
+
+/** Holds the frozen settings the scan calls that declare options pass. */
+export const SCAN_OPTIONS = Object.freeze({
+	units: Object.freeze(['kg', 'box', 'm', 'mile']),
+	signed: true,
+})
+
+/** Lists the scan calls whose input or options each function refuses. */
+export const SCAN_REFUSALS: readonly ScanCall[] = Object.freeze([
+	...[{ units: 'kg' }, { units: [5] }, { signed: 'yes' }, { extra: true }, 5, 'kg', []].flatMap(
+		(options): readonly ScanCall[] => [
+			{ door: 'numbers', args: ['Weight: 5 kg', options] },
+			{ door: 'inline', args: ['Weight: 5 kg', options] },
+			{ door: 'declarations', args: ['Weight: 5 kg', options] },
+		],
+	),
+	...[
+		123,
+		undefined,
+		[],
+		{},
+		{ structure: 'document' },
+		{ structure: 'document', children: [{ structure: 'paragraph' }] },
+		{ structure: 'section', children: [] },
+	].map((input): ScanCall => ({ door: 'declarations', args: [input] })),
+	{ door: 'numbers', args: [`${' '.repeat(INTERPRET_TEXT_LIMIT)}5`] },
+	{ door: 'inline', args: [`${' '.repeat(INTERPRET_TEXT_LIMIT)}5`] },
+	{ door: 'declarations', args: [`Weight 5 ${'kg '.repeat(INTERPRET_TEXT_LIMIT / 3)}`] },
+])
+
+/**
+ * Scans the parsed layout of a text, the way a caller holding a document does.
+ *
+ * @param text - The text to parse and scan
+ * @returns The declarations found in the parsed document
+ */
+export function scanLayoutText(text: string): ReturnType<typeof scanDeclarations> {
+	return scanDeclarations(parseLayout(text))
+}
+
+/** Maps each scan door to the function it calls. */
+export const SCAN_DOORS: Readonly<Record<ScanDoor, unknown>> = Object.freeze({
+	numbers: scanNumbers,
+	inline: scanInlineDeclarations,
+	declarations: scanDeclarations,
+	layout: scanLayoutText,
+})
+
+/**
+ * Builds the calls that read one text through every scan door and option set.
+ *
+ * @param text - The text to read
+ * @returns One call per door and option set, in a fixed order
+ */
+export function buildScanCalls(text: string): readonly ScanCall[] {
+	return [
+		{ door: 'numbers', args: [text] },
+		{ door: 'numbers', args: [text, { signed: true }] },
+		{ door: 'numbers', args: [text, SCAN_OPTIONS] },
+		{ door: 'inline', args: [text] },
+		{ door: 'declarations', args: [text] },
+		{ door: 'declarations', args: [text, SCAN_OPTIONS] },
+		{ door: 'layout', args: [text] },
+	]
+}
+
+/**
+ * Collects each document beside its own lines and declaration clauses, without repeats.
+ *
+ * @param documents - The documents to take apart
+ * @returns The distinct texts, in order of first appearance
+ */
+export function collectScanTexts(documents: readonly string[]): readonly string[] {
+	return [
+		...new Set(
+			documents.flatMap((document) => {
+				const lines = document.split('\n')
+				return [
+					document,
+					...lines,
+					...lines.flatMap((line) => splitDeclarationClauses(line).map((clause) => clause.text)),
+				]
+			}),
+		),
+	]
+}
+
+/**
+ * Collects each distinct entry of the reader's lists, scales, cues, and unit spellings, then writes
+ * its `_` as a space.
+ *
+ * @returns One word per entry, in list order; entries that differ only by `_` and a space repeat
+ */
+export function collectScanWords(): readonly string[] {
+	return [
+		...new Set([
+			...Object.values(READER_WORDS).flatMap((list) =>
+				list instanceof Set ? [...list] : Object.entries(list).flat(),
+			),
+			...Object.values(READER_SCALES).flatMap((scale) => Object.keys(scale)),
+			...Object.values(BOUND_CUES).flat(),
+			...Object.keys(QUANTITY_ALIASES),
+		]),
+	].map((word) => String(word).replaceAll('_', ' '))
+}
+
+/** Builds prose that mixes digit-coded words, digit-free sentences, and flagged numbers. */
+export function buildScanProse(): readonly string[] {
+	const next = seededRandom(101)
+	return Array.from({ length: 4 }, (_, index) =>
+		Array.from(Array(24).keys(), (count) => {
+			const share = next()
+			if (share < 0.4) {
+				const code = Math.floor(next() * 0x100000000).toString(36)
+				return `Cohort k_${code} verified ${pickMember(SCAN_TOPICS, next)} attaining ${pickMember(SCAN_OUTCOMES, next)} across run r_${String(index)}_${String(count)}.`
+			}
+			return share < 0.65
+				? `The review of ${pickMember(SCAN_TOPICS, next)} didn't change, and ${pickMember(SCAN_OUTCOMES, next)} was noted at once.`
+				: pickMember(SCAN_STATEMENTS, next)
+		}).join(' '),
+	)
+}
+
+/** Builds Markdown documents of tables, lists, labeled blocks, and code fences. */
+export function buildScanTables(): readonly string[] {
+	const next = seededRandom(202)
+	return Array.from({ length: 3 }, (_, index) =>
+		[
+			`# Report ${String(index)} on ${pickMember(SCAN_TOPICS, next)}`,
+			'',
+			pickMember(SCAN_STATEMENTS, next),
+			'',
+			'| Subject | Value | Share | 2026 | Unit |',
+			'| --- | ---: | ---: | --- | --- |',
+			...Array.from(
+				{ length: 8 },
+				() =>
+					`| ${pickMember(SCAN_TOPICS, next)} | ${(next() * 1000).toFixed(2)} | ${String(Math.floor(next() * 90) + 10)}% | $${String(Math.floor(next() * 9000))}[^1] | ${pickMember(['kg', 'miles', 'usd', ''], next)} |`,
+			),
+			'',
+			'| Metric | Reading |',
+			'| --- | --- |',
+			...Array.from(
+				{ length: 5 },
+				() =>
+					`| ${pickMember(SCAN_OUTCOMES, next)} | ~~${String(Math.floor(next() * 90))}~~ ${String(Math.floor(next() * 90))} ${pickMember(['hours', 'kg', '%', 'dollars'], next)} |`,
+			),
+			'',
+			'Weight',
+			`${String(Math.floor(next() * 500))} kg`,
+			'',
+			`${String(Math.floor(next() * 50))} -- Tare weight`,
+			'',
+			...Array.from(
+				Array(5).keys(),
+				(item) =>
+					`${String(item + 1)}. ${pickMember(SCAN_OUTCOMES, next)}: ${(next() * 100).toFixed(1)} percent`,
+			),
+			'',
+			'```ts',
+			`const total${String(index)} = left * 31 + right`,
+			'```',
+			'',
+			`Rate: ${(next() * 9).toFixed(2)}%`,
+			`Term: ${String(Math.floor(next() * 30) + 1)} years; Fee: $${(next() * 900).toFixed(2)}`,
+		].join('\n'),
+	)
+}
+
+/** Builds financial sentences and contact lines holding currency, percent marks, and ids. */
+export function buildScanFigures(): readonly string[] {
+	const next = seededRandom(303)
+	return Array.from({ length: 3 }, (_, index) =>
+		[
+			`Statement ${String(index)}.`,
+			...Array.from(
+				{ length: 8 },
+				() =>
+					`In fiscal ${String(2000 + Math.floor(next() * 26))}, revenue of $${(next() * 9000 + 100).toFixed(2)} million rose ${(next() * 40 + 1).toFixed(1)}% while margin held at ${(next() * 30).toFixed(1)} percent and headcount reached ${String(Math.floor(next() * 90000) + 1000)} across ${String(Math.floor(next() * 40) + 2)} regions, a ratio of ${String(Math.floor(next() * 9) + 1)}:${String(Math.floor(next() * 9) + 1)} at 3.5e${String(Math.floor(next() * 6))} units and ${(next() * 100).toFixed(3)} kg per ${String(Math.floor(next() * 12) + 1)} h.`,
+			),
+			...Array.from(
+				{ length: 4 },
+				() =>
+					`Contact user${String(Math.floor(next() * 100000))}@example.org or +1 (555) ${String(Math.floor(next() * 900) + 100)}-${String(Math.floor(next() * 9000) + 1000)} about order ${String(Math.floor(next() * 1e9))}; card 4111 1111 1111 ${String(Math.floor(next() * 9000) + 1000)}; €${String(Math.floor(next() * 900))}, £${(next() * 90).toFixed(2)} and ${String(Math.floor(next() * 90))} francs pending.`,
+			),
+		].join(' '),
+	)
+}
+
+/** Builds source code whose identifiers, literals, and comments hold digits. */
+export function buildScanCode(): readonly string[] {
+	const next = seededRandom(404)
+	return Array.from({ length: 2 }, (_, index) =>
+		Array.from(Array(5).keys(), (block) =>
+			[
+				`/** Computes one ${pickMember(SCAN_OUTCOMES, next)} figure. */`,
+				`export function scanItem${String(index)}x${String(block)}(input: readonly number[], scale = ${String(Math.floor(next() * 90) + 1)}): number {`,
+				'\tfor (let index = 0; index < input.length; index++) {',
+				`\t\ttotal += (input[index] ?? 0) * scale + ${String(Math.floor(next() * 1000))} // ${pickMember(SCAN_TOPICS, next)}`,
+				'\t}',
+				`\treturn { width: ${String(Math.floor(next() * 100))}, 'max-height': '${String(Math.floor(next() * 100))}px', ratio: total / 0x${Math.floor(next() * 65536).toString(16)} }`,
+				'}',
+			].join('\n'),
+		).join('\n\n'),
+	)
+}
+
+/** Builds text in several scripts, with typographic marks beside its numbers. */
+export function buildScanScripts(): readonly string[] {
+	const next = seededRandom(505)
+	return Array.from({ length: 3 }, (_, index) =>
+		[
+			`Note ${String(index)}:`,
+			...Array.from(
+				{ length: 14 },
+				() =>
+					`${pickMember(['Café naïve résumé façade', '日本語のテキスト処理、重さ：12キロ。', '한국어 문장 분리와 정규화', 'Ελληνικά μαθηματικά σύμβολα', 'Русский текст: 45 кг', 'العربية ٣٤ نص', 'ｗｉｄｅ　５５ 桁', '🙂 5 🙃'], next)} — ${pickMember(SCAN_TOPICS, next)} № ${String(Math.floor(next() * 10000))} “it’s ${String(Math.floor(next() * 90))}\u00a0kg” ${String(Math.floor(next() * 9) + 1)}\u202f${String(Math.floor(next() * 900) + 100)} ${String(Math.floor(next() * 40))}–${String(Math.floor(next() * 40) + 40)} −${String(Math.floor(next() * 40))}°C ${pickMember(SCAN_OUTCOMES, next)}.`,
+			),
+		].join(pickMember([' ', '\n'], next)),
+	)
+}
+
+/** Builds damaged texts: unpaired marks, cut statements, and random draws of marks. */
+export function buildScanMalformed(): readonly string[] {
+	const next = seededRandom(606)
+	const whole = [...SCAN_STATEMENTS, ...SCAN_DAMAGE].join(' ')
+	return [
+		...SCAN_DAMAGE,
+		SCAN_DAMAGE.join('\n'),
+		SCAN_DAMAGE.join('\r\n'),
+		...Array.from({ length: Math.floor(whole.length / 7) }, (_, index) =>
+			whole.slice(Math.max(0, index * 7 - 60), index * 7),
+		),
+		...Array.from({ length: 900 }, () =>
+			Array.from({ length: 4 + Math.floor(next() * 36) }, () => pickMember(SCAN_MARKS, next)).join(
+				'',
+			),
+		),
+		'Weight: 5 kg\n'.repeat(Math.ceil(INTERPRET_TEXT_LIMIT / 13) + 1),
+	]
+}
+
+/** Builds texts that set each `\s` character and each near neighbor beside numbers and words. */
+export function buildScanWhitespace(): readonly string[] {
+	return [...SCAN_SPACES, ...SCAN_GAPS]
+		.map((code) => String.fromCharCode(code))
+		.flatMap((space) => [
+			`5${space}6${space}${space}kg${space}7`,
+			`Weight:${space}12${space}kg${space}(net${space}load)${space}`,
+			`Rate${space}45${space}%${space}of${space}9%${space}`,
+			`1${space}234${space}567${space}and${space}a${space}half`,
+			`(1)${space}item${space}(2)${space}2.${space}`,
+			`${space}7.${space}Then${space}approx.${space}8.${space}twenty-${space}one${space}-${space}4`,
+		])
+}
+
+/** Builds texts that set every word the reader knows beside numbers, alone and in random order. */
+export function buildScanVocabulary(): readonly string[] {
+	const next = seededRandom(707)
+	const [first = '', ...rest] = collectScanWords()
+	return [
+		...[first, ...rest].map(
+			(word) =>
+				`${word} 5 ${word}. ${word.charAt(0).toUpperCase()}${word.slice(1)} 1200 ${word.toUpperCase()} 7 or 8 ${word}'s, 9 a ${word}`,
+		),
+		...Array.from({ length: 900 }, () =>
+			Array.from({ length: 4 + Math.floor(next() * 24) }, () => {
+				const token =
+					next() < 0.35 ? pickMember(SCAN_NUMERALS, next) : pickMember([first, ...rest], next)
+				return `${next() < 0.1 ? token.toUpperCase() : token}${pickMember(SCAN_JOINTS, next)}`
+			}).join(''),
+		),
+	]
+}
+
+/** Builds texts that set every UTF-16 code unit between digits and between letters. */
+export function buildScanUnits(): readonly string[] {
+	return Array.from({ length: 64 }, (_, block) =>
+		Array.from(Array(1024).keys(), (offset) => {
+			const unit = String.fromCharCode(block * 1024 + offset)
+			return `5${unit}5 a${unit}b`
+		}).join('\n'),
+	)
+}
+
+/** Maps each load of texts to the builder that draws it. */
+export const SCAN_TEXTS: Readonly<Record<Exclude<ScanLoad, 'refusals'>, () => readonly string[]>> =
+	Object.freeze({
+		prose: () => collectScanTexts(buildScanProse()),
+		tables: () => collectScanTexts(buildScanTables()),
+		figures: () => collectScanTexts(buildScanFigures()),
+		code: () => collectScanTexts(buildScanCode()),
+		scripts: () => collectScanTexts(buildScanScripts()),
+		malformed: buildScanMalformed,
+		whitespace: buildScanWhitespace,
+		vocabulary: buildScanVocabulary,
+		units: buildScanUnits,
+	})
+
+/**
+ * Builds the ordered scan calls of one load.
+ *
+ * @param load - The kind of input to build
+ * @returns The same calls on every run
+ */
+export function buildScanLoad(load: ScanLoad): readonly ScanCall[] {
+	if (load === 'refusals') return SCAN_REFUSALS
+	const calls = SCAN_TEXTS[load]().flatMap((text) => buildScanCalls(text))
+	// The declaration doors reach each unit through the number door, at many times its cost.
+	return load === 'units' ? calls.filter((call) => call.door === 'numbers') : calls
+}
+
+/**
+ * Renders a value so any observable difference changes the text: key order, own keys that hold
+ * `undefined`, `-0`, and whether each record is frozen.
+ *
+ * @param value - The value to render
+ * @returns One line of text
+ */
+export function renderScanValue(value: unknown): string {
+	if (typeof value === 'string') return JSON.stringify(value)
+	if (Object.is(value, -0)) return '-0'
+	if (typeof value !== 'object' || value === null) return String(value)
+	const state = Object.isFrozen(value) ? 'frozen' : 'open'
+	return isArray(value)
+		? `${state}[${value.map((member) => renderScanValue(member)).join(',')}]`
+		: `${state}{${Reflect.ownKeys(value)
+				.map((key) => `${String(key)}:${renderScanValue(Reflect.get(value, key))}`)
+				.join(',')}}`
+}
+
+/**
+ * Renders what one scan call returns, or the code of the `InterpretError` it throws.
+ *
+ * @param call - The call to run
+ * @returns One line naming the door and its reading
+ * @throws Any other error the call throws
+ */
+export function renderScanCall(call: ScanCall): string {
+	try {
+		return `${call.door} ${renderScanValue(invokeUnchecked<unknown>(undefined, SCAN_DOORS[call.door], call.args))}`
+	} catch (error) {
+		if (isInterpretError(error)) return `${call.door} throws ${error.code}`
+		throw error
+	}
+}
+
+/**
+ * Renders the inputs of one load without reading them.
+ *
+ * @param load - The kind of input to render
+ * @returns One line per text, or one line per call for `refusals`
+ */
+export function renderScanCorpus(load: ScanLoad): readonly string[] {
+	const inputs = load === 'refusals' ? SCAN_REFUSALS : SCAN_TEXTS[load]()
+	return inputs.map((input) => renderScanValue(input))
+}
+
+/**
+ * Computes the SHA-256 digest of a list of lines, in order.
+ *
+ * @param lines - The rendered lines, none holding a raw newline or an unpaired surrogate
+ * @returns The digest in lowercase hexadecimal
+ */
+export async function computeLineDigest(lines: readonly string[]): Promise<string> {
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(lines.join('\n')))
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * Computes the SHA-256 digest of every reading a list of scan calls returns, in order.
+ *
+ * @param calls - The calls to run
+ * @returns The digest in lowercase hexadecimal
+ */
+export async function computeScanDigest(calls: readonly ScanCall[]): Promise<string> {
+	return computeLineDigest(calls.map((call) => renderScanCall(call)))
 }
