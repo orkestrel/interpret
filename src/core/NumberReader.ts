@@ -1647,14 +1647,11 @@ export class NumberReader implements NumberReaderInterface {
 		const { marks } = token
 		const { index = 0, sentence = 0, segment = 0 } = patch
 		const unit = tokens[index + 1]
-		const paired = marks.bound?.relation === 'between'
-		const pairUpper = paired ? tokens[index + 2] : undefined
-		const pairUnit = paired ? tokens[index + 3] : undefined
 		const resolvedUnit =
 			marks.unit ??
 			(unit !== undefined && READER_WORDS.generalUnits.has(unit.canon) ? unit.canon : undefined)
 		// A word token holds no space or dot, so its lowercase text is already a whole alias key.
-		const unitDimension: QuantityDimension | undefined =
+		const ownDimension: QuantityDimension | undefined =
 			marks.money === true
 				? 'currency'
 				: marks.percent === true
@@ -1663,13 +1660,25 @@ export class NumberReader implements NumberReaderInterface {
 						? parseQuantityUnit(marks.unit)?.dimension
 						: unit?.form === 'word'
 							? QUANTITY_ALIASES[unit.lower]?.dimension
-							: pairUpper?.marks.money === true
-								? 'currency'
-								: pairUpper?.marks.percent === true
-									? 'ratio'
-									: pairUnit?.form === 'word'
-										? QUANTITY_ALIASES[pairUnit.lower]?.dimension
-										: undefined
+							: undefined
+		// The word after the lower number of a range is its joiner, so the upper number states the dimension.
+		const upper =
+			ownDimension === undefined && marks.bound?.relation === 'between'
+				? tokens[index + 2]
+				: undefined
+		const upperUnit = upper?.form === 'number' ? tokens[index + 3] : undefined
+		const unitDimension: QuantityDimension | undefined =
+			upper?.form !== 'number'
+				? ownDimension
+				: upper.marks.money === true
+					? 'currency'
+					: upper.marks.percent === true
+						? 'ratio'
+						: upper.marks.unit !== undefined
+							? parseQuantityUnit(upper.marks.unit)?.dimension
+							: upperUnit?.form === 'word'
+								? QUANTITY_ALIASES[upperUnit.lower]?.dimension
+								: undefined
 		// A value past what a number holds exactly is not read, whatever its digits say.
 		const { value } = marks
 		const exact = value !== undefined && Number.isSafeInteger(Math.trunc(value))

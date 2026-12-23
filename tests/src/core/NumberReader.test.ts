@@ -520,6 +520,63 @@ describe('scanNumbers — the contract', () => {
 		expect(scanNumbers('$500')[0]?.dimension).toBe('currency')
 		expect(scanNumbers('6%')[0]?.dimension).toBe('ratio')
 	})
+
+	it('gives the lower number of a range the dimension its upper number states', () => {
+		for (const [text, dimension] of [
+			['between 5 and 10 kg', 'mass'],
+			['3 to 4 kg', 'mass'],
+			['3 to 4kg', 'mass'],
+			['5 to $10', 'currency'],
+			['5 to 10%', 'ratio'],
+		] as const) {
+			const [lower, upper, ...rest] = scanNumbers(text, { units: ['kg'] })
+			expect(rest).toEqual([])
+			expect(lower?.bound?.relation).toBe('between')
+			expect(upper?.dimension).toBe(dimension)
+			expect(lower?.dimension).toBe(upper?.dimension)
+			expect(lower).not.toHaveProperty('unit')
+		}
+		expect(
+			[
+				'between 10 and 20',
+				'10 to 20',
+				'8 hours to 33 hours',
+				'between 8 hours and 33 hours',
+				'5 or 10 kg',
+				'between 10 and 5 kg',
+				'20 x 30',
+			].map((text) => scanNumbers(text).map((entry) => [entry.unit, entry.dimension])),
+		).toEqual([
+			[
+				[undefined, undefined],
+				[undefined, undefined],
+			],
+			[
+				[undefined, undefined],
+				[undefined, undefined],
+			],
+			[
+				['hour', 'duration'],
+				['hour', 'duration'],
+			],
+			[
+				['hour', 'duration'],
+				['hour', 'duration'],
+			],
+			[
+				[undefined, undefined],
+				['kg', 'mass'],
+			],
+			[
+				[undefined, undefined],
+				['kg', 'mass'],
+			],
+			[
+				[undefined, undefined],
+				[undefined, undefined],
+			],
+		])
+	})
 })
 
 describe('scanNumbers — declared attached units and signed literals', () => {
@@ -1006,16 +1063,17 @@ describe('NumberReader — pinned readings', () => {
 		expect(await computeLineDigest(renderScanCorpus(load))).toBe(digest)
 	})
 
-	// Each digest covers the readings of its load, taken at commit b455501. A changed digest is a
+	// Each digest covers the readings of its load, taken at commit b455501. The `prose` and `malformed`
+	// digests also hold the dimension a range's lower number takes from its upper. A changed digest is a
 	// changed return value of a scan door or a changed corpus: the corpus pin of the same load is
 	// green for the first and red for the second.
 	it.each<readonly [load: ScanLoad, digest: string]>([
-		['prose', '9de87a00568b6b573cd82565cedf35d45a57e1b3262468ad771fb0d3b897a94f'],
+		['prose', '509f7edb27916b5e62cc318a03e77d7b2854cae8bd72e8016c5ff054042b7049'],
 		['tables', 'c804d4b852b003ce610c721ac681c236d314b0d665a25a55dfb52c547b0c9098'],
 		['figures', '979cfc47c857e1deecf5b2cdd6ca92227bbe906905c74e89fba34202c619d130'],
 		['code', '08ff3d8c480d32c32a8e98a59bfa7e3dfcb22ffe57a12c9916e4b855af22e825'],
 		['scripts', 'dd458ee68244a655e736e9d593eb43056ddf9f47cfd2aeba6a657bb4d50ed773'],
-		['malformed', '9dd0306817682f8a126c522a2c5ad2b853ab2a81fcf316fe63437d10428e9ecb'],
+		['malformed', '7e16d3d0cc23bee8c438a80aaf9bf1c697a82587ab79b1b7c74f93ff08631b87'],
 		['whitespace', 'f7e3e08f6d30e086c4ab355d9d66d019f6363780d04293f242709efa852add8c'],
 		['vocabulary', 'e47b8823372fe3be4c050711df0702f12311761a23581686a202e7671c432cc5'],
 		['units', 'af0b35cd4afac93e774f0ead469da1138e7943caeca7b2bb9716163b950b946d'],

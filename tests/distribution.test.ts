@@ -793,9 +793,7 @@ describe('distribution', () => {
 			const cache = join(root, 'cache')
 			const driver = join(root, 'drive.mjs')
 			const entry = pathToFileURL(join(ROOT, 'dist/src/core/index.js')).href
-			// The dependencies load before the cache is on, so only this package's entry is cached:
-			// the installed contract fails to load from the cache on its own classes.
-			const dependencies = ['contract', 'reason', 'emitter', 'markdown', 'template'].map(
+			const dependencies = ['contract', 'reason'].map(
 				(name) =>
 					pathToFileURL(join(ROOT, 'node_modules/@orkestrel', name, 'dist/src/core/index.js')).href,
 			)
@@ -803,9 +801,7 @@ describe('distribution', () => {
 				driver,
 				`import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { enableCompileCache } from 'node:module'
 const [contract, reason] = await Promise.all(${JSON.stringify(dependencies)}.map((url) => import(url)))
-enableCompileCache(process.argv[2])
 const { EntityCompiler, Narrator, NumberReader, renderAccount } = await import(${JSON.stringify(entry)})
 const { numberShape, objectShape } = contract
 const { createAtom, createLogicalDefinition, createLogicalReasoner, createReason, createRule } = reason
@@ -840,23 +836,23 @@ const answers = [reading, compiled, written, verified, contradicted]
 process.stdout.write(createHash('sha256').update(JSON.stringify(answers)).digest('hex'))
 `,
 			)
-			// An inherited cache setting would cache the dependencies too.
+			// The setting reaches every module a child loads, so the dependencies are cached too.
 			const options = {
 				cwd: root,
 				encoding: 'utf8',
-				env: { ...process.env, NODE_COMPILE_CACHE: undefined },
+				env: { ...process.env, NODE_COMPILE_CACHE: cache },
 				// Three children fit inside the case timeout; a child that runs out reports a signal.
 				timeout: 25_000,
 				windowsHide: true,
 			} as const
-			const first = spawnSync(process.execPath, [driver, cache], options)
+			const first = spawnSync(process.execPath, [driver], options)
 			const filled = readdirSync(cache, { recursive: true, withFileTypes: true }).filter((found) =>
 				found.isFile(),
 			).length
 			const runs = [
 				first,
-				spawnSync(process.execPath, [driver, cache], options),
-				spawnSync(process.execPath, [driver, cache], options),
+				spawnSync(process.execPath, [driver], options),
+				spawnSync(process.execPath, [driver], options),
 			]
 			expect(
 				runs.map((child) => ({
