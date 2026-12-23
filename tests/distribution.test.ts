@@ -840,7 +840,8 @@ process.stdout.write(createHash('sha256').update(JSON.stringify(answers)).digest
 			const options = {
 				cwd: root,
 				encoding: 'utf8',
-				env: { ...process.env, NODE_COMPILE_CACHE: cache },
+				// A caller that disables the cache would leave the directory unfilled.
+				env: { ...process.env, NODE_COMPILE_CACHE: cache, NODE_DISABLE_COMPILE_CACHE: undefined },
 				// Three children fit inside the case timeout; a child that runs out reports a signal.
 				timeout: 25_000,
 				windowsHide: true,
