@@ -71,27 +71,27 @@
 		"test:tree": "vitest run --config vite.config.ts --no-cache --project tree"
 	},
 	"dependencies": {
-		"@orkestrel/contract": "^0.0.32",
-		"@orkestrel/emitter": "^0.0.24",
-		"@orkestrel/markdown": "^0.0.42",
-		"@orkestrel/reason": "^0.0.32",
-		"@orkestrel/template": "^0.0.27"
+		"@orkestrel/contract": "^0.0.33",
+		"@orkestrel/emitter": "^0.0.25",
+		"@orkestrel/markdown": "^0.0.43",
+		"@orkestrel/reason": "^0.0.33",
+		"@orkestrel/template": "^0.0.28"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.2",
-		"@orkestrel/guide": "^0.0.43",
+		"@orkestrel/guide": "^0.0.44",
 		"@orkestrel/probe": "^0.0.40",
-		"@orkestrel/program": "^0.0.34",
-		"@orkestrel/qualifier": "^0.0.36",
-		"@orkestrel/rater": "^0.0.35",
-		"@orkestrel/scaffold": "^0.0.175",
-		"@orkestrel/test": "^0.0.67",
-		"@orkestrel/workflow": "^0.0.40",
+		"@orkestrel/program": "^0.0.35",
+		"@orkestrel/qualifier": "^0.0.37",
+		"@orkestrel/rater": "^0.0.36",
+		"@orkestrel/scaffold": "^0.0.176",
+		"@orkestrel/test": "^0.0.68",
+		"@orkestrel/workflow": "^0.0.41",
 		"@types/node": "^26.6.12",
 		"oxfmt": "^0.84.0",
 		"oxlint": "1.96.0",
 		"typescript": "^7.1.2",
-		"vite": "^8.4.5",
+		"vite": "^8.4.6",
 		"vitest": "^5.1.2"
 	},
 	"engines": {
